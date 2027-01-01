@@ -189,6 +189,7 @@ struct PhysicsWorld::Impl {
     const JPH::BodyInterface& bodies() const { return system.GetBodyInterface(); }
 
     static JPH::RefConst<JPH::Shape> hullShape(const CarModel& model, const SoftBody& metal, bool wheels);
+    void unbury(JPH::Body& body, const Bodywork& work);
     void crumple(float dt);
     void refit(BodyId id);
 
@@ -439,6 +440,22 @@ void PhysicsWorld::mendMetal(BodyId id, float amount) {
 }
 float PhysicsWorld::crumpleMicroseconds() const { return impl_->crumpleTime; }
 
+// A floor pan crushed up into the cabin leaves nothing below to rest on, and the wreck
+// would sink into the street. The middle of the cabin never goes under the ground.
+void PhysicsWorld::Impl::unbury(JPH::Body& body, const Bodywork& work) {
+    const Pose car{fromJolt(JPH::Vec3(body.GetPosition())), fromJolt(body.GetRotation())};
+    const Vec3 middle = (car * Pose{(work.model->coreLo + work.model->coreHi) * 0.5f, {}}).position;
+    constexpr float kAbove = 1.5f, kKeep = 0.30f;
+    const JPH::RRayCast down(toJolt(middle + Vec3{0, kAbove, 0}), JPH::Vec3(0, -(kAbove + kKeep), 0));
+    JPH::RayCastResult hit;
+    if (!system.GetNarrowPhaseQuery().CastRay(down, hit, JPH::SpecifiedBroadPhaseLayerFilter(phase::Static)) || hit.mFraction < 0.02f) return;
+    const float deep = kKeep - (hit.mFraction * (kAbove + kKeep) - kAbove);
+    if (deep <= 0.002f) return;
+    body.SetPositionAndRotationInternal(body.GetPosition() + JPH::Vec3(0, std::min(deep, 0.08f), 0), body.GetRotation());
+    JPH::Vec3 v = body.GetLinearVelocity();
+    if (v.GetY() < 0) body.SetLinearVelocity(JPH::Vec3(v.GetX() * 0.97f, v.GetY() * 0.2f, v.GetZ() * 0.97f));
+}
+
 // After the ordinary physics step: let the metal of every crashing car take its
 // share of what just happened, and slow the cars down by as much force as it gave.
 void PhysicsWorld::Impl::crumple(float dt) {
@@ -453,10 +470,11 @@ void PhysicsWorld::Impl::crumple(float dt) {
     for (const BodyId id : order) {
         Bodywork& work = metal.at(id);
         const std::vector<Vec3> hits = std::exchange(work.hits, {});
-        if (!work.crumple || !work.metal->awake()) continue;
-        any = true;
         JPH::Body* body = system.GetBodyLockInterfaceNoLock().TryGetBody(JPH::BodyID(id));
         if (!body) continue;
+        if (body->IsActive() && body->IsDynamic()) unbury(*body, work);
+        if (!work.crumple || !work.metal->awake()) continue;
+        any = true;
         const Pose car{fromJolt(JPH::Vec3(body->GetPosition())), fromJolt(body->GetRotation())};
         const Quat toLocal = conjugate(car.rotation);
         const JPH::MotionProperties& mp = *body->GetMotionProperties();

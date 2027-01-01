@@ -136,6 +136,7 @@ void Soundscape::play(Sound sound, Vec3 at, float gain, float pitchSpread, float
     o.gain = gain;
     o.pitch = 1.0f + (random() * 2 - 1) * pitchSpread;
     o.blocked = blocked(at);
+    if (sound == Sound::ShotPistol || sound == Sound::ShotRifle || sound == Sound::ShotShotgun) o.echo = 2.6f;
     mixer_->play(sound, o);
 }
 

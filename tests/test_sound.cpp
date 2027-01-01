@@ -114,6 +114,25 @@ static void echoes() {
     EXPECT(energy(b, 0, 1.3f) < energy(b, 0, 0.0f, 0.3f) * 0.1f);  // and it dies away
     save("crate_field", a); save("crate_street", b);
 }
+// The same shot in a field and between buildings.
+static void gunEcho() {
+    const auto fire = [](float enclosure, float walls, const char* name) {
+        auto m = std::make_unique<Mixer>();
+        Surroundings s; s.enclosure = enclosure; s.wallDistance = walls; s.wind = s.city = 0;
+        m->setSurroundings(s); m->setListener({{0, 1.6f, 0}, {}}); listen(*m, 3);
+        PlayOptions o; o.position = {0.1f, 1.4f, -0.6f}; o.gain = 2; o.echo = 2.6f;
+        m->play(Sound::ShotRifle, o);
+        const Audio a = listen(*m, 3);
+        save(name, a);
+        return a;
+    };
+    const Audio field = fire(0, 45, "shot_field"), street = fire(0.55f, 9, "shot_street"), square = fire(0.35f, 24, "shot_square");
+    const auto db = [](const Audio& a, float from, float to) { return 20 * std::log10(double(energy(a, 0, from, to)) + 1e-9); };
+    for (const auto& [name, a] : {std::pair<const char*, const Audio*>{"field", &field}, {"street", &street}, {"square", &square}})
+        std::printf("  a shot in a %-6s: %3.0f dB at once, %3.0f after a quarter of a second, %3.0f after half, %3.0f after one\n", name, db(*a, 0, 0.05f), db(*a, 0.2f, 0.3f), db(*a, 0.45f, 0.55f), db(*a, 0.95f, 1.05f));
+    EXPECT(db(street, 0.2f, 0.3f) > db(field, 0.2f, 0.3f) + 5 && db(street, 0.45f, 0.55f) > db(field, 0.45f, 0.55f) + 9);
+    EXPECT(db(street, 2.5f, 3) < -60);
+}
 static void chaos() {
     Mixer m;
     uint32_t r = 5;
@@ -385,7 +404,7 @@ static void minigun() {
 int main(int argc, char** argv) {
     if (argc > 1) folder = argv[1];
     struct { const char* name; void (*run)(); } tests[] = {
-        {"sound bank", bank}, {"direction", direction}, {"distance and walls", distanceAndWalls}, {"echoes", echoes},
+        {"sound bank", bank}, {"direction", direction}, {"distance and walls", distanceAndWalls}, {"echoes", echoes}, {"gunshots echo off buildings", gunEcho},
         {"many loud sounds", chaos}, {"wind and footsteps", ambience}, {"voice chat", voice}, {"radio", radio}, {"surfaces", surfaces}, {"engine and tyres", engine}, {"rotor", rotor}, {"minigun", minigun}};
     for (const auto& t : tests) {
         const int before = failures;

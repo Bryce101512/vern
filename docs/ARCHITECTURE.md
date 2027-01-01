@@ -171,7 +171,8 @@ headset from what it knows has happened, and drawn as cards in one GPU call.
 - **The mixer** runs on Android's audio thread and talks to the game only through lock-free
   queues. Each source reaches the two ears with its own delay, loudness and brightness.
 - **Surroundings** are measured by one ray per frame: nearby walls raise the echo and set
-  how late it arrives. Rays to each sound decide how much walls muffle it.
+  how late it arrives. Rays to each sound decide how much walls muffle it. Gunshots are recorded dry and get
+  their echo here: a slap from the nearest walls, four later ones from further along, then a wash. In a field, nothing.
 - **Guns are recordings** of real ones, each shot mixed from three microphones by `tools/gun_recordings.py` into
   `audio/recordings.bin` (1.9 MB), which `recordings.S` builds into the program. The miniguns start a recorded rifle
   shot fifty times a second, and while they fire close by, everything else is turned down, voices too.

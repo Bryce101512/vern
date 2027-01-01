@@ -11,7 +11,8 @@ A microphone next to a gun hears one enormous spike and then almost nothing,
 which is not how it sounds to a person standing there. So each shot here is
 built from several microphones at once (in front, behind the shooter, and far
 out in the field for the echo), lined up on the bang, with the quiet parts
-brought up.
+brought up. They are kept short: the echo is the game's job, because it knows
+which buildings are around.
 """
 import pathlib
 import subprocess
@@ -125,13 +126,13 @@ AR, PPQ, NOVA, MOSIN = ("Master Tracks/" + n for n in ("AR-15/D_", "Walther PPQ/
 clips = []
 field = "Prepared SFX/AR-15/D_24P"
 for near, behind, echo in (((AR + "31", 0), (AR + "27", 0), 0), ((AR + "31", 1), (AR + "29", 0), 1), ((AR + "32", 0), (AR + "27", 1), 0), ((AR + "32", 1), (AR + "29", 1), 1)):
-    clips.append(("ShotRifle", shot(near, behind, (field, echo), 1.25, 2.4, 2.6, 0.27, 1.0)))
+    clips.append(("ShotRifle", shot(near, behind, (field, echo), 1.25, 2.4, 2.6, 0.11, 0.55)))
 field = "Prepared SFX/Walther PPQ/X_31P"
 for near, behind, echo in (((PPQ + "39", 0), (PPQ + "38", 0), 0), ((PPQ + "39", 1), (PPQ + "40", 0), 1), ((PPQ + "41", 0), (PPQ + "38", 1), 0), ((PPQ + "41", 1), (PPQ + "40", 1), 1)):
-    clips.append(("ShotPistol", shot(near, behind, (field, echo), 1.0, 2.0, 2.2, 0.20, 0.7)))
+    clips.append(("ShotPistol", shot(near, behind, (field, echo), 1.0, 2.0, 2.2, 0.08, 0.45)))
 field = "Prepared SFX/Nova/O_17P"
 for near, behind, echo in (((NOVA + "21", 0), (NOVA + "20", 0), 0), ((NOVA + "21", 1), (NOVA + "18", 0), 1), ((NOVA + "19", 0), (NOVA + "20", 1), 0)):
-    clips.append(("ShotShotgun", shot(near, behind, (field, echo), 1.5, 2.6, 3.0, 0.32, 1.3)))
+    clips.append(("ShotShotgun", shot(near, behind, (field, echo), 1.5, 2.6, 3.0, 0.14, 0.70)))
 for i in range(4):  # the biggest rifle round in the library, for the miniguns
     clips.append(("ShotHeavy", shot((MOSIN + "21", i), (MOSIN + "22", i), ("Prepared SFX/Mosin Nagant/M_26P", i % 3), 0.5, 2.6, 2.2, 0.10, 0.6)))
 clips += [

@@ -48,6 +48,7 @@ public:
     const std::vector<Target>& targets() const { return targets_; }
     size_t holes() const { return holes_.size(); }
     float noseSpin() const { return noseSpin_; }
+    const Surroundings& around() const { return sound_.around(); }
     const QuickMenu& menu() const { return menu_; }
     bool knockedOut() const { return down_; }
     HeliNet heliLook() const { return online_.heli(); }

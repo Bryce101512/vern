@@ -25,7 +25,7 @@ class Placed {
 public:
     void reset() { *this = Placed{}; }
     // gain: loudness at one metre. rolloff: how fast it fades (1 is natural).
-    void aim(const Pose& head, Vec3 position, float gain, float rolloff, float blocked) {
+    void aim(const Pose& head, Vec3 position, float gain, float rolloff, float blocked, float echo = 1) {
         const Vec3 local = rotate(conjugate(head.rotation), position - head.position);
         const float d = std::max(length(local), 0.05f);
         const Vec3 dir = local * (1.0f / d);
@@ -44,7 +44,7 @@ public:
             goalCut_[e] = coefficient(std::max(hz, 250.0f));
         }
         blocked_ = blocked;
-        send_ = gain * std::pow(1.0f / std::max(d, 1.0f), rolloff * 0.55f) * 0.5f * mixf(1.0f, 0.6f, blocked);
+        send_ = gain * std::pow(1.0f / std::max(d, 1.0f), rolloff * 0.55f) * 0.5f * echo * mixf(1.0f, 0.6f, blocked);
         if (fresh_) {
             for (int e = 0; e < 2; ++e) { gain_[e] = goalGain_[e]; delay_[e] = goalDelay_[e]; cut_[e] = goalCut_[e]; }
             fresh_ = false;
@@ -84,8 +84,8 @@ private:
     float send_ = 0, blocked_ = 0;
 };
 
-// The street answering back: one clear slap from the nearest walls, then a
-// short wash of later reflections.
+// The street answering back: a clear slap from the nearest walls, a few later ones
+// from buildings further along, and a wash of everything else. In a field: nothing.
 class Echo {
 public:
     void run(const float* in, float* out, const Surroundings& s) {
@@ -101,19 +101,26 @@ public:
             float taps[8], sum = 0;
             for (int k = 0; k < 8; ++k) { taps[k] = lines_[k][at_ % kLengths[k]]; sum += taps[k]; }
             sum *= 0.25f;
-            const float feed = (slapLow_[0] + slapLow_[1]) * 0.35f;
+            float further[2] = {};
+            for (int k = 0; k < 4; ++k) {  // each has travelled further, so it is later, duller and softer
+                farLow_[k] += (0.20f - 0.030f * float(k)) * (tap(std::min(slapDelay_ * kFurther[k] + 911.0f * float(k), float(kEarly - 4))) - farLow_[k]);
+                further[k & 1] += farLow_[k] * (0.95f - 0.15f * float(k));
+                further[1 - (k & 1)] += farLow_[k] * (0.45f - 0.05f * float(k));
+            }
+            const float feed = (slapLow_[0] + slapLow_[1]) * 0.35f + (further[0] + further[1]) * 0.12f;
             for (int k = 0; k < 8; ++k) {
                 damp_[k] += 0.34f * (taps[k] - sum - damp_[k]);
                 lines_[k][at_ % kLengths[k]] = damp_[k] * kKeep[k] + feed + 1e-20f;
             }
-            out[i * 2] += wet_ * (slapLow_[0] * 0.9f + taps[0] + taps[2] + taps[4] + taps[6]);
-            out[i * 2 + 1] += wet_ * (slapLow_[1] * 0.9f + taps[1] + taps[3] + taps[5] + taps[7]);
+            out[i * 2] += wet_ * (slapLow_[0] * 0.9f + further[0] + taps[0] + taps[2] + taps[4] + taps[6]);
+            out[i * 2 + 1] += wet_ * (slapLow_[1] * 0.9f + further[1] + taps[1] + taps[3] + taps[5] + taps[7]);
             ++at_;
         }
     }
 
 private:
-    static constexpr unsigned kEarly = 12000;
+    static constexpr unsigned kEarly = 48000;
+    static constexpr float kFurther[4] = {2.3f, 3.7f, 5.2f, 7.4f};
     static constexpr unsigned kLengths[8] = {1867, 2053, 2251, 2399, 2687, 2957, 3253, 3581};
     static constexpr float kKeep[8] = {0.80f, 0.785f, 0.77f, 0.755f, 0.735f, 0.715f, 0.695f, 0.67f};
     float tap(float delay) const {
@@ -123,7 +130,7 @@ private:
         return a + (b - a) * part;
     }
     unsigned at_ = kEarly;
-    float wet_ = 0, slapDelay_ = 2000, slapLow_[2] = {}, damp_[8] = {};
+    float wet_ = 0, slapDelay_ = 2000, slapLow_[2] = {}, farLow_[4] = {}, damp_[8] = {};
     std::array<float, kEarly> early_{};
     std::array<std::array<float, 3600>, 8> lines_{};
 };
@@ -500,7 +507,7 @@ void Mixer::Impl::renderBlock() {
         if (v.options.inHead) {
             for (int i = 0; i < kBlock; ++i) { block[i * 2] += in[i] * v.options.gain; block[i * 2 + 1] += in[i] * v.options.gain; }
         } else {
-            v.placed.aim(head, v.options.position, v.options.gain, 1.0f, v.options.blocked);
+            v.placed.aim(head, v.options.position, v.options.gain, 1.0f, v.options.blocked, v.options.echo);
             v.placed.add(in, block, echoIn);
         }
         if (v.at + 1 >= double(w.size())) v.wave = nullptr;

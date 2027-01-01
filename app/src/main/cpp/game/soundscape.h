@@ -24,6 +24,8 @@ public:
     void rotor(RotorSound r);
     void minigun(MinigunSound m);
 
+    const Surroundings& around() const { return around_; }
+
 private:
     float blocked(Vec3 at) const;
     void survey(float dt);

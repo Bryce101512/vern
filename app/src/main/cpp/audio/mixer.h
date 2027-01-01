@@ -22,6 +22,7 @@ struct PlayOptions {
     float gain = 1, pitch = 1;
     float blocked = 0;        // 0 in the open, 1 fully behind a wall
     bool inHead = false;      // interface sounds: no position
+    float echo = 1;           // how strongly buildings answer: a gunshot rings down the whole street
 };
 
 struct Surroundings {

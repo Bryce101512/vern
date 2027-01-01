@@ -41,7 +41,10 @@ HeliFlight::Push HeliFlight::work(const HeliControls& c, const HeliHealth& healt
     const Vec3 ahead = rotate(heading, {0, 0, -1}), aside = rotate(heading, {1, 0, 0});
     const float climb = dot(velocity, up), forward = dot(velocity, nose), slip = dot(velocity, right);
     const float lift = clampf(c.lift, 0, 1);
-    const float inflow = velocity.y * up.y + 0.18f * dot(flat(velocity), up);  // air coming down through the blades
+    // Air coming down through the blades. Pull the nose up at speed and it comes from
+    // below instead, hard: the blades bite, which is what throws it up into a loop.
+    const float across = dot(flat(velocity), up);
+    const float inflow = velocity.y * up.y + (across > 0 || c.assist ? 0.18f : 0.34f) * across;
 
     // The engine turns the rotor. Without it, air rushing up through the blades
     // in a steep descent keeps them going, which is how you land one with a dead engine.
@@ -90,9 +93,11 @@ HeliFlight::Push HeliFlight::work(const HeliControls& c, const HeliHealth& healt
     if (length(lean) > 5) lean = normalize(lean) * 5.0f;
     p.angular = lean * grip - tumble * 0.15f;
     } else {
-        const Vec3 rate = nose * (clampf(c.right, -1, 1) * kRollRate) - right * (clampf(c.forward, -1, 1) * kPitchRate);
-        Vec3 twist = (rate - tumble) * 6.5f;
-        if (length(twist) > 13) twist = normalize(twist) * 13.0f;
+        // A ton and a half does not start or stop turning at once, least of all nose over tail.
+        const auto heavy = [&](Vec3 axis, float rate, float quick, float most) { return axis * clampf((rate - dot(tumble, axis)) * quick, -most, most); };
+        Vec3 twist = heavy(nose, clampf(c.right, -1, 1) * kRollRate, 3.6f, 8.5f) + heavy(right, -clampf(c.forward, -1, 1) * kPitchRate, 2.7f, 5.5f);
+        // The tail is a weathervane: at speed the air swings the nose toward where it is going.
+        twist = twist + right * clampf(0.0085f * climb * std::max(forward, 0.0f), -2.2f, 2.2f);
         wobble_ += dt;
         const Vec3 judder = (right * std::sin(wobble_ * 23) + nose * std::sin(wobble_ * 17 + 1)) * (5.0f * shake);
         p.angular = (twist + judder) * grip - tumble * 0.15f;
