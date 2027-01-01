@@ -164,7 +164,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     body.velocity = player_.velocity();
     body.onGround = player_.onGround() && !player_.climbing();
     body.showHead = showOwnHead;
-    body.side = online_.myId() & 1;
+    body.side = online_.team();
     body.showLight = true;
     body.light = {0.9f, 0.06f, 0.03f, Material::Glow};  // red: playing alone
     if (online_.status() == LinkStatus::Online) body.light = {0.08f, 0.9f, 0.15f, Material::Glow};
@@ -179,6 +179,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     playSounds(input, dt);
     useKeypad(dt);
     useMenu(wanted, dt);
+    followMatch(dt);
     useWrench(dt);
 
     draw_.clear();
@@ -204,6 +205,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     drawHeli(dt);
     drawOthers(dt);
     drawBoard();
+    drawMatch();
     menu_.draw(draw_, player_.rig());
     drawGuns();
     effects_.update(dt);
@@ -227,15 +229,20 @@ void Game::drawOthers(float dt) {
         draw_.ambient = ambientAt(o->headInWorld());
         draw_.space = o->space;
         o->avatar.draw(Online::bodyOf(*o), draw_);
+        if (n.bot && n.health && length(n.feet - eye) < 130) {  // theirs is not one of the guns lying about
+            const Quat aim = n.hands[1].pose.rotation * handToGun();
+            drawGun(draw_, GunKind::Rifle, {n.hands[1].pose.position - rotate(aim, gunSpec(GunKind::Rifle).grip), aim}, GunState::full(GunKind::Rifle), 0);
+        }
         draw_.space = {};
 
+        const bool secret = online_.match().phase != MatchPhase::Off && n.team != online_.team();  // enemies do not wear name tags
         const Vec3 tag = o->headInWorld() + Vec3{0, 0.34f, 0};
         const Vec3 away = flat(tag - eye);
-        if (length(away) > 0.3f && length(away) < 45.0f) {
+        if (!secret && length(away) > 0.3f && length(away) < 45.0f) {
             const Vec3 right = normalize(cross(away, {0, 1, 0}));
             const float size = 0.055f + length(away) * 0.004f;
-            const Paint color = (o->id & 1) ? Paint{0.35f, 0.60f, 1.0f, Material::Glow} : Paint{0.75f, 0.85f, 0.35f, Material::Glow};
-            drawText(draw_, "PLAYER " + std::to_string(o->id + 1), tag, right, {0, 1, 0}, size, color);
+            const Paint color = n.team ? Paint{0.35f, 0.60f, 1.0f, Material::Glow} : Paint{0.75f, 0.85f, 0.35f, Material::Glow};
+            drawText(draw_, (n.bot ? "BOT " : "PLAYER ") + std::to_string(o->id + 1), tag, right, {0, 1, 0}, size, color);
             if (voice_ && voice_->isTalking(o->id)) {  // three bouncing bars beside the name
                 for (int k = 0; k < 3; ++k) {
                     talk_ += dt * 3.0f;
@@ -289,7 +296,12 @@ void Game::useKeypad(float dt) {
 void Game::useMenu(const PlayerInput& input, float dt) {
     if (input.menu && !menuWasDown_) menu_.toggle(input.head);
     menuWasDown_ = input.menu;
+    const bool choosing = down_ && online_.match().phase == MatchPhase::Playing;
+    if (choosing && !choosing_) menu_.close(), menu_.show(input.head);  // knocked out: where next?
+    if (!choosing && choosing_) menu_.close();
+    choosing_ = choosing;
     if (!menu_.open()) return;
+    menu_.setItems(choosing_ ? "GET UP AT" : "MENU", menuItems());
     const Pose toRig = inverse(player_.rig());
     Vec3 tips[2];
     bool usable[2];
@@ -306,15 +318,32 @@ void Game::useMenu(const PlayerInput& input, float dt) {
     if (choice == MenuChoice::RespawnHelicopter && !(player_.seat() && Seat(player_.seat()) == Seat::Pilot))
         for (const auto& o : online_.others())
             if (Seat(o->state.seat) == Seat::Pilot) { menu_.say("SOMEONE IS FLYING IT"); return; }
+    if (choice >= MenuChoice::SpawnBase) { spawnChoice_ = int(choice) - int(MenuChoice::SpawnBase); return; }
     chosen_ = choice;  // carried out at the start of the next frame
-    menu_.say(choice == MenuChoice::RespawnMe ? "YOU ARE BACK AT THE START" : "NEW HELICOPTER ON THE PAD");
+    const char* said = "";
+    switch (choice) {
+        case MenuChoice::RespawnMe: said = online_.match().phase == MatchPhase::Off ? "YOU ARE BACK AT THE START" : "YOU ARE BACK AT YOUR BASE"; break;
+        case MenuChoice::RespawnHelicopter: said = "NEW HELICOPTER ON THE PAD"; break;
+        case MenuChoice::StartMatch: said = "MATCH STARTED"; break;
+        case MenuChoice::EndMatch: said = "MATCH ENDED"; break;
+        case MenuChoice::SwitchTeam: said = "CHANGING SIDES"; break;
+        case MenuChoice::BotsOn: said = "BOTS ARE COMING"; break;
+        case MenuChoice::BotsOff: said = "BOTS REMOVED"; break;
+        default: break;
+    }
+    menu_.say(said);
 }
 
 // Back to the start, standing, whatever you were doing. Guns come with you.
 void Game::goHome(const PlayerInput& input) {
     dice_ = dice_ * 1664525u + 1013904223u;
     if (player_.seat()) getOut(input);
-    player_.stand({-1.5f + 3.0f * float((dice_ >> 8) & 255) / 255.0f, 0, 2.5f + 3.0f * float((dice_ >> 16) & 255) / 255.0f}, 0, input, physics_);
+    const MatchNet m = online_.match();
+    const bool on = m.phase != MatchPhase::Off;
+    const int team = online_.team(), choice = on && spawnChoice_ > 0 && m.points[spawnChoice_ - 1].owner == team + 1 ? spawnChoice_ : 0;
+    player_.stand(spawnPlace(on, team, choice, dice_ >> 8), spawnYaw(on, team), input, physics_);
+    bodyYaw_ = yawOf(player_.head().rotation);
+    dark_ = 1;  // a blink, so the world does not jump in front of your eyes
 }
 
 void Game::respawnNow(const PlayerInput& input) {
@@ -323,6 +352,16 @@ void Game::respawnNow(const PlayerInput& input) {
         player_.drop(physics_, false);
         goHome(input);
         online_.cameHome();
+    } else if (choice == MenuChoice::StartMatch) {
+        online_.ask(kStartMatch);
+    } else if (choice == MenuChoice::EndMatch) {
+        online_.ask(kEndMatch);
+    } else if (choice == MenuChoice::SwitchTeam) {
+        online_.ask(kSwitchTeam);
+    } else if (choice == MenuChoice::BotsOn) {
+        online_.ask(kBotsOn);
+    } else if (choice == MenuChoice::BotsOff) {
+        online_.ask(kBotsOff);
     } else if (choice == MenuChoice::RespawnHelicopter) {
         online_.newHelicopter();
         flight_ = {};
@@ -357,7 +396,7 @@ void Game::drawBoard() {
     line(std::to_string(int(1.0f / std::max(frameTime_, 0.001f) + 0.5f)) + " FPS - PICTURE " + std::to_string(int(detail_ * 100 + 0.5f)) + (worstCrumple_ > 0 ? " - CRASH " + std::to_string(int(worstCrumple_ * 10 + 0.5f) / 10) + "." + std::to_string(int(worstCrumple_ * 10 + 0.5f) % 10) + " MS" : ""), 0.375f, 0.028f, dim);
     line("ROOM " + roomText(link_ ? link_->room() : 0), 0.28f, 0.105f, white);
     line("FRIENDS TYPE THIS CODE ON THE KEYPAD", 0.155f, 0.036f, dim);
-    line("MENU BUTTON ON YOUR LEFT CONTROLLER - RESPAWN", 0.105f, 0.026f, amber);
+    line("MENU BUTTON ON YOUR LEFT CONTROLLER - MATCHES AND RESPAWNING", 0.105f, 0.024f, amber);
     line(online_.score() ? "KNOCKOUTS " + std::to_string(online_.score()) : "GUNS ON YOUR LEFT - HELICOPTER DOWN THE STREET BEHIND YOU", -0.318f, online_.score() ? 0.040f : 0.026f, amber);
     if (voice_) {
         switch (voice_->mic()) {
@@ -374,7 +413,7 @@ void Game::drawBoard() {
         case LinkStatus::Online: {
             const size_t count = online_.others().size() + 1;
             status("ONLINE", green, count == 1 ? "ONLY YOU ARE HERE" : std::to_string(count) + " PLAYERS HERE");
-            line("YOU ARE PLAYER " + std::to_string(online_.myId() + 1) + (online_.myId() & 1 ? " - EASTMARK" : " - WESTLAND"), -0.265f, 0.045f, dim);
+            line("YOU ARE PLAYER " + std::to_string(online_.myId() + 1) + (online_.team() ? " - EASTMARK" : " - WESTLAND"), -0.265f, 0.045f, dim);
             break;
         }
         case LinkStatus::Connecting: status("CONNECTING", amber, ""); break;

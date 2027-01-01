@@ -12,7 +12,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/jolt.cmake)
 set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main/cpp)
 add_executable(vern_server main.cpp
     ${SRC}/game/props.cpp ${SRC}/game/seats.cpp
-    ${SRC}/game/gun_spec.cpp ${SRC}/net/protocol.cpp ${SRC}/net/server_world.cpp ${SRC}/net/websocket.cpp
+    ${SRC}/game/gun_spec.cpp ${SRC}/net/protocol.cpp ${SRC}/net/server_world.cpp ${SRC}/net/server_bots.cpp ${SRC}/net/nav_grid.cpp ${SRC}/net/match.cpp ${SRC}/net/websocket.cpp
     ${SRC}/physics/car_model.cpp ${SRC}/physics/helicopter.cpp ${SRC}/physics/physics_world.cpp ${SRC}/physics/soft_body.cpp ${SRC}/world/scene.cpp ${SRC}/world/builder.cpp ${SRC}/world/buildings.cpp ${SRC}/world/city.cpp ${SRC}/world/terrain.cpp)
 target_compile_options(vern_server PRIVATE -Wall -Wextra -fno-rtti)
 target_link_libraries(vern_server PRIVATE Jolt)

@@ -76,7 +76,15 @@ public:
     bool nudge(size_t index);  // we are about to push this. False if somebody else has it.
 
     // From the menu. The next message tells the server, and carries where we are by then.
-    void cameHome() { respawn_ |= kRespawnMe; }
+    void cameHome() { ask_ |= kRespawnMe; }
+    void ask(uint8_t what) { ask_ |= what; }
+    void spawnAt(int choice) { spawnAt_ = uint8_t(choice); }
+    // The match, as the server tells it. Alone there is none.
+    MatchNet match() const { return joined_ && !history_.empty() ? history_.back().match : MatchNet{}; }
+    BotState bots() const { return joined_ && !history_.empty() ? history_.back().bots : BotState::Unavailable; }
+    int team() const { return joined_ && !history_.empty() ? history_.back().yourTeam : 0; }
+    int life() const { return joined_ && !history_.empty() ? history_.back().yourLife : -1; }
+    int gift(int slot) const { return joined_ && !history_.empty() ? history_.back().gifts[slot] : kNoGift; }
     void newHelicopter();
     void mendCar(size_t index, float amount) { repair_ += amount; repairing_ = uint8_t(index); }
     bool takeSeatLost() { return std::exchange(seatLost_, false); }  // someone else sat there first
@@ -129,7 +137,7 @@ private:
     bool seatLost_ = false;
     float repair_ = 0;
     uint8_t repairing_ = 0;
-    uint8_t respawn_ = 0;
+    uint8_t ask_ = 0, spawnAt_ = 0;
     std::deque<std::pair<double, CarShape>> shapes_;  // bent cars, waiting for the picture to catch up
     std::vector<WorldSound> outbox_, due_;
     std::deque<std::pair<double, WorldSound>> early_;  // waiting for the picture to catch up

@@ -19,7 +19,7 @@ public:
     void quat(Quat q) { for (float v : {q.x, q.y, q.z, q.w}) u16(uint16_t(int16_t(clampf(v, -1, 1) * 32767.0f))); }
     void pose(const Pose& p) { vec(p.position); quat(p.rotation); }
     void player(const PlayerNet& p) {
-        u8(uint8_t((p.onGround ? 1 : 0) | (p.hands[0].tracked ? 2 : 0) | (p.hands[1].tracked ? 4 : 0)));
+        u8(uint8_t((p.onGround ? 1 : 0) | (p.hands[0].tracked ? 2 : 0) | (p.hands[1].tracked ? 4 : 0) | (p.team ? 8 : 0) | (p.bot ? 16 : 0)));
         u8(p.seat);
         u8(p.health);
         vec(p.feet); vec(p.velocity); pose(p.head);
@@ -89,6 +89,8 @@ public:
         PlayerNet p;
         const uint8_t flags = u8();
         p.onGround = flags & 1;
+        p.team = flags & 8 ? 1 : 0;
+        p.bot = flags & 16;
         p.seat = u8();
         p.health = u8();
         if (p.seat > 8) ok_ = false;
@@ -194,7 +196,7 @@ Bytes encode(const ClientState& m) {
     w.heli(m.heli);
     w.unit(m.repair);
     w.u8(m.repairing);
-    w.u8(m.respawn);
+    w.u8(m.ask); w.u8(m.spawnAt);
     w.shots(m.shots);
     w.u8(uint8_t(m.hits.size()));
     for (const HitNet& h : m.hits) { w.u8(h.target); w.u8(h.gun); w.u8(h.part); }
@@ -214,6 +216,12 @@ Bytes encode(const Snapshot& m) {
     w.shots(m.shots);
     w.car(m.jeep);
     w.heli(m.heli);
+    w.u8(m.yourTeam); w.u8(m.yourLife); w.u8(m.gifts[0]); w.u8(m.gifts[1]); w.u8(uint8_t(m.bots));
+    w.u8(uint8_t(m.match.phase));
+    if (m.match.phase != MatchPhase::Off) {
+        w.u16(m.match.secondsLeft); w.u16(m.match.score[0]); w.u16(m.match.score[1]); w.u8(m.match.winner);
+        for (const PointNet& p : m.match.points) { w.u8(uint8_t(p.owner | (p.contested ? 4 : 0))); w.u8(uint8_t(p.progress)); }
+    }
     return w.out;
 }
 
@@ -274,8 +282,9 @@ bool decode(const Bytes& b, ClientState* m) {
     m->heli = r.heli();
     m->repair = r.unit();
     m->repairing = r.u8();
-    m->respawn = r.u8();
-    if (m->respawn > 3) r.fail();
+    m->ask = r.u8();
+    m->spawnAt = r.u8();
+    if (m->ask > 127 || m->spawnAt > 3) r.fail();
     r.shots(&m->shots);
     m->hits.clear();
     const size_t hits = r.u8();
@@ -308,6 +317,22 @@ bool decode(const Bytes& b, Snapshot* m) {
     r.shots(&m->shots);
     m->jeep = r.car();
     m->heli = r.heli();
+    m->yourTeam = r.u8(); m->yourLife = r.u8(); m->gifts[0] = r.u8(); m->gifts[1] = r.u8();
+    const uint8_t bots = r.u8(), phase = r.u8();
+    if (m->yourTeam > 1 || bots > 2 || phase > 2) r.fail();
+    m->bots = BotState(bots);
+    m->match = {};
+    m->match.phase = MatchPhase(phase);
+    if (phase) {
+        m->match.secondsLeft = r.u16(); m->match.score[0] = r.u16(); m->match.score[1] = r.u16(); m->match.winner = r.u8();
+        if (m->match.winner > 2) r.fail();
+        for (PointNet& p : m->match.points) {
+            const uint8_t v = r.u8();
+            if ((v & 3) > 2 || v > 7) r.fail();
+            p.owner = v & 3; p.contested = v & 4;
+            p.progress = int8_t(r.u8());
+        }
+    }
     return r.done();
 }
 

@@ -852,7 +852,7 @@ static void quickMenu() {
             for (int i = 0; i < 25; ++i) { s.in.hands[hand].pose.position = s.in.hands[hand].pose.position + (goal - tip()) * 0.2f; s.game.update(s.in, kDt); }
     };
     openMenu();
-    EXPECT(s.game.menu().open());
+    EXPECT(s.game.menu().open() && s.game.menu().count() == 2);
     EXPECT(length(s.game.menu().centerOf(0) - s.in.head.position) < 0.6f);  // within reach
     openMenu();
     EXPECT(!s.game.menu().open());

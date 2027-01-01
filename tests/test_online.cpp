@@ -2,7 +2,9 @@
 // delay and jitter, played with scripted hands.
 #include <cstdio>
 #include <cstdlib>
+#include <chrono>
 #include <deque>
+#include <map>
 #include <string>
 #include <utility>
 
@@ -324,7 +326,7 @@ static void soundsTravel() {
     size_t quiet = 0;
     for (int i = 0; i < 90; ++i) { w.tick(); quiet = std::max(quiet, encode(w.server.snapshotFor(w.people[1].id, w.now, false)).size()); }
     std::printf("  a quiet moment costs %zu bytes per snapshot\n", quiet);
-    EXPECT(quiet < 130);
+    EXPECT(quiet < 140);
 }
 
 static void badNetwork() {
@@ -560,6 +562,160 @@ static void respawning() {
     EXPECT(length(w.prop(0, kHeli) - kHelipad) < 0.4f && w.refused < 3 && w.disagreement(kHeli) < 0.1f);
     EXPECT(!const_cast<PhysicsWorld&>(w.people[0].game.physics()).metal(w.people[0].game.propBody(kHeli)).isDented());
 }
+// A whole match played by bots around one person who has just arrived.
+struct SoloLink final : Link {
+    Pipe up, down;
+    const double* now = nullptr;
+    LinkStatus state = LinkStatus::Connecting;
+    LinkStatus status() const override { return state; }
+    bool receive(Bytes* m) override { return down.take(m, *now); }
+    void send(Bytes m) override { up.put(std::move(m), *now, 0.03); }
+};
+struct Solo {
+    ServerWorld server;
+    SoloLink link;
+    Game game;
+    PlayerInput in;
+    double now = 1, serverStep = 1, snapshotAt = 1;
+    int id = -1;
+    bool fresh = true;
+    size_t largest = 0;
+    Solo() {
+        link.now = &now;
+        in.head.position = {0, 1.65f, 0};
+        for (int h = 0; h < 2; ++h) in.hands[h] = {true, {{h ? 0.2f : -0.2f, 1.1f, -0.3f}, {}}, 0, 0};
+        game.start(scene(), &link, 0);
+        id = server.join(77, now);
+        link.state = LinkStatus::Online;
+        link.down.put(encode(Welcome{uint8_t(id), uint8_t(server.propCount())}), now, 0.03);
+        run(1);
+    }
+    void tick() {
+        now += kDt;
+        Bytes m;
+        while (link.up.take(&m, now)) {
+            CarShape bent; ClientState s;
+            if (decode(m, &bent)) { server.receiveShape(id, bent, now); continue; }
+            EXPECT(decode(m, &s));
+            server.receive(id, s, now);
+        }
+        while (serverStep + 1.0 / 60 <= now) { serverStep += 1.0 / 60; server.step(1.0f / 60, now); }
+        if (now >= snapshotAt) {
+            snapshotAt += 1.0 / 30;
+            for (const CarShape& c : server.shapesFor(id)) link.down.put(encode(c), now, 0.03);
+            const Bytes b = encode(server.snapshotFor(id, now, std::exchange(fresh, false)));
+            largest = std::max(largest, b.size());
+            link.down.put(b, now, 0.03);
+        }
+        game.update(in, kDt);
+    }
+    void run(float seconds) { for (int i = 0, n = int(seconds / kDt + 0.5f); i < n; ++i) tick(); }
+    void choose(MenuChoice what) {
+        in.menu = true; run(0.05f); in.menu = false; run(0.05f);
+        int row = -1;
+        for (int i = 0; i < game.menu().count(); ++i) if (game.menu().item(i).choice == what) row = i;
+        EXPECT(row >= 0);
+        if (row < 0) return;
+        const Vec3 rest = in.hands[0].pose.position;
+        const auto tip = [&] { const HandInput& h = in.hands[0]; return indexFingertip(h.pose, 0, h.grip, h.trigger); };
+        const Vec3 face = game.menu().centerOf(row), out = game.menu().facing();
+        for (const Vec3 goal : {face + out * 0.10f, face - out * 0.01f, face + out * 0.10f})
+            for (int i = 0; i < 25; ++i) { in.hands[0].pose.position = in.hands[0].pose.position + (goal - tip()) * 0.2f; tick(); }
+        in.hands[0].pose.position = rest;
+    }
+};
+static void matches() {
+    Solo s;
+    EXPECT(s.game.online().match().phase == MatchPhase::Off && s.game.online().bots() == BotState::Off);
+    s.choose(MenuChoice::StartMatch);
+    s.run(1);
+    const int team = s.game.online().team();
+    EXPECT(s.game.online().match().phase == MatchPhase::Playing && length(flat(s.game.player().feet() - kBases[team])) < 10);
+    EXPECT(s.game.wornGun(0) >= 0 && s.game.wornGun(1) >= 0);  // armed
+    for (int slot = 0; slot < 2; ++slot) {
+        const Gun& g = s.game.guns()[size_t(s.game.wornGun(slot))];
+        EXPECT(s.game.online().isOurs(g.prop) && length(s.game.propPose(g.prop).position - s.game.player().head().position) < 1.3f);
+    }
+    EXPECT(!s.game.news().empty());
+    // Standing at the flag takes it, in about the time it should.
+    const_cast<PhysicsWorld&>(s.game.physics()).setWalkerFeet({0.5f, 0, -12}); s.run(4);
+    for (float z : {-20.0f, -28.0f, -36.0f}) { const_cast<PhysicsWorld&>(s.game.physics()).setWalkerFeet({0.5f, 0, z}); s.run(1.2f); }
+    float took = 0;
+    while (s.game.online().match().points[0].owner != team + 1 && took < 20) { s.run(0.1f); took += 0.1f; }
+    std::printf("  took the first flag in %.1f s; news: %s\n", took, s.game.news().c_str());
+    EXPECT(took > 4 && took < 10);
+    s.run(6);
+    EXPECT(s.game.online().match().score[team] >= 2 && s.game.online().match().score[1 - team] == 0);
+    // Bots: four against four.
+    s.choose(MenuChoice::BotsOn);
+    s.run(1);
+    EXPECT(s.game.online().others().size() == 7);
+    int mates = 0;
+    for (const auto& o : s.game.online().others()) { EXPECT(o->state.bot); mates += o->state.team == team; }
+    EXPECT(mates == 3);
+    // Out of the way, and let them fight for two minutes.
+    size_t puffs = 0, shapes = 0, heard = 0;
+    float walked = 0, fastest = 0, worstTick = 0, total = 0;
+    int ticks = 0, downs = 0, owners = 0;
+    bool wasDown[8] = {};
+    std::map<int, Vec3> before;
+    for (int i = 0; i < 90 * 120; ++i) {
+        const auto t0 = std::chrono::steady_clock::now();
+        if (i % 90 == 0) { s.server.step(0, s.now); }
+        worstTick = std::max(worstTick, std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        s.tick();
+        ++ticks;
+        heard += s.game.bullets().size() > 0;
+        puffs = std::max(puffs, s.game.effects().count());
+        size_t n = 0; for (const auto& l : s.game.drawList().shapes) n += l.size();
+        shapes = std::max(shapes, n);
+        for (const auto& o : s.game.online().others()) {
+            if (before.count(o->id) && o->state.health) { const float step = length(o->state.feet - before[o->id]); if (step < 1) { walked += step; fastest = std::max(fastest, step / kDt); } }
+            before[o->id] = o->state.feet;
+            if (!o->state.health && !wasDown[o->id]) ++downs;
+            wasDown[o->id] = !o->state.health;
+            EXPECT(o->state.feet.y > -0.2f && o->state.feet.y < 3.5f);
+        }
+    }
+    for (const PointNet& p : s.game.online().match().points) owners += p.owner != 0;
+    const MatchNet m = s.game.online().match();
+    std::printf("  two minutes of bots: %.0f m walked, %d knocked out, flags held %d, score %d - %d, %zu shapes, %zu puffs, largest message %zu bytes, top speed %.1f\n", walked, downs, owners, m.score[0], m.score[1], shapes, puffs, s.largest, fastest);
+    (void)total; (void)heard; (void)ticks;
+    EXPECT(walked > 400 && downs > 2 && downs < 80 && owners > 0 && shapes < 6000 && fastest < 9);
+    // A friend joins: the bots make way, the match goes on.
+    const int friendId = s.server.join(88, s.now);
+    s.run(1);
+    EXPECT(friendId >= 0 && s.server.match().on() && s.server.playerCount() == 2);
+    for (const auto& o : s.game.online().others()) EXPECT(!o->state.bot);
+    EXPECT(s.game.online().bots() == BotState::Unavailable);
+    s.server.leave(friendId, s.now);
+    s.run(2);
+    s.choose(MenuChoice::EndMatch);
+    s.run(1);
+    EXPECT(s.game.online().match().phase == MatchPhase::Off && s.game.online().others().empty() && length(flat(s.game.player().feet())) < 9);
+    const int was = s.game.online().team();
+    s.run(3);  // the panel has closed by then
+    s.choose(MenuChoice::SwitchTeam);
+    s.run(1);
+    EXPECT(s.game.online().team() == 1 - was);
+}
+// The clock and the score, without anybody walking anywhere.
+static void matchRules() {
+    Match m;
+    m.start();
+    std::vector<Match::Soldier> up{{kStrongpoints[0].middle, 0}, {kStrongpoints[1].middle, 1}, {kStrongpoints[1].middle + Vec3{3, 0, 0}, 1}};
+    for (int i = 0; i < 60 * 10; ++i) m.step(1.0f / 60, up);
+    EXPECT(m.net().points[0].owner == 1 && m.net().points[1].owner == 2 && m.net().points[2].owner == 0);
+    up.push_back({kStrongpoints[1].middle, 0}); up.push_back({kStrongpoints[1].middle, 0});
+    for (int i = 0; i < 60 * 60; ++i) m.step(1.0f / 60, up);
+    EXPECT(m.net().points[1].owner == 2 && m.net().points[1].contested);  // two against two: nothing moves
+    bool again = false;
+    float seconds = 0;
+    while (m.playing() && seconds < 900) { m.step(0.1f, up); seconds += 0.1f; }
+    EXPECT(m.net().phase == MatchPhase::Over && m.net().winner != 0);
+    for (int i = 0; i < 200 && !again; ++i) again = m.step(0.1f, up);
+    EXPECT(again && m.playing() && m.net().score[0] == 0 && m.net().points[0].owner == 0);
+}
 static void shootOut() {
     World w;
     size_t rifle = 0;
@@ -726,7 +882,7 @@ int main() {
         {"websocket", webSocket}, {"see each other", seeEachOther}, {"smooth movement", smoothMotion}, {"throw", throwToFriend},
         {"catch", catchBall}, {"grab the same thing, hand it over", fightOverCan}, {"walk into crates", knockOver},
         {"dropout and return", dropout}, {"sounds travel", soundsTravel}, {"bad network", badNetwork}, {"cheating and garbage", cheating},
-        {"ride together", rideTogether}, {"shoot-out", shootOut}, {"fly together", flyTogether}, {"respawning from the menu", respawning}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
+        {"match rules", matchRules}, {"a match with bots", matches}, {"ride together", rideTogether}, {"shoot-out", shootOut}, {"fly together", flyTogether}, {"respawning from the menu", respawning}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

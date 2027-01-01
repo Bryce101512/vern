@@ -10,6 +10,7 @@
 
 namespace vern {
 
+void addStrongpoints(Builder& b);  // what the two sides fight over
 void addHelipad(Builder& b, Vec3 middle);  // painted ring and H
 void addDowntown(Builder& b);
 void addSuburbs(Builder& b);

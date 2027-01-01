@@ -2,6 +2,7 @@
 
 #include "buildings.h"
 #include "terrain.h"
+#include "../game/match_spec.h"
 
 namespace vern {
 namespace {
@@ -27,6 +28,28 @@ void addHelipad(Builder& b, Vec3 pad) {
     }
     for (float side : {-1.0f, 1.0f}) b.quad({pad.x + side * 2.4f - 0.45f, 0.022f, pad.z + 4}, {0.9f, 0, 0}, {0, 0, -8}, kPaint, Material::Asphalt, 2);
     b.quad({pad.x - 1.95f, 0.022f, pad.z + 0.45f}, {3.9f, 0, 0}, {0, 0, -0.9f}, kPaint, Material::Asphalt, 2);
+}
+
+// A flagpole, a painted ring, and something to hide behind on every side. The
+// lanes stay open for cars.
+void addStrongpoints(Builder& b) {
+    for (const Strongpoint& p : kStrongpoints) {
+        b.cylinder(p.flag, p.flag + Vec3{0, 6.4f, 0}, 0.055f, 0.045f, 8, kSteel, Material::Metal);
+        b.box(p.flag - Vec3{0.35f, 0, 0.35f}, p.flag + Vec3{0.35f, 0.25f, 0.35f}, kPavement, Material::Concrete);
+        for (int k = 0; k < 48; k += 2) {  // dashes round the edge
+            const float a = 2 * kPi * float(k) / 48, e = 2 * kPi * float(k + 1) / 48;
+            const auto at = [&](float angle, float r) { const Vec3 v = p.middle + Vec3{std::cos(angle) * r, 0, std::sin(angle) * r}; return Vec3{v.x, std::fabs(v.x) > 4.5f && std::fabs(v.z - p.middle.z) > 4.5f ? 0.152f : 0.014f, v.z}; };
+            const uint32_t i = b.vertex(at(a, kPointRadius), {0, 1, 0}, kPaint, Material::Asphalt), j = b.vertex(at(e, kPointRadius), {0, 1, 0}, kPaint, Material::Asphalt);
+            const uint32_t m = b.vertex(at(e, kPointRadius - 0.25f), {0, 1, 0}, kPaint, Material::Asphalt), n = b.vertex(at(a, kPointRadius - 0.25f), {0, 1, 0}, kPaint, Material::Asphalt);
+            b.triangle(i, n, m);
+            b.triangle(i, m, j);
+        }
+        for (float s : {-1.0f, 1.0f}) {
+            addBarrier(b, p.middle.x + s * 3.5f, p.middle.z - s * 6.6f, true);
+            addBarrier(b, p.middle.x - s * 7.2f, p.middle.z + s * 3.4f, false);
+            b.box(p.middle + Vec3{s * 5.4f - 0.9f, 0, s * 5.6f - 0.45f}, p.middle + Vec3{s * 5.4f + 0.9f, 1.05f, s * 5.6f + 0.45f}, {0.16f, 0.14f, 0.10f}, Material::Plain);  // sandbags
+        }
+    }
 }
 
 // ---------------------------------------------------------------- downtown

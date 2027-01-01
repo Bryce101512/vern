@@ -39,7 +39,7 @@ drive into the warehouses, and ford the river slowly.
 | Grip | Grab an object, a ladder or a ledge. Let go while moving your hand to throw |
 | Grip with both hands | Carry one object together |
 | X | Mute or unmute your microphone |
-| Menu button (left hand, ☰) | Opens a small panel. Press **RESPAWN ME** or **RESPAWN HELICOPTER** with a fingertip, even in the air |
+| Menu button (left hand, ☰) | Opens a small panel. Press **RESPAWN ME** or **RESPAWN HELICOPTER** with a fingertip, even in the air. Matches and sides are here too |
 | Trigger | Closes the index finger (used for more in later phases) |
 
 ### Driving the jeep
@@ -137,6 +137,24 @@ The head counts three times, legs about half. Health comes back after five secon
 you get up again at the start four seconds later. Everybody can hurt everybody. Bullets also wear down the jeep and the
 helicopter; a wrench puts that right.
 
+## Matches
+
+![A match starting, a flag taken, and choosing where to get up](docs/match.png)
+
+Press the menu button and **START MATCH**. Westland starts where you always do, Eastmark at the far end of Main Street.
+
+- Three flags, **ALPHA**, **BRAVO** and **CHARLIE**, stand at the crossings between the bases. Stand in the painted ring to take one: about
+  eight seconds alone, faster together. Nothing moves while both sides have the same number of people in it.
+- Each flag you hold earns half a point a second and each knockout one point. First to 200 wins, or whoever leads after eight minutes. The next match
+  starts by itself.
+- You get up with a rifle and a pistol, at your base or at a flag your side holds. Press which one while you are knocked out.
+- You cannot hurt your own side, and only your own side wears name tags.
+- The score, the time and the flags are on the back of your left hand, above your health. Letters in the sky show where the flags are.
+- **JOIN EASTMARK / WESTLAND** in the menu changes sides. Without a match everything is as before.
+
+**Test bots** are for trying this alone: **TEST BOTS - ADD** in the menu fills both sides up to four. They are only there while you are alone in
+your room, and leave when somebody joins. They are not meant for the finished game: set `kTestBots` to `false` in `game/match_spec.h` and they are gone.
+
 ## Multiplayer
 
 You start in a private room of your own. Its six-digit code is on the board beside the
@@ -189,6 +207,7 @@ It redeploys on every push, which drops players for a moment; they reconnect by 
 | Walking in through a door and up three flights of stairs to a roof | Pass |
 | Private rooms on a real server: two rooms at once, full rooms, guessing codes | Pass |
 | Sound: direction, distance, walls, echoes, loudness, voice quality under an uneven network (`tests/test_sound.cpp`) | Pass, measured by computer, not by ear |
+| Matches: taking flags, score and clock, getting up armed, changing sides, and bots fighting for two minutes and making way for a friend (`tests/test_online.cpp`) | Pass |
 | Encrypted connection with the headset's own network code, including refusing fake servers | Pass |
 | The whole app on a simulated headset and software GPU, with memory checking | 1,500 frames, no leaks; also pause/resume, lost tracking, no floor data, unsupported headset |
 | Built into a signed APK by GitHub | See the Actions tab |

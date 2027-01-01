@@ -7,6 +7,8 @@
 #include "../game/props.h"
 #include "../physics/helicopter.h"
 #include "../physics/physics_world.h"
+#include "bots.h"
+#include "match.h"
 #include "protocol.h"
 
 namespace vern {
@@ -27,7 +29,8 @@ public:
     // `everything` includes objects that have not moved, for someone who just arrived.
     Snapshot snapshotFor(int id, double now, bool everything = true);
 
-    int playerCount() const;
+    int playerCount() const;  // people, not bots
+    const Match& match() const { return match_; }
     int propCount() const { return int(props_.size()); }
 
 private:
@@ -43,8 +46,14 @@ private:
         float health = 100;
         double hurtAt = -100, downAt = -1, homeUntil = -1;
         int score = 0;
+        double switchedAt = -10;
         double renewedAt = -10;   // last asked for a new helicopter
         uint8_t hurtBy = kNobody;
+        bool bot = false;
+        int team = 0;
+        uint8_t life = 0;         // counts up each time we send them back to their spawn
+        int spawnAt = 0;          // 0 the base, or the point they would like
+        uint8_t gifts[2] = {kNoGift, kNoGift};
         std::vector<ShotNet> toWatch;
         float shotsLeft[4] = {2, 2, 2, 2}, pelletsLeft[4] = {};  // nobody fires faster than the gun can
         std::vector<uint8_t> toSee;  // cars whose new shape it has not been sent
@@ -62,6 +71,7 @@ private:
         float lonely = 0;     // seconds lying about with nobody near
         uint8_t lastOwner = kNobody;
         double releasedAt = -10;
+        double givenAt = -10;  // handed out by us, and not yet reported back
         bool moved = false;   // its owner has just respawned: may turn up anywhere once
         bool mended = false;  // being worked on with a wrench
         double shownAt = 0;
@@ -85,6 +95,27 @@ private:
     HeliFlight autopilot_;  // lands it if the pilot is cut off in the air
     float wear_[2] = {};    // bullet damage to the jeep and the helicopter, 1 is ruined
     void shoot(int id, const ClientState& in, double now);
+    void hurt(int victim, float damage, int by, double now);
+    bool there(const Player& p) const { return p.connected || p.bot; }
+    bool sameSide(int a, int b) const { return match_.on() && players_[a].team == players_[b].team; }
+    int smallerTeam(int except) const;
+    void sendHome(int id, double now);      // to their spawn, armed
+    void arm(int id, double now);
+    void startMatch(double now);
+    void endMatch(double now);
+    Match match_;
+    // Computer soldiers, in server_bots.cpp.
+    Bot bots_[kMaxPlayers];
+    bool wantBots_ = false;
+    double now_ = 0;
+    int nextBot_ = 0;
+    void stepBots(float dt, double now);
+    void removeBots();
+    void placeBot(int id, double now);
+    void botSenses(int id);
+    void botWalks(int id, float dt);
+    void botShoots(int id, double now);
+    void botPose(int id);
     bool canSee(Vec3 from, const PlayerNet& who) const;
     Pose seatSpace(const PlayerNet& p) const;
     float wreckAlone_ = 0;  // seconds the helicopter has lain broken with nobody near

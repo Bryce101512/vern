@@ -15,7 +15,7 @@ namespace vern {
 
 // Raise this whenever the format or the prop list changes. The server turns
 // away headsets with a different number and they show "UPDATE NEEDED".
-inline constexpr uint16_t kProtocolVersion = 10;
+inline constexpr uint16_t kProtocolVersion = 11;
 
 inline constexpr int kMaxPlayers = 8;
 inline constexpr uint8_t kNobody = 0xff;
@@ -42,6 +42,8 @@ struct PlayerNet {
     HandNet hands[2];
     bool onGround = true;
     uint8_t health = 100;  // as the server knows it; 0 while knocked out
+    uint8_t team = 0;    // 0 Westland, 1 Eastmark. Decided by the server
+    bool bot = false;    // a computer soldier
     uint8_t seat = 0;    // 0 on foot, or a Seat. Seated, all positions are in the vehicle's own space
 };
 
@@ -106,7 +108,8 @@ enum class RejectReason : uint8_t {
 };
 struct Reject { RejectReason reason = RejectReason::Full; };
 
-inline constexpr uint8_t kRespawnMe = 1, kRespawnHeli = 2;
+// Asked for with the menu, as bits of ClientState::ask.
+inline constexpr uint8_t kRespawnMe = 1, kRespawnHeli = 2, kStartMatch = 4, kEndMatch = 8, kSwitchTeam = 16, kBotsOn = 32, kBotsOff = 64;
 
 struct ClientState {
     uint32_t sequence = 0;
@@ -118,10 +121,27 @@ struct ClientState {
     HeliNet heli;
     float repair = 0;    // share of a car's damage this player has just mended
     uint8_t repairing = 0;  // which car
-    uint8_t respawn = 0;     // kRespawnMe, kRespawnHeli: asked for with the menu
+    uint8_t ask = 0;         // from the menu, see above
+    uint8_t spawnAt = 0;     // where to get up in a match: 0 the base, 1 to 3 a point we hold
     std::vector<ShotNet> shots;
     std::vector<HitNet> hits;
 };
+
+enum class MatchPhase : uint8_t { Off, Playing, Over };
+struct PointNet {
+    uint8_t owner = 0;       // 0 nobody, 1 Westland, 2 Eastmark
+    int8_t progress = 0;     // -100 all Westland, 100 all Eastmark
+    bool contested = false;
+};
+struct MatchNet {
+    MatchPhase phase = MatchPhase::Off;
+    uint16_t secondsLeft = 0;
+    uint16_t score[2] = {};
+    PointNet points[3];
+    uint8_t winner = 0;      // when it is over: 0 a draw, 1 Westland, 2 Eastmark
+};
+enum class BotState : uint8_t { Unavailable, Off, On };  // only for somebody alone in a room
+inline constexpr uint8_t kNoGift = 0xff;
 
 struct Snapshot {
     uint32_t timeMs = 0;       // server clock
@@ -138,6 +158,11 @@ struct Snapshot {
     std::vector<ShotNet> shots;
     VehicleNet jeep;
     HeliNet heli;
+    uint8_t yourTeam = 0;
+    uint8_t yourLife = 0;      // goes up whenever the server wants you back at your spawn
+    uint8_t gifts[2] = {kNoGift, kNoGift};  // guns to put on, when you get up in a match
+    BotState bots = BotState::Unavailable;
+    MatchNet match;
 };
 
 // 20 ms of somebody's speech. The server passes it on unopened.

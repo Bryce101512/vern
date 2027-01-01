@@ -252,6 +252,10 @@ SoundBank::SoundBank() {
         sounds_[size_t(r.sound)].push_back(std::move(w));
     }
     add(Sound::Confirm, tones({1480.0f}, 0.03f), 0.12f);
+    add(Sound::Taken, tones({523.3f, 659.3f, 784.0f}, 0.10f), 0.22f);
+    add(Sound::Lost, tones({440.0f, 349.2f, 293.7f}, 0.13f), 0.22f);
+    add(Sound::Victory, tones({523.3f, 659.3f, 784.0f, 1046.5f, 784.0f, 1046.5f}, 0.16f), 0.26f);
+    add(Sound::Defeat, tones({392.0f, 349.2f, 311.1f, 261.6f}, 0.24f), 0.26f);
     add(Sound::Down, tones({196.0f, 147.0f}, 0.22f), 0.35f);
 }
 

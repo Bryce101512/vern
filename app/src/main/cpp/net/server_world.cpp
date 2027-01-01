@@ -6,6 +6,7 @@
 
 #include "../game/seats.h"
 #include "../game/props.h"
+#include "server_map.h"
 
 namespace vern {
 namespace {
@@ -33,8 +34,7 @@ Pose after(Pose p, Vec3 velocity, Vec3 spin, float seconds) {
 }  // namespace
 
 ServerWorld::ServerWorld() {
-    static const auto map = PhysicsWorld::makeMap(buildRavenCity(false).solids, countryHills());  // the same for every room
-    physics_.addMap(map);
+    physics_.addMap(serverMap().physics);
     for (const PropSpec& spec : ravenCityProps()) {
         Prop p;
         p.home = spec.home;
@@ -50,7 +50,16 @@ int ServerWorld::playerCount() const {
     return int(std::count_if(std::begin(players_), std::end(players_), [](const Player& p) { return p.connected; }));
 }
 
+const ServerMap& serverMap() {  // the same for every room
+    static const ServerMap map = [] {
+        const std::vector<Solid> solids = buildRavenCity(false).solids;
+        return ServerMap{PhysicsWorld::makeMap(solids, countryHills()), NavGrid(solids)};
+    }();
+    return map;
+}
+
 int ServerWorld::join(uint64_t token, double now) {
+    removeBots();  // people first
     int place = -1;
     for (int i = 0; i < kMaxPlayers; ++i) {
         const Player& p = players_[i];
@@ -63,9 +72,11 @@ int ServerWorld::join(uint64_t token, double now) {
     Player& p = players_[place];
     p = Player{};
     p.connected = true;
+    p.team = smallerTeam(place);
     p.token = token;
     for (size_t i = 0; i < props_.size(); ++i)
         if (props_[i].car && physics_.metal(props_[i].body).isDented()) p.toSee.push_back(uint8_t(i));
+    if (match_.on()) sendHome(place, now);
     return place;
 }
 
@@ -150,7 +161,22 @@ void ServerWorld::respawn(int id, uint8_t what, double now) {
         p.hurtBy = kNobody;
         p.homeUntil = now + 4;
         for (Prop& prop : props_) if (prop.owner == id && isGun(prop.kind)) prop.moved = true;  // the guns they carry come along
+        if (match_.on()) arm(id, now);
     }
+    if (what & kStartMatch && !match_.on()) startMatch(now);
+    if (what & kEndMatch && match_.on()) endMatch(now);
+    if (what & kSwitchTeam && now - p.switchedAt > 2) {
+        p.switchedAt = now;
+        p.team = 1 - p.team;
+        removeBots();  // they fill up again around the new sides
+        p.state.seat = 0;
+        sendHome(id, now);
+    }
+    if (kTestBots && what & kBotsOn && playerCount() == 1) {
+        wantBots_ = true;
+        if (!match_.on()) startMatch(now);
+    }
+    if (what & kBotsOff) { wantBots_ = false; removeBots(); }
     Prop& heli = props_[kHeli];
     if ((what & kRespawnHeli) && now - p.renewedAt > 1 && !(heli.owner != kNobody && heli.owner != id && heli.claim == Claim::Hold)) {  // not from under another pilot
         p.renewedAt = now;
@@ -222,7 +248,8 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
     p.clock = p.clock > 1e17 ? difference : std::min(p.clock + 0.0002, difference);
     const float late = float(std::clamp(difference - p.clock, 0.0, 0.25));
 
-    if (in.respawn) respawn(id, in.respawn, now);
+    p.spawnAt = in.spawnAt;
+    if (in.ask) respawn(id, in.ask, now);
 
     // Movement is run by the headset so it feels instant. The server checks it.
     PlayerNet s = in.me;
@@ -240,7 +267,10 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
     const bool sane = std::fabs(s.feet.x) < 720 && std::fabs(s.feet.z) < 720 && s.feet.y > -5 && s.feet.y < 200 &&
                       length(flat(s.head.position - s.feet)) < 2.5f && std::fabs(s.head.position.y - s.feet.y) < 3.0f;
     const float reach = 1.5f + kMaxPlayerSpeed * float(now - p.movedAt);
-    const bool backHome = now < p.homeUntil && length(s.feet) < 15;  // just got up again at the start
+    bool backHome = false;  // just got up again
+    if (now < p.homeUntil)
+        for (int k = 0; k <= kPoints; ++k)
+            backHome |= (k == 0 || (match_.on() && match_.holds(p.team, k - 1))) && length(s.feet - spawnPlace(match_.on(), p.team, k, 0x8080)) < 15;
     if (sane && (!p.placed || backHome || length(s.feet - p.state.feet) < reach)) {
         if (backHome) p.homeUntil = -1;
         for (HandNet& h : s.hands)
@@ -296,7 +326,8 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
         if (n.claim == Claim::None) { prop.releasedAt = now; release(prop); }
     }
     for (size_t i = 0; i < props_.size(); ++i)
-        if (props_[i].owner == id && !listed[i]) { props_[i].releasedAt = now; release(props_[i]); }
+        if (props_[i].owner == id && !listed[i] && now - props_[i].givenAt > 2.5) { props_[i].releasedAt = now; release(props_[i]); }
+    for (uint8_t& g : p.gifts) if (g != kNoGift && (listed[g] || now - props_[g].givenAt > 2.5)) g = kNoGift;
 }
 
 // ---------------------------------------------------------------- shooting
@@ -342,28 +373,106 @@ void ServerWorld::shoot(int id, const ClientState& in, double now) {
             if (length(physics_.pose(props_[heli ? kHeli : kJeep].body).position - eyes) < 700) wear_[heli] = std::min(1.0f, wear_[heli] + gun.damage / (heli ? 900.0f : 700.0f));
             continue;
         }
-        if (h.target >= kMaxPlayers || h.target == id) continue;
+        if (h.target >= kMaxPlayers || h.target == id || sameSide(id, h.target)) continue;
         Player& who = players_[h.target];
-        if (!who.connected || !who.placed || who.health <= 0 || !canSee(eyes, who.state)) continue;
-        who.health -= gun.damage * (h.part == 1 ? 3.0f : h.part == 2 ? 0.6f : 1.0f);
-        who.hurtAt = now;
-        who.hurtBy = uint8_t(id);
-        if (who.health <= 0) {
-            who.health = 0;
-            who.downAt = now;
-            p.score = std::min(p.score + 1, 255);
-        }
+        if (!there(who) || !who.placed || who.health <= 0 || !canSee(eyes, who.state)) continue;
+        hurt(h.target, gun.damage * (h.part == 1 ? 3.0f : h.part == 2 ? 0.6f : 1.0f), id, now);
     }
 }
 
+void ServerWorld::hurt(int victim, float damage, int by, double now) {
+    Player& who = players_[victim];
+    if (who.health <= 0) return;
+    who.health -= damage;
+    who.hurtAt = now;
+    who.hurtBy = uint8_t(by);
+    if (who.health > 0) return;
+    who.health = 0;
+    who.downAt = now;
+    players_[by].score = std::min(players_[by].score + 1, 255);
+    match_.knockout(players_[by].team);
+}
+
+// ------------------------------------------------------------------ matches
+
+int ServerWorld::smallerTeam(int except) const {
+    int size[2] = {};
+    for (int i = 0; i < kMaxPlayers; ++i) if (i != except && players_[i].connected) ++size[players_[i].team];
+    return size[1] < size[0] ? 1 : 0;
+}
+
+// A long gun for the back and a pistol for the hip, unless they have them already.
+void ServerWorld::arm(int id, double now) {
+    Player& p = players_[id];
+    const Vec3 at = spawnPlace(true, p.team, 0, 0x8080);
+    for (int slot = 0; slot < 2; ++slot) {
+        const auto fits = [&](const Prop& prop) { return isGun(prop.kind) && (prop.kind == PropKind::Pistol) == (slot == 0); };
+        if (std::any_of(props_.begin(), props_.end(), [&](const Prop& prop) { return prop.owner == id && fits(prop); })) continue;
+        int best = -1;
+        float most = -1;
+        for (size_t i = 0; i < props_.size(); ++i) {  // whichever nobody has or is near; a rifle before a shotgun
+            if (props_[i].owner != kNobody || !fits(props_[i])) continue;
+            float near = 60;
+            const Vec3 lies = physics_.pose(props_[i].body).position;
+            for (const Player& o : players_) if (there(o) && o.placed && &o != &p) near = std::min(near, length(o.state.feet - lies));
+            const float worth = near + (props_[i].kind == PropKind::Rifle ? 100.0f : 0.0f);
+            if (worth > most) { most = worth; best = int(i); }
+        }
+        if (best < 0) continue;
+        Prop& prop = props_[size_t(best)];
+        prop.owner = uint8_t(id);
+        prop.claim = Claim::Hold;
+        prop.state = GunState::full(gunOf(prop.kind)).packed();
+        prop.givenAt = prop.heardAt = prop.changedAt = now;
+        prop.moved = true;
+        physics_.setMotion(prop.body, true, false);
+        physics_.teleport(prop.body, {at + Vec3{0, 1, 0}, {}});
+        p.gifts[slot] = uint8_t(best);
+    }
+}
+
+void ServerWorld::sendHome(int id, double now) {
+    Player& p = players_[id];
+    p.health = 100;
+    p.downAt = -1;
+    p.hurtBy = kNobody;
+    if (p.bot) return placeBot(id, now);
+    ++p.life;
+    p.homeUntil = now + 4;
+    if (!match_.on()) return;
+    for (Prop& prop : props_) if (prop.owner == id && isGun(prop.kind)) { prop.moved = true; prop.state = GunState::full(gunOf(prop.kind)).packed(); }
+    arm(id, now);
+}
+
+void ServerWorld::startMatch(double now) {
+    match_.start();
+    for (Player& p : players_) p.score = 0;
+    for (int i = 0; i < kMaxPlayers; ++i) if (there(players_[i])) sendHome(i, now);
+}
+
+void ServerWorld::endMatch(double now) {
+    match_.stop();
+    removeBots();
+    for (int i = 0; i < kMaxPlayers; ++i) if (players_[i].connected) { players_[i].score = 0; sendHome(i, now); }
+}
+
 void ServerWorld::step(float dt, double now) {
-    for (Player& p : players_) {
+    now_ = now;
+    if (match_.on()) {
+        std::vector<Match::Soldier> up;
+        for (const Player& p : players_)
+            if (there(p) && p.placed && p.health > 0) up.push_back({p.state.seat ? seatSpace(p.state).position : p.state.feet, p.team});
+        if (match_.step(dt, up)) startMatch(now);
+    }
+    if (kTestBots) stepBots(dt, now);
+    for (int id = 0; id < kMaxPlayers; ++id) {
+        Player& p = players_[id];
         for (size_t g = 0; g < 4; ++g) {
             const float rate = gunSpec(GunKind(g)).perSecond * 1.2f;
             p.shotsLeft[g] = std::min(p.shotsLeft[g] + rate * dt, 2 + rate * 0.5f);
         }
         if (p.downAt >= 0) {
-            if (now - p.downAt > 4) { p.health = 100; p.downAt = -1; p.homeUntil = now + 4; p.hurtBy = kNobody; }
+            if (now - p.downAt > (match_.on() ? kBackInMatch : kBackInRoam)) sendHome(id, now);
         } else if (p.health < 100 && now - p.hurtAt > 5) {
             p.health = std::min(100.0f, p.health + 14 * dt);
         }
@@ -443,6 +552,8 @@ void ServerWorld::step(float dt, double now) {
             if (prop.car) physics_.setMetal(prop.body, {});
             if (isGun(prop.kind)) prop.state = GunState::full(gunOf(prop.kind)).packed();
         }
+        match_.stop();
+        wantBots_ = false;
         wear_[0] = wear_[1] = 0;
         jeep_ = {};
         heli_ = {};
@@ -455,12 +566,19 @@ Snapshot ServerWorld::snapshotFor(int id, double now, bool everything) {
     s.timeMs = uint32_t(uint64_t(now * 1000.0));
     s.ack = players_[id].sequence;
     for (int i = 0; i < kMaxPlayers; ++i)
-        if (i != id && players_[i].connected && players_[i].placed) {
+        if (i != id && there(players_[i]) && players_[i].placed) {
             s.players.push_back({uint8_t(i), players_[i].state});
+            s.players.back().state.team = uint8_t(players_[i].team);
+            s.players.back().state.bot = players_[i].bot;
             s.players.back().state.health = uint8_t(std::ceil(players_[i].health));
         }
     s.yourHealth = uint8_t(std::ceil(players_[id].health));
     s.yourScore = uint8_t(players_[id].score);
+    s.yourTeam = uint8_t(players_[id].team);
+    s.yourLife = players_[id].life;
+    for (int k = 0; k < 2; ++k) s.gifts[k] = players_[id].gifts[k];
+    s.bots = !kTestBots || playerCount() > 1 ? BotState::Unavailable : wantBots_ ? BotState::On : BotState::Off;
+    s.match = match_.net();
     s.hurtBy = players_[id].hurtBy;
     for (int k = 0; k < 2; ++k) s.wear[k] = uint8_t(wear_[k] * 255.0f + 0.5f);
     s.shots = std::exchange(players_[id].toWatch, {});

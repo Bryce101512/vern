@@ -14,6 +14,7 @@
 #include "jeep.h"
 #include "keypad.h"
 #include "quick_menu.h"
+#include "match_spec.h"
 #include "online.h"
 #include "props.h"
 #include "soundscape.h"
@@ -50,6 +51,8 @@ public:
     float noseSpin() const { return noseSpin_; }
     const Surroundings& around() const { return sound_.around(); }
     const QuickMenu& menu() const { return menu_; }
+    const std::string& news() const { return news_; }
+    int wornGun(int slot) const { return worn_[slot]; }
     bool knockedOut() const { return down_; }
     HeliNet heliLook() const { return online_.heli(); }
     FlightState flight() const;
@@ -71,6 +74,12 @@ private:
     void useMenu(const PlayerInput& input, float dt);
     void respawnNow(const PlayerInput& input);  // what the menu asked for last frame
     void goHome(const PlayerInput& input);
+    std::vector<MenuItem> menuItems() const;
+    // game_match.cpp
+    void followMatch(float dt);
+    void wearGifts();
+    void drawMatch();
+    void announce(std::string words, Paint color, Sound sound);
     void drawOthers(float dt);
     // game_jeep.cpp
     Pose carSoon(float dt) const;  // the vehicle we sit in
@@ -156,6 +165,12 @@ private:
     QuickMenu menu_;
     bool menuWasDown_ = false;
     MenuChoice chosen_ = MenuChoice::None;
+    bool choosing_ = false;        // the panel asks where to get up
+    int spawnChoice_ = 0, lifeSeen_ = -1;
+    MatchNet matchWas_;
+    std::string news_;             // floating in front of you for a moment
+    Paint newsColor_;
+    float newsFor_ = 0, clock_ = 0;
     std::string typed_;        // room code so far
     float sinceTyped_ = 0;
     float keyBuzz_[2] = {};

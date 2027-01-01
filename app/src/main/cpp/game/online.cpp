@@ -69,7 +69,7 @@ uint8_t Online::state(size_t i) const {
 
 // If we run it, we put the new one on the pad. If nobody does, the server will.
 void Online::newHelicopter() {
-    respawn_ |= kRespawnHeli;
+    ask_ |= kRespawnHeli;
     if (joined_ && !isOurs(kHeli)) return;
     Prop& p = props_[kHeli];
     physics_->teleport(p.body, ravenCityProps()[kHeli].home);
@@ -118,7 +118,7 @@ void Online::joinedServer(const Welcome& welcome, const Player& player) {
     outbox_.clear();
     sequence_ = 0;
     sentSeat_ = 0;
-    respawn_ = 0;
+    ask_ = 0;
     seatSince_ = 0;
     if (player.seat()) seatLost_ = true;  // the jeep may be elsewhere in this room
     others_.clear();
@@ -316,7 +316,7 @@ AvatarInput Online::bodyOf(const Remote& o) {
     if (in.seated) in.cushion = seatCushion(Seat(o.state.seat));
     in.driving = atControls(Seat(o.state.seat));
     in.showHead = true;
-    in.side = o.id & 1;
+    in.side = o.state.team;
     return in;
 }
 
@@ -438,7 +438,8 @@ void Online::finish(float dt, const Player& player) {
     s.repair = std::min(repair_, 1.0f);
     s.repairing = repairing_;
     repair_ = 0;
-    s.respawn = std::exchange(respawn_, uint8_t(0));
+    s.ask = std::exchange(ask_, uint8_t(0));
+    s.spawnAt = spawnAt_;
     s.me.head = local * player.head();
     s.me.feet = player.seat() ? Vec3{} : player.feet();
     s.me.velocity = player.velocity();

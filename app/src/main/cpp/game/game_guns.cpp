@@ -7,6 +7,7 @@
 #include "../render/text.h"
 #include "../world/surface.h"
 #include "game.h"
+#include "hit_test.h"
 
 namespace vern {
 namespace {
@@ -24,19 +25,6 @@ Quat between(Vec3 from, Vec3 to) {
 Quat about(Vec3 axis, float angle) {
     const float s = std::sin(angle * 0.5f);
     return {axis.x * s, axis.y * s, axis.z * s, std::cos(angle * 0.5f)};
-}
-
-// Does the way from a to b pass within r of the bone from p to q? If so, how far along.
-bool passes(Vec3 a, Vec3 b, Vec3 p, Vec3 q, float r, float* share) {
-    const Vec3 u = b - a, v = q - p, w = a - p;
-    const float uu = dot(u, u), uv = dot(u, v), vv = std::max(dot(v, v), 1e-9f), uw = dot(u, w), vw = dot(v, w);
-    const float d = uu * vv - uv * uv;
-    float s = d > 1e-9f ? clampf((uv * vw - vv * uw) / d, 0, 1) : 0;
-    const float t = clampf((uv * s + vw) / vv, 0, 1);
-    s = uu > 1e-9f ? clampf((uv * t - uw) / uu, 0, 1) : 0;
-    if (length(w + u * s - v * t) > r) return false;
-    *share = s;
-    return true;
 }
 
 Sound shotSound(GunKind k) { return k == GunKind::Pistol ? Sound::ShotPistol : k == GunKind::Rifle ? Sound::ShotRifle : Sound::ShotShotgun; }
@@ -69,6 +57,7 @@ Pose Game::holster(Pose belt, int slot) const {
 }
 
 void Game::useGuns(const PlayerInput& input, float dt) {
+    wearGifts();
     const Pose belt = beltPose(dt);
     const auto sound = [&](WorldSoundKind kind, Vec3 at, float strength) {
         const WorldSound s{kind, at, strength};
@@ -474,7 +463,9 @@ void Game::flyBullets(float dt) {
         b.age = 99;
         if (what == Person) {
             effects_.impact(at, normalize(from - to), 4, 1);
-            if (ours && victim >= 0) {
+            bool friendly = false;  // in a match you cannot hurt your own side
+            if (ours && victim >= 0 && online_.match().phase != MatchPhase::Off) for (const auto& o : online_.others()) friendly |= o->id == victim && o->state.team == online_.team();
+            if (ours && victim >= 0 && !friendly) {
                 online_.hit({uint8_t(victim), uint8_t(b.gun), uint8_t(part)});
                 if (loud++ < 2) sound_.notice(Sound::Confirm);
             }
@@ -537,10 +528,19 @@ PlayerInput Game::feelHealth(const PlayerInput& input, float dt) {
         carrying_[0] = carrying_[1] = -1;
         if (player_.seat()) getOut(input);
     }
-    if (health > 0 && healthWas_ == 0) {  // up again, back at the start
+    const int life = online_.life();
+    if (life != lifeSeen_) {  // the server wants us back at our spawn: up again, a new match, or the other side
+        const bool go = life >= 0 && (lifeSeen_ >= 0 || online_.match().phase != MatchPhase::Off);
+        lifeSeen_ = life;
+        if (go) {
+            pain_ = 0;
+            player_.drop(physics_, false);
+            goHome(input);
+        }
+    }
+    if (health > 0 && down_) {
         down_ = false;
         pain_ = 0;
-        goHome(input);
     }
     healthWas_ = health;
     pain_ = std::max(0.0f, pain_ - dt * 0.9f);
@@ -626,8 +626,10 @@ void Game::drawGuns() {
         const Quat turn = yawRotation(yawOf(player_.head().rotation));
         const Vec3 at = eye + rotate(turn, {0, 0, -1.6f}), right = rotate(turn, {1, 0, 0});
         const int by = online_.hurtBy();
+        bool bot = false;
+        for (const auto& o : online_.others()) bot |= o->id == by && o->state.bot;
         drawText(draw_, "KNOCKED OUT", at + Vec3{0, 0.10f, 0}, right, {0, 1, 0}, 0.11f, {4, 4, 4, Material::Glow});
-        drawText(draw_, by == kNobody ? "BACK IN A MOMENT" : "BY PLAYER " + std::to_string(by + 1) + " - BACK IN A MOMENT", at - Vec3{0, 0.07f, 0}, right, {0, 1, 0}, 0.045f, {4, 4, 4, Material::Glow});
+        drawText(draw_, by == kNobody ? "BACK IN A MOMENT" : std::string(bot ? "BY BOT " : "BY PLAYER ") + std::to_string(by + 1) + " - BACK IN A MOMENT", at - Vec3{0, 0.07f, 0}, right, {0, 1, 0}, 0.045f, {4, 4, 4, Material::Glow});
     }
 }
 

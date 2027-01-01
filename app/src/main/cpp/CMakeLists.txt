@@ -63,6 +63,7 @@ add_library(vern SHARED
     game/game_heli.cpp
     game/keypad.cpp
     game/quick_menu.cpp
+    game/game_match.cpp
     game/online.cpp
     game/props.cpp
     game/room_code.cpp

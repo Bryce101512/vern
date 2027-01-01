@@ -154,6 +154,17 @@ headset from what it knows has happened, and drawn as cards in one GPU call.
   it cannot fire that fast, and that there is no wall between, and only then takes health away.
 - **Health** is kept by the server. Hurt and knocked-out views are a tint in the shaders (`withMood` in `frame.glsl`).
 
+## How matches work
+
+- **The rules** (`net/match.cpp`) know only who stands where. The server runs them and sends the result with every snapshot: owner and
+  progress of each flag, score, time. Places and numbers are in `game/match_spec.h`.
+- **Getting up:** the server counts up `yourLife` whenever you have to go to your spawn. Your headset moves you there and the server checks it is a
+  place your side holds. It hands you two free guns (`gifts`), which your headset puts on your body.
+- **On screen:** `game/game_match.cpp`, all drawn from that same snapshot.
+- **Test bots** (`net/server_bots.cpp`) fill empty players' places on the server and are sent like players, so headsets need not know about them. They
+  find their way on a grid made from the map (`net/nav_grid.cpp`), see only what is in front of them, need about a second to react, and miss a lot.
+  Seven of them cost the server about 0.02 ms a step. `kTestBots = false` removes them.
+
 ## How the helicopter works
 
 - **Flight** (`physics/helicopter.cpp`) is plain arithmetic on speeds: lift along the mast, drag in three directions,
@@ -227,7 +238,7 @@ distortion should stay out of the headset view because it causes motion sickness
 4. Jeep, crash damage and the bigger Raven City (done). **Next: measure on the headset**
 5. More ground vehicles
 6. Helicopter, then planes
-7. Combat
-8. Full multiplayer: teams and matches
+7. Combat (guns done)
+8. Full multiplayer: teams and matches (done)
 9. Explosions, smoke, destruction, advanced audio
 10. Optimisation pass (and measuring on the headset in every phase before it)
