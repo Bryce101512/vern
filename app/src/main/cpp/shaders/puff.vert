@@ -13,6 +13,7 @@ layout(location = 0) out vec2 outPlace;
 layout(location = 1) flat out vec4 outColor;
 layout(location = 2) flat out vec2 outKind;  // kind, seed
 layout(location = 3) out vec4 outHaze;
+layout(location = 4) out float outClear;  // how far above the street
 
 void main() {
     vec2 corner = vec2((gl_VertexIndex & 1) * 2 - 1, (gl_VertexIndex >> 1) * 2 - 1);
@@ -26,6 +27,8 @@ void main() {
     float a = inShape.x * 6.2831853;
     vec2 p = vec2(cos(a) * corner.x - sin(a) * corner.y * (1.0 + 6.0 * inShape.w), sin(a) * corner.x + cos(a) * corner.y * (1.0 + 6.0 * inShape.w));
     vec3 world = inCenterSize.xyz + (right * p.x + up * p.y) * inCenterSize.w;
+    // A flat card cut off by the street would show a straight edge: fade it out first.
+    outClear = inCenterSize.y > 0.0 ? world.y / (inCenterSize.w * 0.55) : 1.0;
     outColor = inColor;
     // Thin out instead of filling your eyes. Small wisps can come closer than big clouds.
     outColor.a *= smoothstep(min(0.3, 0.06 + inCenterSize.w), min(2.4, 0.24 + inCenterSize.w * 6.0), dist - inCenterSize.w * 0.5);

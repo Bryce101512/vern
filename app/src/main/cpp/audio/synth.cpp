@@ -251,6 +251,53 @@ SoundBank::SoundBank() {
         for (size_t i = 0; i < w.size(); ++i) w[i] = float(vern_recordings[r.start + i]) / 32768.0f;
         sounds_[size_t(r.sound)].push_back(std::move(w));
     }
+    // Explosions. A shotgun blast slowed to a fifth gives the crack its ragged edge; under
+    // it a pressure wave that drops in pitch, then the rumble, then things landing.
+    for (int i = 0; i < 3; ++i) {
+        Wave w = silence(3.6f);
+        const Wave& shot = get(Sound::ShotShotgun, i % variants(Sound::ShotShotgun));
+        const float slow = n.range(0.30f, 0.40f);
+        for (size_t k = 0; k < w.size(); ++k) {
+            const float at = float(k) * slow;
+            if (at + 1 >= float(shot.size())) break;
+            const size_t j = size_t(at);
+            w[k] += (shot[j] + (shot[j + 1] - shot[j]) * (at - float(j))) * 1.1f;
+        }
+        for (size_t k = 0; k < std::min(w.size(), shot.size()); ++k) w[k] += shot[k] * 0.7f;
+        ring(w, 0.002f, 34 * n.range(0.9f, 1.1f), 0.30f, 1.5f, 2.2f);
+        hiss(w, n, 0.001f, 0.001f, 0.060f, 2400, 0.6f, 1.2f, true);
+        hiss(w, n, 0.010f, 0.020f, 0.42f, 210, 0.7f, 2.0f, true);
+        hiss(w, n, 0.050f, 0.080f, 0.95f, 95, 0.7f, 1.9f, true);
+        grit(w, n, 0.35f, 2.4f, 130, 2600, 0.10f);
+        for (float& v : w) v = std::tanh(v * 1.3f);
+        add(Sound::Blast, w, 0.93f);
+    }
+    for (int i = 0; i < 2; ++i) {  // out of the tube with a bang, then tearing away
+        Wave w = silence(1.7f);
+        hiss(w, n, 0.001f, 0.001f, 0.045f, 1500, 0.6f, 2.2f, true);
+        ring(w, 0.001f, 58, 0.09f, 1.5f, 1.2f);
+        hiss(w, n, 0.030f, 0.050f, 0.36f, 900, 0.8f, 1.1f);
+        hiss(w, n, 0.050f, 0.120f, 0.45f, 2900, 0.7f, 0.45f);
+        add(Sound::RocketLaunch, w, 0.90f);
+        w = silence(0.55f);
+        hiss(w, n, 0.001f, 0.060f, 0.050f, 1900, 0.9f, 0.5f);  // sliding in
+        ring(w, 0.150f, 260, 0.030f, 0.8f);
+        ring(w, 0.150f, 1310, 0.025f, 0.35f);
+        hiss(w, n, 0.150f, 0.001f, 0.014f, 2400, 0.8f, 1.0f);
+        add(Sound::RocketIn, w, 0.50f);
+        w = silence(0.35f);
+        ring(w, 0.001f, 3900 * n.range(0.97f, 1.03f), 0.045f, 0.5f);
+        hiss(w, n, 0.001f, 0.001f, 0.010f, 5200, 0.9f, 0.9f);
+        hiss(w, n, 0.060f, 0.002f, 0.012f, 4300, 0.9f, 0.6f);
+        add(Sound::Pin, w, 0.40f);
+        w = struck(n, 0.6f, {2380, 3610, 5230, 7900}, 0.110f, 6000, 0.5f, 0.003f);
+        add(Sound::Lever, w, 0.45f);
+        w = silence(9.0f);
+        hiss(w, n, 0.001f, 0.001f, 0.040f, 700, 0.7f, 2.4f, true);
+        hiss(w, n, 0.030f, 0.300f, 3.2f, 4200, 0.7f, 1.0f);
+        hiss(w, n, 0.030f, 0.300f, 2.4f, 1300, 0.7f, 0.5f);
+        add(Sound::SmokeHiss, w, 0.42f);
+    }
     add(Sound::Confirm, tones({1480.0f}, 0.03f), 0.12f);
     add(Sound::Taken, tones({523.3f, 659.3f, 784.0f}, 0.10f), 0.22f);
     add(Sound::Lost, tones({440.0f, 349.2f, 293.7f}, 0.13f), 0.22f);

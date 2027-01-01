@@ -41,6 +41,7 @@ public:
     BodyId addSphere(float radius, Pose pose, float mass);
     // Like addBox, but while someone holds it, it passes through everything: a gun must go where you aim it.
     BodyId addGun(Vec3 halfSize, Pose pose, float mass);
+    void passPeople(BodyId id);  // thrown from right beside your body, it must not bounce off you
     Pose pose(BodyId id) const;
     Vec3 velocity(BodyId id) const;
     void setVelocity(BodyId id, Vec3 linear, Vec3 angular);
@@ -80,6 +81,9 @@ public:
     const CarModel& carModel(BodyId id) const;
     void setMetal(BodyId id, const std::vector<Vec3>& moved);  // empty: as new
     void mendMetal(BodyId id, float amount);
+    // An explosion nearby pushes the metal in by up to this many metres, all at once.
+    void dent(BodyId id, Vec3 from, float deep);
+    float metalDistance(BodyId id, Vec3 from) const;  // to the nearest part of a car
     float crumpleMicroseconds() const;  // spent on bending metal in the last step
 
     void drive(BodyId id, float throttle, float steer, float brake, float handbrake);  // throttle below 0 is reverse

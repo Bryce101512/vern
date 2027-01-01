@@ -659,7 +659,18 @@ static void matches() {
     int ticks = 0, downs = 0, owners = 0;
     bool wasDown[8] = {};
     std::map<int, Vec3> before;
+    int thrown = 0, jumps = 0;
+    const Vec3 rest = s.in.hands[0].pose.position;
     for (int i = 0; i < 90 * 120; ++i) {
+        // Meanwhile we throw a grenade up the street every eight seconds, now and then a smoke one.
+        const int step = i % 720;
+        HandInput& h = s.in.hands[0];
+        if (step == 0 || step == 30) h.pose.position = (inverse(s.game.player().rig()) * Pose{s.game.chestPose(i % 2160 == 0 ? 2 : i % 1440 == 0).position, {}}).position;
+        h.grip = step >= 10 && step < 130 ? 1.0f : 0.0f;
+        h.trigger = step >= 60 && step < 66 ? 1.0f : 0.0f;
+        if (step == 100) h.pose.position = s.in.head.position + Vec3{-0.2f, 0, -0.1f};
+        if (step > 120 && step < 130) h.pose.position = h.pose.position + Vec3{0, 4, -7} * kDt;
+        if (step == 131) { h.pose.position = rest; for (size_t k = kFirstGrenade; k < ravenCityProps().size(); ++k) thrown += s.game.online().state(k) == kLit; }
         const auto t0 = std::chrono::steady_clock::now();
         if (i % 90 == 0) { s.server.step(0, s.now); }
         worstTick = std::max(worstTick, std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - t0).count());
@@ -670,7 +681,7 @@ static void matches() {
         size_t n = 0; for (const auto& l : s.game.drawList().shapes) n += l.size();
         shapes = std::max(shapes, n);
         for (const auto& o : s.game.online().others()) {
-            if (before.count(o->id) && o->state.health) { const float step = length(o->state.feet - before[o->id]); if (step < 1) { walked += step; fastest = std::max(fastest, step / kDt); } }
+            if (before.count(o->id) && o->state.health) { const float step = length(o->state.feet - before[o->id]); if (step < 1) { walked += step; if (step / kDt < 9) fastest = std::max(fastest, step / kDt); else ++jumps; } }
             before[o->id] = o->state.feet;
             if (!o->state.health && !wasDown[o->id]) ++downs;
             wasDown[o->id] = !o->state.health;
@@ -679,9 +690,9 @@ static void matches() {
     }
     for (const PointNet& p : s.game.online().match().points) owners += p.owner != 0;
     const MatchNet m = s.game.online().match();
-    std::printf("  two minutes of bots: %.0f m walked, %d knocked out, flags held %d, score %d - %d, %zu shapes, %zu puffs, largest message %zu bytes, top speed %.1f\n", walked, downs, owners, m.score[0], m.score[1], shapes, puffs, s.largest, fastest);
+    std::printf("  two minutes of bots: %.0f m walked, %d knocked out, %d grenades thrown, flags held %d, score %d - %d, %zu shapes, %zu puffs, largest message %zu bytes, top speed %.1f, %d jumps\n", walked, downs, thrown, owners, m.score[0], m.score[1], shapes, puffs, s.largest, fastest, jumps);
     (void)total; (void)heard; (void)ticks;
-    EXPECT(walked > 400 && downs > 2 && downs < 80 && owners > 0 && shapes < 6000 && fastest < 9);
+    EXPECT(walked > 400 && downs > 2 && downs < 80 && owners > 0 && shapes < 6000 && jumps < 12 && thrown > 8);  // a jump: getting up again close to where they fell
     // A friend joins: the bots make way, the match goes on.
     const int friendId = s.server.join(88, s.now);
     s.run(1);
@@ -766,6 +777,94 @@ static void shootOut() {
     EXPECT(a.game.online().health() == 100);
 }
 
+// Grenades and rockets between two people: the same bang for both, hurt by distance, blocked by walls.
+static void explosives() {
+    World w;
+    Person &a = w.people[0], &b = w.people[1];
+    for (int i : {1, 0})  // past the jeep, no faster than the server allows
+        for (float z = 0; z > (i ? -21.0f : -14.0f); z -= 0.9f) { const_cast<PhysicsWorld&>(w.people[i].game.physics()).setWalkerFeet({2.6f, 0, z}); w.run(0.1f); }
+    const size_t frag = grenadeOf(a.id, 0);
+    const auto stateFor = [&](int who) { return w.people[who].game.online().state(frag); };
+    EXPECT(stateFor(0) == kReady && stateFor(1) == kReady);
+    w.reach(0, 1, a.game.chestPose(0).position, 0.4f);
+    a.in.hands[1].grip = 1; w.run(0.5f);
+    EXPECT(a.game.player().hand(1).held == a.game.propBody(frag) && stateFor(1) == kPinIn && w.disagreement(frag) < 0.05f);
+    a.in.hands[1].trigger = 1; w.run(0.1f); a.in.hands[1].trigger = 0; w.run(0.3f);
+    EXPECT(stateFor(0) == kPinOut && stateFor(1) == kPinOut);
+    // Underarm, toward the other.
+    w.reach(0, 1, a.head() + Vec3{0.2f, -0.5f, -0.05f}, 0.3f);
+    for (int i = 0; i < 10; ++i) { a.in.hands[1].pose.position = a.in.hands[1].pose.position + Vec3{0, 2.2f, -4.6f} * kDt; w.tick(); }
+    a.in.hands[1].grip = 0; w.run(0.25f);
+    EXPECT(stateFor(0) == kLit);
+    const size_t scorched = b.game.scorches();
+    float took = 0, apart = 0;
+    Vec3 last;
+    while (stateFor(1) != kRefilling && took < 6) { if (!isStowed(stateFor(0))) { last = w.prop(1, frag); if (took > 0.5f) apart = std::max(apart, length(w.prop(0, frag) - last)); } w.tick(); took += kDt; }
+    w.run(0.3f);
+    EXPECT(length(b.game.player().feet() - a.game.player().feet()) > 5.5f);
+    const float far = length(last - b.game.player().feet());
+    std::printf("  rolled to %.1f m from the other player, went off after %.1f s, seen at most %.2f m apart; health %d and %d\n", far, took + 0.25f, apart, a.game.online().health(), b.game.online().health());
+    EXPECT(took > kFuse - 0.6f && took < kFuse + 0.5f && b.game.scorches() == scorched + 1 && a.game.scorches() == 1);
+    EXPECT(far < 9 ? b.game.online().health() < 100 : b.game.online().health() == 100);
+    EXPECT(!a.game.player().hand(1).held || a.game.player().hand(1).held == kNoBody);
+    w.run(kRefillSeconds + 0.5f);
+    EXPECT(stateFor(0) == kReady);
+    const int score = a.game.online().score();
+    // Kept in the hand after the lever has gone: it takes you with it, and nobody gets the credit.
+    w.reach(0, 1, a.game.chestPose(0).position, 0.4f);
+    a.in.hands[1].grip = 1; w.run(0.3f);
+    a.in.hands[1].trigger = 1; w.run(0.1f); a.in.hands[1].trigger = 0; w.run(0.2f);
+    a.in.hands[1].grip = 0; w.run(4.2f);  // dropped at your own feet
+    EXPECT(a.game.knockedOut() && a.game.online().score() == score && b.game.online().score() == 0);
+    w.run(6);
+    EXPECT(!a.game.knockedOut());
+    // The server believes nobody who has not fired, or whose rocket could not be there.
+    const auto claim = [&](bool fire, Vec3 where) {
+        ClientState cheat;
+        cheat.sequence = 1000000;
+        cheat.me.feet = b.game.player().feet();
+        cheat.me.head = b.game.player().head();
+        if (fire) cheat.shots.push_back({0, uint8_t(GunKind::Launcher), 1, b.head(), {0, 0, -1}});
+        cheat.blasts.push_back({BlastKind::Rocket, 0, kHeli, where});
+        cheat.blasts.push_back({BlastKind::Grenade, 0, kHeli, where});
+        w.server.receive(b.id, cheat, w.now);
+    };
+    const size_t before = a.game.scorches();
+    claim(false, a.game.player().feet()); w.run(0.4f);
+    claim(true, a.game.player().feet()); w.run(0.4f);  // without a launcher in hand
+    EXPECT(a.game.online().health() == 100 && a.game.scorches() == before);
+    EXPECT(a.game.online().wear(true) == 0);
+}
+// A rocket at the jeep: both see it fly, and the same wreck afterwards.
+static void rocketAtJeep() {
+    World w;
+    Person &a = w.people[0], &b = w.people[1];
+    size_t tube = 0;
+    while (ravenCityProps()[tube].kind != PropKind::Launcher) ++tube;
+    const GunSpec& spec = gunSpec(GunKind::Launcher);
+    const auto onGun = [&](Vec3 v) { return (a.game.propPose(tube) * Pose{v, {}}).position; };
+    w.walkTo(0, -2.6f, 2.0f); w.walkTo(0, -3.1f, 4.1f);
+    w.reach(0, 1, onGun(spec.grip), 0.4f);
+    a.in.hands[1].grip = 1; w.run(0.4f);
+    EXPECT(a.game.player().hand(1).held == a.game.propBody(tube));
+    w.walkTo(0, -1.0f, 2.5f);
+    const Vec3 jeep = w.jeep(0).position + Vec3{0, 0.8f, 0};
+    for (int i = 0; i < 60; ++i) {
+        const Vec3 to = normalize(jeep - onGun(spec.muzzle));
+        const Quat turn = yawRotation(std::atan2(-to.x, -to.z)) * Quat{std::sin(std::asin(to.y) * 0.5f), 0, 0, std::cos(std::asin(to.y) * 0.5f)};
+        a.in.hands[1].pose = inverse(a.game.player().rig()) * Pose{a.head() + Vec3{0.3f, 0.02f, -0.25f}, turn * conjugate(handToGun())};
+        w.tick();
+    }
+    a.in.hands[1].trigger = 1; w.run(0.05f); a.in.hands[1].trigger = 0;
+    bool seen = false;
+    for (int i = 0; i < 40; ++i) { w.tick(); seen |= !b.game.rockets().empty(); }
+    EXPECT(seen);
+    w.run(2.5f);
+    const auto total = [&](int who) { float worst = 0; const SoftBody& m = w.people[who].game.physics().metal(w.people[who].game.propBody(kJeep)); for (size_t n = 0; n < m.cage().nodes.size(); ++n) worst = std::max(worst, length(m.moved(n))); return worst; };
+    std::printf("  rocket into the jeep: bent %.2f and %.2f m, engine %.0f%% and %.0f%% worn, %.2f m apart; %zu and %zu scorch marks\n", total(0), total(1), a.game.online().wear(false) * 100, b.game.online().wear(false) * 100, w.disagreement(kJeep), a.game.scorches(), b.game.scorches());
+    EXPECT(total(0) > 0.3f && std::fabs(total(0) - total(1)) < 0.02f && a.game.online().wear(false) > 0.5f && w.disagreement(kJeep) < 0.05f);
+    EXPECT(a.game.scorches() == b.game.scorches() && b.game.rockets().empty());
+}
 static void sameSeat() {
     World w;
     w.walkTo(0, -0.4f, -5.0f); w.walkTo(0, -1.3f, -7.0f); w.walkTo(0, -1.3f, -9.5f);
@@ -807,11 +906,10 @@ static void sharedDamage() {
     w.run(3);
     EXPECT(w.seat(0) == 0 && !w.people[0].game.online().isOurs(kJeep) && total(0) > 0.1f);  // still dented when parked
     // The same player fetches the wrench from the table and mends it; both see it.
-    const Vec3 at = w.prop(0, 11);
     w.walkTo(0, 0.0f, w.jeep(0).position.z + 2.5f > 0 ? 2.0f : 0.5f);
     w.walkTo(0, -0.4f, -1.6f);
     w.walkTo(0, -1.5f, -1.5f);
-    w.reach(0, 1, at + Vec3{0, 0.03f, 0}, 0.4f);
+    w.reach(0, 1, w.prop(0, 11) + Vec3{0, 0.03f, 0}, 0.4f);  // wherever the crash has left it
     w.people[0].in.hands[1].grip = 1;
     w.run(0.4f);
     EXPECT(w.people[0].game.player().hand(1).held == w.people[0].game.propBody(11));
@@ -882,7 +980,7 @@ int main() {
         {"websocket", webSocket}, {"see each other", seeEachOther}, {"smooth movement", smoothMotion}, {"throw", throwToFriend},
         {"catch", catchBall}, {"grab the same thing, hand it over", fightOverCan}, {"walk into crates", knockOver},
         {"dropout and return", dropout}, {"sounds travel", soundsTravel}, {"bad network", badNetwork}, {"cheating and garbage", cheating},
-        {"match rules", matchRules}, {"a match with bots", matches}, {"ride together", rideTogether}, {"shoot-out", shootOut}, {"fly together", flyTogether}, {"respawning from the menu", respawning}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
+        {"match rules", matchRules}, {"a match with bots", matches}, {"ride together", rideTogether}, {"shoot-out", shootOut}, {"grenades and the server", explosives}, {"a rocket into a car", rocketAtJeep}, {"fly together", flyTogether}, {"respawning from the menu", respawning}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

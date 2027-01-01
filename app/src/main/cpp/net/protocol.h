@@ -15,7 +15,7 @@ namespace vern {
 
 // Raise this whenever the format or the prop list changes. The server turns
 // away headsets with a different number and they show "UPDATE NEEDED".
-inline constexpr uint16_t kProtocolVersion = 11;
+inline constexpr uint16_t kProtocolVersion = 12;
 
 inline constexpr int kMaxPlayers = 8;
 inline constexpr uint8_t kNobody = 0xff;
@@ -74,13 +74,15 @@ struct PropNet {
 };
 
 // Short sounds caused by a player, heard by everyone.
-enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door, Repair, Glass, MagazineOut, MagazineIn, Rack, DryFire, RifleOut, RifleIn, RifleRack, ShellIn, Pump };
-inline constexpr uint8_t kWorldSoundKinds = 23;
+enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door, Repair, Glass, MagazineOut, MagazineIn, Rack, DryFire, RifleOut, RifleIn, RifleRack, ShellIn, Pump, Pin, Lever, RocketIn };
+inline constexpr uint8_t kWorldSoundKinds = 26;
 struct WorldSound {
     WorldSoundKind kind = WorldSoundKind::Grab;
     Vec3 position;
     float strength = 1;  // 0 to 1
 };
+
+enum class BlastKind : uint8_t;
 
 // Somebody fired. Everyone works out the flight of the bullets from this.
 struct ShotNet {
@@ -97,6 +99,15 @@ struct HitNet {
 };
 inline constexpr uint8_t kHitJeep = 0xf0, kHitHeli = 0xf1;
 inline constexpr size_t kMaxShots = 48, kMaxHits = 32;
+
+// Something blew up. The server says so, except that whoever fired a rocket says where it hit.
+struct BlastNet {
+    BlastKind kind = BlastKind(0);  // see game/blast.h
+    uint8_t by = kNobody;
+    uint8_t struck = 0xff;       // the object it hit squarely, if any
+    Vec3 position;
+};
+inline constexpr size_t kMaxBlasts = 12;
 
 // The token lets you reclaim your place after a dropout. The room is its six-digit code.
 struct Hello { uint16_t version = kProtocolVersion; uint64_t token = 0; uint32_t room = 0; };
@@ -125,6 +136,7 @@ struct ClientState {
     uint8_t spawnAt = 0;     // where to get up in a match: 0 the base, 1 to 3 a point we hold
     std::vector<ShotNet> shots;
     std::vector<HitNet> hits;
+    std::vector<BlastNet> blasts;  // our rockets that have arrived
 };
 
 enum class MatchPhase : uint8_t { Off, Playing, Over };
@@ -156,6 +168,7 @@ struct Snapshot {
     uint8_t hurtBy = kNobody;  // who hit you last
     uint8_t wear[2] = {};      // bullet damage to the jeep and the helicopter, 255 is ruined
     std::vector<ShotNet> shots;
+    std::vector<BlastNet> blasts;
     VehicleNet jeep;
     HeliNet heli;
     uint8_t yourTeam = 0;

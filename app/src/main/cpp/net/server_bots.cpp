@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "../game/blast.h"
 #include "../game/hit_test.h"
 #include "../game/seats.h"
 #include "server_map.h"
@@ -102,7 +103,7 @@ void ServerWorld::botSenses(int id) {
         if (far > kSight) continue;
         const bool angry = i == me.hurtBy && b.lost > 1;
         if (dot(way, ahead) < 0.35f * far && far > 9 && !angry && i != b.foe) continue;
-        if (!canSee(eyes, o.state)) continue;
+        if (!canSee(eyes, o.state) || smokeBetween(eyes, head)) continue;
         const float worth = far * (i == b.foe ? 0.6f : 1.0f);  // it does not change its mind all the time
         if (worth < least) { least = worth; best = i; }
     }
@@ -179,7 +180,17 @@ void ServerWorld::botWalks(int id, float dt) {
         const float d = length(away);
         if (d < 1.1f && d > 0.01f) want = want + away * ((1.1f - d) * 3.0f / d);
     }
-    const float most = fighting ? kWalkAiming * 1.5f : kRun * 1.15f;
+    // And away from a grenade, once they have seen it.
+    bool running = false;
+    for (size_t i = kFirstGrenade; i < props_.size(); ++i) {
+        if (props_[i].state != kLit || props_[i].kind != PropKind::Frag || props_[i].goesOffAt - now_ > 2.6) continue;
+        const Vec3 at = physics_.pose(props_[i].body).position, away = flat(s.feet - at);
+        const float d = length(away);
+        if (d > 7.5f || d < 0.01f || physics_.raycast(s.head.position, at - s.head.position, 9, true) < length(at - s.head.position) - 0.4f) continue;
+        want = away * (kRun / d);
+        running = true;
+    }
+    const float most = fighting && !running ? kWalkAiming * 1.5f : kRun * 1.15f;
     if (length(want) > most) want = normalize(want) * most;
     b.velocity = b.velocity + (want - b.velocity) * easing(7, dt);
     const Vec3 before = s.feet;

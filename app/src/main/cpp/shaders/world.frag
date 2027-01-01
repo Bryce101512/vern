@@ -15,5 +15,5 @@ layout(location = 0) out vec4 outColor;
 void main() {
     vec3 c = shadeSurface(inWorld, inWorld, normalize(inNormal), inColor, inLight.x, inLight.y, inMaterial, inLight.z,
                           frame.eye[gl_ViewIndex].xyz, frame.sunAndTime.xyz, frame.sunAndTime.w);
-    outColor = vec4(withMood(c, gl_FragCoord.xy), 1.0);
+    outColor = vec4(withMood(inSmoke(c, distance(inWorld, frame.eye[gl_ViewIndex].xyz)), gl_FragCoord.xy), 1.0);
 }

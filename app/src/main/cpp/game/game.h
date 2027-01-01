@@ -8,6 +8,7 @@
 #include "../render/draw_list.h"
 #include "../audio/voice_chat.h"
 #include "room_code.h"
+#include "blast.h"
 #include "effects.h"
 #include "guns.h"
 #include "helicopter.h"
@@ -47,6 +48,9 @@ public:
     const std::vector<Gun>& guns() const { return guns_; }
     const std::vector<Bullet>& bullets() const { return bullets_; }
     const std::vector<Target>& targets() const { return targets_; }
+    const std::vector<Rocket>& rockets() const { return rockets_; }
+    size_t scorches() const { return scorches_.size(); }
+    Pose chestPose(int which) const;  // where a grenade hangs
     size_t holes() const { return holes_.size(); }
     float noseSpin() const { return noseSpin_; }
     const Surroundings& around() const { return sound_.around(); }
@@ -104,6 +108,15 @@ private:
     void spawnBullets(const ShotNet& shot, int shooter);  // shooter -1 is us
     void flyBullets(float dt);
     void drawGuns();
+    // game_blasts.cpp
+    void useGrenades(float dt);
+    void soloGrenades(float dt);
+    void launchRocket(const ShotNet& shot, int shooter);
+    void flyRockets(float dt);
+    void showBlast(const BlastNet& blast);
+    void drawBlasts(float dt);
+    bool isGrenadeBody(BodyId body) const;
+    bool fingerTaken(int i) const { return player_.isGun(player_.hand(i).held) || isGrenadeBody(player_.hand(i).held); }  // its trigger does something else
     float engineHealth(bool heli) const;
     void getOut(const PlayerInput& input);
     void drawJeep(float dt);
@@ -142,6 +155,16 @@ private:
     int carrying_[2] = {-1, -1};   // a magazine for this kind of gun, in that hand
     bool gripWas_[2] = {}, gunBusy_[2] = {}, reloadWas_[2] = {};
     float bodyYaw_ = 0;
+    Pose belt_;
+    std::vector<Rocket> rockets_;
+    struct Scorch { Vec3 at; float size; };
+    std::deque<Scorch> scorches_;
+    bool freshGrip_[2] = {}, fingerWas_[2] = {};
+    static constexpr size_t kGrenades = size_t(kMaxPlayers) * size_t(kGrenadesEach);
+    float fuse_[kGrenades] = {}, smokeAge_[kGrenades] = {};
+    int8_t thrownBy_[kGrenades] = {};   // the hand it was in a moment ago, or -1
+    int thrown_ = 0;
+    float rumble_ = 0;
     uint32_t dice_ = 20260101;
     float noseCool_ = 0, noseHeat_ = 0;
     bool noseHot_ = false;

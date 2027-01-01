@@ -33,6 +33,9 @@ Recipe recipeFor(WorldSoundKind kind) {
         case WorldSoundKind::RifleRack: return {Sound::RifleRack, 0.70f, 0.03f};
         case WorldSoundKind::ShellIn: return {Sound::ShellIn, 0.60f, 0.05f};
         case WorldSoundKind::Pump: return {Sound::Pump, 0.80f, 0.04f};
+        case WorldSoundKind::Pin: return {Sound::Pin, 0.7f, 0.04f};
+        case WorldSoundKind::Lever: return {Sound::Lever, 0.9f, 0.05f};
+        case WorldSoundKind::RocketIn: return {Sound::RocketIn, 0.8f, 0.03f};
         case WorldSoundKind::DryFire: return {Sound::DryFire, 0.5f, 0.03f};
         case WorldSoundKind::Glass: return {Sound::Glass, 1.6f, 0.10f};
         case WorldSoundKind::Door: return {Sound::Door, 0.9f, 0.05f};
@@ -136,9 +139,12 @@ void Soundscape::play(Sound sound, Vec3 at, float gain, float pitchSpread, float
     o.gain = gain;
     o.pitch = 1.0f + (random() * 2 - 1) * pitchSpread;
     o.blocked = blocked(at);
-    if (sound == Sound::ShotPistol || sound == Sound::ShotRifle || sound == Sound::ShotShotgun) o.echo = 2.6f;
+    if (sound == Sound::ShotPistol || sound == Sound::ShotRifle || sound == Sound::ShotShotgun || sound == Sound::RocketLaunch) o.echo = 2.6f;
+    if (sound == Sound::Blast) { o.echo = 3.2f; o.blocked *= 0.6f; }  // it comes round corners
     mixer_->play(sound, o);
 }
+
+void Soundscape::deafen(float amount) { if (mixer_) mixer_->deafen(amount); }
 
 void Soundscape::notice(Sound sound) {
     if (!mixer_) return;

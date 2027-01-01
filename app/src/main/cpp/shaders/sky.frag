@@ -8,5 +8,5 @@ layout(location = 0) out vec4 outColor;
 
 void main() {
     vec3 c = skyWithClouds(normalize(inDirection), frame.sunAndTime.xyz, frame.sunAndTime.w);
-    outColor = vec4(withMood(cameraResponse(c), gl_FragCoord.xy), 1.0);
+    outColor = vec4(withMood(inSmoke(cameraResponse(c), 99.0), gl_FragCoord.xy), 1.0);
 }

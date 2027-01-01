@@ -10,7 +10,7 @@
 
 namespace vern {
 
-enum class PropKind : uint8_t { Crate, AmmoBox, Can, Ball, Bottle, Jeep, Wrench, Sedan, Helicopter, Pistol, Rifle, Shotgun };
+enum class PropKind : uint8_t { Crate, AmmoBox, Can, Ball, Bottle, Jeep, Wrench, Sedan, Helicopter, Pistol, Rifle, Shotgun, Launcher, Frag, SmokeGrenade };
 inline bool isCar(PropKind k) { return k == PropKind::Jeep || k == PropKind::Sedan || k == PropKind::Helicopter; }  // has metal that crumples
 
 struct PropSpec {
@@ -21,8 +21,9 @@ struct PropSpec {
 const std::vector<PropSpec>& ravenCityProps();
 inline constexpr size_t kJeep = 10;  // its place in that list
 inline constexpr size_t kHeli = 28;
-inline constexpr size_t kMostProps = 64;
-inline bool isGun(PropKind k) { return k >= PropKind::Pistol; }
+inline constexpr size_t kFirstGrenade = 45;  // from here on, three for each of the eight players: see blast.h
+inline constexpr size_t kMostProps = 96;
+inline bool isGun(PropKind k) { return k >= PropKind::Pistol && k <= PropKind::Launcher; }
 inline GunKind gunOf(PropKind k) { return GunKind(int(k) - int(PropKind::Pistol)); }
 Vec3 propHalfSize(PropKind kind);
 BodyId addPropBody(PhysicsWorld& physics, const PropSpec& spec);

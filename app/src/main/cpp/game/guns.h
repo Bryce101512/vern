@@ -33,6 +33,19 @@ struct Bullet {
     bool tracer = true;
 };
 
+// In flight. The one who fired it decides what it hits.
+struct Rocket {
+    Vec3 position, velocity;
+    float age = 0, trail = 0;
+    int shooter = -1;         // -1 is us
+    size_t ignore = size_t(-1);
+    bool ended = false;       // it hit something here, and we wait to hear where
+};
+
+// Does a stretch of flight, a to b, meet this person? part: 0 body, 1 head, 2 legs.
+class Avatar;
+bool meets(Vec3 a, Vec3 b, Pose space, Pose headPose, const Avatar& body, bool seated, float* share, int* part);
+
 struct BulletHole {
     size_t prop = size_t(-1);  // stuck to this, or to the map
     Pose place;

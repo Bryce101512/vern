@@ -270,6 +270,7 @@ void Player::updateGrips(float dt, PhysicsWorld& physics, const MayGrab& mayGrab
 
         const BodyId body = physics.nearestBody(h.pose.position, kGrabRadius);
         if (body != kNoBody && isGun && isGun(body) && hands_[1 - i].held == body) continue;  // steadying it, see Game::useGuns
+        if (body != kNoBody && oneHanded && hands_[1 - i].held == body && oneHanded(body)) continue;
         if (body != kNoBody && mayGrab && !mayGrab(body)) {
             g.reaching = true;
             continue;
@@ -323,6 +324,19 @@ void Player::letGo(int i, PhysicsWorld& physics, bool thrown) {
     if (speed > kMaxThrow) v = v * (kMaxThrow / speed);
     if (speed > 2.5f) sounds_.push_back({WorldSoundKind::Throw, hands_[i].pose.position, clampf(speed / 10.0f, 0.2f, 1)});
     physics.setVelocity(body, v, rotate(hands_[i].pose.rotation, Vec3{1, 0, 0}) * (-speed * 0.8f));
+}
+
+bool Player::give(int i, BodyId body, Pose at, PhysicsWorld& physics) {
+    HandState& h = hands_[i];
+    if (!h.tracked || h.held != kNoBody || h.climbing || h.busy) return false;
+    physics.setMotion(body, true, false);
+    physics.teleport(body, at);
+    h.held = body;
+    grips_[i].reaching = false;
+    grips_[i].objectInHand = inverse(h.pose) * at;
+    h.buzz = 0.5f;
+    sounds_.push_back({WorldSoundKind::Grab, h.pose.position, 0.7f});
+    return true;
 }
 
 // Keeps held objects in the hands. They are pushed by velocity, not teleported,

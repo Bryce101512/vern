@@ -73,6 +73,7 @@ public:
     void setEngine(const EngineSound& e);
     void setRotor(const RotorSound& r);
     void setMinigun(const MinigunSound& m);
+    void deafen(float amount);  // 0 to 1: muffled, with a ringing that fades
     void setSpeaker(int speaker, Vec3 position, float blocked);
     void pushSpeech(int speaker, const float* samples, int count);  // mono, 48 kHz
 

@@ -1,5 +1,7 @@
 #include "props.h"
 
+#include "blast.h"
+
 #include <cmath>
 
 namespace vern {
@@ -9,7 +11,7 @@ const std::vector<PropSpec>& ravenCityProps() {
         const float top = kTableHi.y;
         const auto at = [](PropKind k, Vec3 p, float yaw) { return PropSpec{k, {p, yawRotation(yaw)}}; };
         const auto lying = [](PropKind k, Vec3 p) { return PropSpec{k, {p, yawRotation(1.5708f) * Quat{0, 0, 0.70710678f, 0.70710678f}}}; };
-        return std::vector<PropSpec>{
+        std::vector<PropSpec> all{
             at(PropKind::AmmoBox, {-2.08f, top + 0.10f, -2.25f}, 0.15f),
             at(PropKind::Can, {-1.72f, top + 0.062f, -2.12f}, 0),
             at(PropKind::Can, {-1.60f, top + 0.062f, -2.30f}, 1),
@@ -54,7 +56,15 @@ const std::vector<PropSpec>& ravenCityProps() {
             lying(PropKind::Rifle, {236.4f, 0.93f, -0.65f}),
             lying(PropKind::Shotgun, {236.4f, 0.93f, -0.30f}),
             lying(PropKind::Pistol, {236.5f, 0.925f, 0.05f}),
+            // Rocket launchers: here, at the base, and on the sandbags at the flag in the middle.
+            lying(PropKind::Launcher, {-4.0f, 0.96f, 4.15f}),
+            lying(PropKind::Launcher, {236.4f, 0.96f, -1.68f}),
+            lying(PropKind::Launcher, {5.4f, 1.11f, -125.4f}),
+            lying(PropKind::Launcher, {-5.4f, 1.11f, -136.6f}),
         };
+        for (int i = 0; i < 8 * kGrenadesEach; ++i)  // out of sight until somebody takes one from their chest
+            all.push_back(at(i % kGrenadesEach == kGrenadesEach - 1 ? PropKind::SmokeGrenade : PropKind::Frag, {-690.0f + 0.6f * float(i), 150, -690}, 0));
+        return all;
     }();
     return props;
 }
@@ -70,7 +80,9 @@ Vec3 propHalfSize(PropKind kind) {
         case PropKind::Wrench: return {0.135f, 0.014f, 0.026f};
         case PropKind::Sedan: return {0.85f, 0.70f, 2.15f};
         case PropKind::Helicopter: return {0.95f, 1.2f, 4.0f};
-        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: return gunSpec(gunOf(kind)).half;
+        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: case PropKind::Launcher: return gunSpec(gunOf(kind)).half;
+        case PropKind::Frag: return {0.034f, 0.034f, 0.034f};
+        case PropKind::SmokeGrenade: return {0.030f, 0.062f, 0.030f};
     }
     return {0.1f, 0.1f, 0.1f};
 }
@@ -87,7 +99,13 @@ BodyId addPropBody(PhysicsWorld& physics, const PropSpec& spec) {
         case PropKind::Wrench: return physics.addBox(half, spec.home, 0.8f);
         case PropKind::Sedan: return physics.addSedan(spec.home);
         case PropKind::Helicopter: return physics.addHelicopter(spec.home);
-        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: return physics.addGun(half, spec.home, gunSpec(gunOf(spec.kind)).mass);
+        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: case PropKind::Launcher: return physics.addGun(half, spec.home, gunSpec(gunOf(spec.kind)).mass);
+        case PropKind::Frag: case PropKind::SmokeGrenade: {
+            const BodyId body = spec.kind == PropKind::Frag ? physics.addSphere(half.x, spec.home, 0.40f) : physics.addCylinder(half.x, half.y, spec.home, 0.45f);
+            physics.passPeople(body);
+            physics.setMotion(body, true, false);
+            return body;
+        }
     }
     return kNoBody;
 }

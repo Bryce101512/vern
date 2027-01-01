@@ -8,6 +8,7 @@ namespace {
 constexpr Paint kSteel{0.030f, 0.031f, 0.034f, Material::Metal};
 constexpr Paint kFrame{0.022f, 0.023f, 0.022f};
 constexpr Paint kTan{0.17f, 0.135f, 0.080f};
+constexpr Paint kOlive{0.060f, 0.072f, 0.036f};
 constexpr Paint kBrass{0.55f, 0.36f, 0.09f, Material::Metal};
 constexpr Paint kShell{0.33f, 0.030f, 0.025f};
 constexpr Paint kDot{0.15f, 1.0f, 0.25f, Material::Glow};
@@ -22,6 +23,9 @@ constexpr GunSpec kGuns[] = {
     // Shotgun
     {"SHOTGUN", 6, 1.6f, false, true, 9, 390, 0.030f, 11, 0.160f, 0.050f, 3.2f, {0.026f, 0.085f, 0.430f},
      {0, -0.040f, 0.150f}, {0, 0.000f, -0.170f}, {0, -0.020f, 0.010f}, {0, 0.000f, -0.170f}, {0, 0.034f, -0.435f}, {0.030f, 0.030f, 0.030f}},
+    // One rocket at a time, pushed in at the front. What it does is in blast.cpp.
+    {"LAUNCHER", 0, 0.8f, false, false, 1, 105, 0, 0, 0.060f, 0.045f, 6.0f, {0.055f, 0.110f, 0.480f},
+     {0, -0.055f, 0.040f}, {0, -0.050f, -0.190f}, {0, 0.030f, -0.560f}, {}, {0, 0.030f, -0.500f}, {0, 0.030f, 0.480f}},
     // The helicopter's pair
     {"MINIGUNS", 63, 25, true, false, 4, 800, 0.0070f, 5, 0, 0, 20, {0.05f, 0.05f, 0.45f}, {}, {}, {}, {}, {0, 0, -0.50f}, {0.05f, 0, 0}},
 };
@@ -42,6 +46,12 @@ void drawMagazine(DrawList& out, GunKind kind, Pose at) {
         const Vec3 along = rotate(at.rotation, {0, 0, -1}), up = rotate(at.rotation, {0, 1, 0}), side = rotate(at.rotation, {1, 0, 0});
         out.add(Shape::Cylinder, at.position, side * 0.0105f, along * 0.030f, up * -0.0105f, kShell);
         out.add(Shape::Cylinder, at.position - along * 0.026f, side * 0.0115f, along * 0.007f, up * -0.0115f, kBrass);
+    } else if (kind == GunKind::Launcher) {  // a rocket: the hand is round its nose
+        const auto on = [&](float z) { return at.position + rotate(at.rotation, {0, 0, z}); };
+        out.limb(on(0.10f), on(-0.06f), 0.036f, 0.036f, kOlive, false, false);
+        out.limb(on(-0.06f), on(-0.20f), 0.036f, 0.008f, kOlive, false, true);
+        out.limb(on(0.10f), on(0.18f), 0.034f, 0.016f, kOlive, false, false);
+        out.limb(on(0.18f), on(0.42f), 0.016f, 0.016f, kSteel, false, false);
     } else if (kind == GunKind::Pistol) {
         box({0, -0.050f, 0}, {0.011f, 0.055f, 0.017f}, kSteel);
         box({0, -0.108f, 0}, {0.014f, 0.006f, 0.021f}, kFrame);
@@ -103,6 +113,19 @@ void drawGun(DrawList& out, GunKind kind, Pose gun, const GunState& state, float
         box({0, 0.053f, 0.060f}, {0.0060f, 0.0035f, 0.0800f}, kSteel);
         box({0, -0.018f, 0.110f}, {0.0040f, 0.012f, 0.0040f}, kSteel);
         box({0, -0.030f, 0.105f}, {0.0045f, 0.0030f, 0.034f}, kSteel);
+    } else if (kind == GunKind::Launcher) {
+        tube({0, 0.030f, 0.420f}, {0, 0.030f, -0.480f}, 0.0400f, kOlive);
+        tube({0, 0.030f, 0.480f}, {0, 0.030f, 0.400f}, 0.0540f, kFrame);   // where the blast goes out
+        tube({0, 0.030f, -0.440f}, {0, 0.030f, -0.482f}, 0.0455f, kFrame);
+        tube({0, 0.030f, 0.190f}, {0, 0.030f, -0.100f}, 0.0455f, kTan);    // keeps it off your cheek
+        tilted({0, -0.055f, 0.045f}, {0.0150f, 0.052f, 0.021f}, 0.26f, kFrame);
+        tilted({0, -0.050f, -0.185f}, {0.0150f, 0.046f, 0.018f}, 0.05f, kFrame);
+        box({0, -0.018f, -0.010f}, {0.0045f, 0.0045f, 0.040f}, kFrame);
+        box({0, -0.030f, 0.008f}, {0.0040f, 0.0120f, 0.0040f}, kSteel);    // trigger
+        box({0, 0.092f, -0.240f}, {0.0022f, 0.024f, 0.0030f}, kSteel, false);
+        box({0, 0.114f, -0.240f}, {0.0022f, 0.0030f, 0.0032f}, kDot, false);
+        for (float x : {-0.0105f, 0.0105f}) box({x, 0.096f, 0.060f}, {0.0035f, 0.026f, 0.0040f}, kSteel, false);
+        if (state.chambered) drawMagazine(out, kind, {at({0, 0.030f, -0.590f}), gun.rotation});
     } else {
         // Six barrels that turn; here `bolt` is how far round they are.
         tube({0, 0, 0.34f}, {0, 0, 0.02f}, 0.062f, kFrame);

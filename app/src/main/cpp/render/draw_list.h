@@ -65,7 +65,7 @@ struct DrawList {
     static constexpr size_t kCarVertices = 4096;
     static constexpr size_t kMaxInstances = 6144;
     static constexpr size_t kMaxShadows = 128;
-    static constexpr size_t kMaxPuffs = 360;
+    static constexpr size_t kMaxPuffs = 480;
 
     std::vector<Instance> shapes[size_t(Shape::Count)];
     std::vector<ContactShadow> shadows;
@@ -74,6 +74,7 @@ struct DrawList {
     float sun = 1.0f;      // light applied to whatever is added next
     float ambient = 0.9f;
     float hurt = 0, dark = 0;  // 0 to 1: red edges, and everything fading out
+    float smoke = 0;       // 0 to 1: your head is inside a cloud of it
     Pose space;            // everything added is placed relative to this
 
     void clear() {
@@ -82,6 +83,7 @@ struct DrawList {
         puffs.clear();
         cars.clear();
         space = {};
+        smoke = 0;
     }
 
     // x, y and z are the half-size axes of the stretched shape, in world space.

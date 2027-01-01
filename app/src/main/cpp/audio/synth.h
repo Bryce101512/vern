@@ -18,6 +18,7 @@ enum class Sound : uint8_t {
     Bird, Join, Leave, MicOn, MicOff, Key, Crash, Door, Repair, Glass,
     ShotPistol, ShotRifle, ShotShotgun, ShotHeavy, MagazineOut, MagazineIn, Rack, DryFire, Casing,
     RifleOut, RifleIn, RifleRack, ShellIn, Pump,
+    Blast, RocketLaunch, RocketIn, Pin, Lever, SmokeHiss,
     HitWall, HitMetal, HitDirt, Ping, Whiz, Confirm, Hurt, Down, Taken, Lost, Victory, Defeat,
     Count
 };

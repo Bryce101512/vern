@@ -133,6 +133,35 @@ static void gunEcho() {
     EXPECT(db(street, 0.2f, 0.3f) > db(field, 0.2f, 0.3f) + 5 && db(street, 0.45f, 0.55f) > db(field, 0.45f, 0.55f) + 9);
     EXPECT(db(street, 2.5f, 3) < -60);
 }
+// An explosion is deep, long and louder than a rifle, and arrives late from far away.
+// Close by it leaves you hearing everything as if through a wall for some seconds.
+static void explosion() {
+    const auto hear = [](Sound sound, float gain, float far, const char* name) {
+        auto m = stillAir(0.5f);
+        listen(*m, 3);
+        PlayOptions o; o.position = {0, 1, -far}; o.gain = gain; o.echo = 3.2f;
+        m->play(sound, o);
+        const Audio a = listen(*m, 4);
+        save(name, a);
+        return a;
+    };
+    const Audio boom = hear(Sound::Blast, 11, 25, "blast_25m"), shot = hear(Sound::ShotRifle, 4, 25, "rifle_25m"), far = hear(Sound::Blast, 15, 340, "blast_340m");
+    std::printf("  at 25 m: explosion %.3f, rifle %.3f; brightness %.2f against %.2f; at 340 m it arrives after %.2f s\n", energy(boom, 0, 0, 1), energy(shot, 0, 0, 1), brightness(boom, 0), brightness(shot, 0), float(onset(far, 0)) / kSampleRate);
+    EXPECT(energy(boom, 0, 0, 1) > 2 * energy(shot, 0, 0, 1) && brightness(boom, 0) < 0.6f * brightness(shot, 0));
+    EXPECT(energy(boom, 0, 1, 2) > 0.004f);  // the rumble rolls on
+    EXPECT(std::fabs(float(onset(far, 0)) / kSampleRate - 1.0f) < 0.15f);
+    auto m = stillAir();
+    const auto click = [&] { PlayOptions o; o.position = {0, 1.5f, -3}; o.gain = 1.5f; m->play(Sound::HitMetal, o); return listen(*m, 0.5f); };
+    listen(*m, 2);
+    const Audio clear = click();
+    m->deafen(0.9f);
+    listen(*m, 0.3f);
+    const Audio dull = click();
+    listen(*m, 11);
+    const Audio after = click();
+    std::printf("  a knock: %.4f before, %.4f with ringing ears, %.4f twelve seconds later\n", energy(clear, 0, 0, 0.1f), energy(dull, 0, 0, 0.1f), energy(after, 0, 0, 0.1f));
+    EXPECT(energy(dull, 0, 0, 0.1f) < 0.5f * energy(clear, 0, 0, 0.1f) && energy(after, 0, 0, 0.1f) > 0.8f * energy(clear, 0, 0, 0.1f));
+}
 static void chaos() {
     Mixer m;
     uint32_t r = 5;
@@ -405,7 +434,7 @@ int main(int argc, char** argv) {
     if (argc > 1) folder = argv[1];
     struct { const char* name; void (*run)(); } tests[] = {
         {"sound bank", bank}, {"direction", direction}, {"distance and walls", distanceAndWalls}, {"echoes", echoes}, {"gunshots echo off buildings", gunEcho},
-        {"many loud sounds", chaos}, {"wind and footsteps", ambience}, {"voice chat", voice}, {"radio", radio}, {"surfaces", surfaces}, {"engine and tyres", engine}, {"rotor", rotor}, {"minigun", minigun}};
+        {"explosions", explosion}, {"many loud sounds", chaos}, {"wind and footsteps", ambience}, {"voice chat", voice}, {"radio", radio}, {"surfaces", surfaces}, {"engine and tyres", engine}, {"rotor", rotor}, {"minigun", minigun}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

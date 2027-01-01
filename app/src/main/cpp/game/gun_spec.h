@@ -6,7 +6,7 @@
 
 namespace vern {
 
-enum class GunKind : uint8_t { Pistol, Rifle, Shotgun, Nose, Count };  // Nose: the miniguns on the helicopter, two rounds to every shot
+enum class GunKind : uint8_t { Pistol, Rifle, Shotgun, Launcher, Nose, Count };  // Nose: the miniguns on the helicopter, two rounds to every shot
 
 // Places are in the gun's own space: origin in the middle of its box, -Z along the
 // barrel, +Y up.

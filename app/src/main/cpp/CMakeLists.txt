@@ -56,6 +56,9 @@ add_library(vern SHARED
     audio/voice_chat.cpp
     game/car_skin.cpp
     game/effects.cpp
+    game/effects_blast.cpp
+    game/blast.cpp
+    game/game_blasts.cpp
     game/game.cpp
     game/game_jeep.cpp
     game/jeep.cpp

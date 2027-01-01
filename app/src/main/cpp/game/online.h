@@ -64,6 +64,8 @@ public:
     void fire(const ShotNet& s) { if (joined_ && shots_.size() < 24) shots_.push_back(s); }
     void hit(const HitNet& h) { if (joined_ && hits_.size() < kMaxHits) hits_.push_back(h); }
     std::vector<ShotNet> takeShots() { return std::exchange(seen_, {}); }
+    void blast(const BlastNet& b) { if (joined_ && ourBlasts_.size() < 4) ourBlasts_.push_back(b); }  // our rocket got there
+    std::vector<BlastNet> takeBlasts() { return std::exchange(felt_, {}); }
     int health() const { return joined_ && !history_.empty() ? history_.back().yourHealth : 100; }
     int score() const { return joined_ && !history_.empty() ? history_.back().yourScore : 0; }
     int hurtBy() const { return joined_ && !history_.empty() ? history_.back().hurtBy : kNobody; }
@@ -72,6 +74,7 @@ public:
     uint8_t state(size_t index) const;                // guns: what is loaded
     void setState(size_t index, uint8_t state) { props_[index].state = state; }
     void wear(std::vector<BodyId> bodies) { worn_ = std::move(bodies); }  // put away on our body: still ours
+    int serverState(size_t index) const { const PropNet* n = newest(index); return n ? n->state : -1; }
     bool hasOther(size_t index) const;  // somebody else has taken it
     bool nudge(size_t index);  // we are about to push this. False if somebody else has it.
 
@@ -102,6 +105,7 @@ private:
         bool car = false;
         uint32_t sentShape = 0;      // version of the bodywork the server has
         float sinceShape = 0;
+        bool grenade = false;
         uint8_t state = 0;
     };
     void sendShapes(float dt, Prop* only = nullptr);
@@ -145,6 +149,8 @@ private:
     std::vector<ShotNet> shots_, seen_;
     std::vector<HitNet> hits_;
     std::deque<std::pair<double, ShotNet>> earlyShots_;
+    std::vector<BlastNet> ourBlasts_, felt_;
+    std::deque<std::pair<double, BlastNet>> earlyBlasts_;
     std::vector<BodyId> worn_;
     float wear_[2] = {};
     // Which two snapshots to draw between, worked out once per frame.

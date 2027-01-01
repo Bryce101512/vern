@@ -19,6 +19,7 @@ public:
     void worldSound(const WorldSound& s);
     void notice(Sound sound);  // interface sounds
     void play(Sound sound, Vec3 at, float gain, float pitchSpread = 0.06f, float audible = 120);
+    void deafen(float amount);  // 0 to 1: an explosion went off beside you
     void speaker(int id, Vec3 at);
     void engine(EngineSound e);
     void rotor(RotorSound r);

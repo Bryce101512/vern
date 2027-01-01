@@ -65,6 +65,10 @@ public:
     void takeAway(BodyId body);  // someone else got it first
     // Guns are placed by game/game_guns.cpp rather than pulled along, and the second hand steadies instead of carrying.
     std::function<bool(BodyId)> isGun;
+    // Small things that one hand holds while the other does something to them.
+    std::function<bool(BodyId)> oneHanded;
+    // Puts something straight into an empty hand.
+    bool give(int hand, BodyId body, Pose at, PhysicsWorld& physics);
     void drop(PhysicsWorld& physics, bool gunsToo = true) { for (int i = 0; i < 2; ++i) if (hands_[i].held != kNoBody && (gunsToo || !isGun || !isGun(hands_[i].held))) letGo(i, physics, false); }
 
     // Sitting in a vehicle. Tracking space is fixed to the car from the moment

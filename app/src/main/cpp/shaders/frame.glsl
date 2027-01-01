@@ -5,7 +5,14 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     vec4 eye[2];
     vec4 sunAndTime;    // xyz = direction toward the sun, w = seconds
     vec4 mood;          // x = hurt, y = darkness, zw = 1 / picture size
+    vec4 smoke;         // the smoke your head is in: colour, and how much of the view each metre hides
 } frame;
+
+// Inside a smoke cloud your hands are clear, and what is three metres away is gone.
+vec3 inSmoke(vec3 c, float dist) {
+    if (frame.smoke.w <= 0.0) return c;
+    return mix(frame.smoke.rgb, c, exp(-dist * frame.smoke.w));
+}
 
 // Red edges when you are hurt, darkness when you are knocked out.
 vec3 withMood(vec3 c, vec2 pixel) {

@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "../game/blast.h"
+
 namespace vern {
 namespace {
 
@@ -39,6 +41,10 @@ public:
             vec(s.from);
             for (float v : {s.direction.x, s.direction.y, s.direction.z}) u16(uint16_t(int16_t(clampf(v, -1, 1) * 32767.0f)));
         }
+    }
+    void blasts(const std::vector<BlastNet>& list) {
+        u8(uint8_t(list.size()));
+        for (const BlastNet& b : list) { u8(uint8_t(b.kind)); u8(b.by); u8(b.struck); vec(b.position); }
     }
     void car(const VehicleNet& v) {
         u16(uint16_t(int16_t(clampf(v.wheel, -8, 8) * 4000.0f)));
@@ -120,11 +126,25 @@ public:
         for (size_t i = 0; i < n && ok_; ++i) {
             ShotNet s;
             s.shooter = u8(); s.gun = u8(); s.seed = u8();
-            if (s.gun > 3) ok_ = false;
+            if (s.gun >= uint8_t(GunKind::Count)) ok_ = false;
             s.from = vec();
             for (float* v : {&s.direction.x, &s.direction.y, &s.direction.z}) *v = float(int16_t(u16())) / 32767.0f;
             s.direction = normalize(s.direction);
             list->push_back(s);
+        }
+    }
+    void blasts(std::vector<BlastNet>* list) {
+        list->clear();
+        const size_t n = u8();
+        if (n > kMaxBlasts) ok_ = false;
+        for (size_t i = 0; i < n && ok_; ++i) {
+            BlastNet b;
+            const uint8_t kind = u8();
+            if (kind >= uint8_t(BlastKind::Count)) ok_ = false;
+            b.kind = BlastKind(kind);
+            b.by = u8(); b.struck = u8();
+            b.position = vec();
+            list->push_back(b);
         }
     }
     VehicleNet car() {
@@ -200,6 +220,7 @@ Bytes encode(const ClientState& m) {
     w.shots(m.shots);
     w.u8(uint8_t(m.hits.size()));
     for (const HitNet& h : m.hits) { w.u8(h.target); w.u8(h.gun); w.u8(h.part); }
+    w.blasts(m.blasts);
     return w.out;
 }
 Bytes encode(const Snapshot& m) {
@@ -214,6 +235,7 @@ Bytes encode(const Snapshot& m) {
     w.u8(m.yourSeat);
     w.u8(m.yourHealth); w.u8(m.yourScore); w.u8(m.hurtBy); w.u8(m.wear[0]); w.u8(m.wear[1]);
     w.shots(m.shots);
+    w.blasts(m.blasts);
     w.car(m.jeep);
     w.heli(m.heli);
     w.u8(m.yourTeam); w.u8(m.yourLife); w.u8(m.gifts[0]); w.u8(m.gifts[1]); w.u8(uint8_t(m.bots));
@@ -292,9 +314,10 @@ bool decode(const Bytes& b, ClientState* m) {
     for (size_t i = 0; i < hits && r.ok(); ++i) {
         HitNet h;
         h.target = r.u8(); h.gun = r.u8(); h.part = r.u8();
-        if (h.gun > 3 || h.part > 2) r.fail();
+        if (h.gun >= uint8_t(GunKind::Count) || h.part > 2) r.fail();
         m->hits.push_back(h);
     }
+    r.blasts(&m->blasts);
     return r.done();
 }
 bool decode(const Bytes& b, Snapshot* m) {
@@ -315,6 +338,7 @@ bool decode(const Bytes& b, Snapshot* m) {
     m->yourSeat = r.u8();
     m->yourHealth = r.u8(); m->yourScore = r.u8(); m->hurtBy = r.u8(); m->wear[0] = r.u8(); m->wear[1] = r.u8();
     r.shots(&m->shots);
+    r.blasts(&m->blasts);
     m->jeep = r.car();
     m->heli = r.heli();
     m->yourTeam = r.u8(); m->yourLife = r.u8(); m->gifts[0] = r.u8(); m->gifts[1] = r.u8();

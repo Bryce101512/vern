@@ -30,7 +30,7 @@ void addCheckpoint(Builder& b) {
     b.cylinder({-4.3f, 0, -16.0f}, {-4.3f, 3.0f, -16.0f}, 0.05f, 0.05f, 8, kSteel, Material::Metal);
     b.box({-4.38f, 3.0f, -16.08f}, {-4.22f, 3.2f, -15.92f}, {1.0f, 0.16f, 0.03f}, Material::Emissive);
     addTable(b, kTableLo, kTableHi);
-    addTable(b, {-4.44f, 0, 1.10f}, {-3.56f, 0.90f, 3.80f});  // guns
+    addTable(b, {-4.44f, 0, 1.10f}, {-3.56f, 0.90f, 4.62f});  // guns
     // Stand for the keypad, which the game draws.
     b.cylinder({kKeypad.x, 0, kKeypad.z - 0.05f}, {kKeypad.x, kKeypad.y - 0.03f, kKeypad.z - 0.05f}, 0.035f, 0.030f, 10, kSteel, Material::Metal);
     b.cylinder({kKeypad.x, 0, kKeypad.z - 0.05f}, {kKeypad.x, 0.03f, kKeypad.z - 0.05f}, 0.20f, 0.18f, 16, kSteel, Material::Metal);

@@ -55,7 +55,10 @@ private:
         int spawnAt = 0;          // 0 the base, or the point they would like
         uint8_t gifts[2] = {kNoGift, kNoGift};
         std::vector<ShotNet> toWatch;
-        float shotsLeft[4] = {2, 2, 2, 2}, pelletsLeft[4] = {};  // nobody fires faster than the gun can
+        float shotsLeft[size_t(GunKind::Count)] = {2, 2, 2, 1, 2}, pelletsLeft[size_t(GunKind::Count)] = {};  // nobody fires faster than the gun can
+        std::vector<BlastNet> toFeel;
+        struct Rocket { Vec3 from, along; double at; };
+        std::vector<Rocket> rockets;  // fired, and still in the air
         std::vector<uint8_t> toSee;  // cars whose new shape it has not been sent
     };
     struct Prop {
@@ -75,6 +78,9 @@ private:
         bool moved = false;   // its owner has just respawned: may turn up anywhere once
         bool mended = false;  // being worked on with a wrench
         double shownAt = 0;
+        // Grenades, see server_blasts.cpp.
+        double readyAt = 0, goesOffAt = 0, smokesAt = 0;
+        uint8_t thrower = kNobody;
     };
 
     void showShape(size_t index, int except);
@@ -95,6 +101,16 @@ private:
     HeliFlight autopilot_;  // lands it if the pilot is cut off in the air
     float wear_[2] = {};    // bullet damage to the jeep and the helicopter, 1 is ruined
     void shoot(int id, const ClientState& in, double now);
+    // Grenades, rockets and explosions, in server_blasts.cpp.
+    void stow(Prop& prop, bool ready, double now);
+    void light(Prop& prop, int by, double at);
+    bool mayTakeGrenade(int id, const Prop& prop, const PropNet& wanted) const;
+    void hearGrenade(Prop& prop, int id, const PropNet& s, double at);
+    void hearRockets(int id, const ClientState& in, double now);
+    void refill(int id, double now);
+    void stepGrenades(float dt, double now);
+    void blast(const BlastNet& b, int except, double now);
+    bool smokeBetween(Vec3 a, Vec3 b) const;
     void hurt(int victim, float damage, int by, double now);
     bool there(const Player& p) const { return p.connected || p.bot; }
     bool sameSide(int a, int b) const { return match_.on() && players_[a].team == players_[b].team; }

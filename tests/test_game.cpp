@@ -711,6 +711,155 @@ static void pistol() {
     const Vec3 hip = s.game.propPose(s.prop).position - s.head();
     EXPECT(hip.y < -0.5f && hip.x > 0.05f && s.game.physics().velocity(s.game.propBody(s.prop)).y > -0.1f);
 }
+struct Grenadier : Shooter {
+    size_t mine(int which) const { return grenadeOf(0, which); }
+    uint8_t stateOf(int which) { return game.online().state(mine(which)); }
+    void grab(int which, int h = 1) {
+        moveHand(h, game.chestPose(which).position, 0.3f);
+        in.hands[h].grip = 1; run(0.1f);
+    }
+    void finger(int h = 1) { in.hands[h].trigger = 1; run(0.05f); in.hands[h].trigger = 0; run(0.05f); }
+    // An overarm throw: back, and forward fast.
+    void toss(int h, float speed) {
+        moveHand(h, head() + Vec3{0.15f, 0, -0.10f}, 0.3f);
+        const Vec3 way = Vec3{0, 0.5f, -0.87f} * (speed * kDt);
+        for (int i = 0; i < int(0.45f / (speed * kDt)); ++i) { in.hands[h].pose.position = in.hands[h].pose.position + way; game.update(in, kDt); }
+        in.hands[h].grip = 0; game.update(in, kDt);
+    }
+};
+// Off the chest, pin out, thrown: it bounces, rolls, and goes off when the fuse is up.
+static void grenades() {
+    Grenadier s;
+    s.stand({0, 0, -16});
+    EXPECT(s.stateOf(0) == kReady && s.stateOf(1) == kReady && s.stateOf(2) == kReady);
+    s.grab(0);
+    EXPECT(s.game.player().hand(1).held == s.game.propBody(s.mine(0)) && s.stateOf(0) == kPinIn);
+    EXPECT(length(s.game.propPose(s.mine(0)).position - s.game.player().hand(1).pose.position) < 0.08f);
+    s.run(5);
+    EXPECT(s.stateOf(0) == kPinIn);  // harmless until the pin is out
+    s.finger();
+    EXPECT(s.stateOf(0) == kPinOut);
+    s.run(5);
+    EXPECT(s.stateOf(0) == kPinOut);  // and for as long as you hold the lever
+    const Vec3 from = s.head();
+    s.toss(1, 6.5f);
+    EXPECT(s.stateOf(0) == kLit);
+    float took = 0, highest = 0;
+    Vec3 last;
+    while (s.stateOf(0) == kLit && took < 6) { last = s.game.propPose(s.mine(0)).position; highest = std::max(highest, last.y); s.run(kDt); took += kDt; }
+    std::printf("  thrown %.1f m, %.1f m high, went off after %.2f s; %zu pieces and puffs\n", length(flat(last - from)), highest, took, s.game.effects().count());
+    EXPECT(std::fabs(took - kFuse) < 0.1f && length(flat(last - from)) > 9 && length(flat(last - from)) < 40 && last.y < 0.4f);
+    EXPECT(s.game.effects().count() > 60 && s.game.scorches() == 1 && s.stateOf(0) == kRefilling);
+    size_t n = s.game.drawList().puffs.size();
+    EXPECT(n > 20 && n <= DrawList::kMaxPuffs);
+    s.run(kRefillSeconds + 0.5f);
+    EXPECT(s.stateOf(0) == kReady);
+    // With the left hand, and the pin pulled by the right.
+    s.grab(1, 0);
+    EXPECT(s.stateOf(1) == kPinIn);
+    s.moveHand(0, s.head() + Vec3{-0.05f, -0.25f, -0.35f}, 0.3f);
+    s.moveHand(1, (s.game.propPose(s.mine(1)) * Pose{{0, 0.05f, 0}, {}}).position, 0.2f);
+    s.in.hands[1].grip = 1; s.run(0.1f);
+    EXPECT(s.stateOf(1) == kPinOut && s.game.player().hand(1).held == kNoBody);
+    s.in.hands[1].grip = 0;
+    s.in.hands[0].grip = 0; s.run(0.1f);  // simply dropped, and that is enough to light it
+    EXPECT(s.stateOf(1) == kLit);
+}
+// A grenade beside a parked car bends it in on that side and shifts it; a tin can goes flying; a wall shields.
+static void blastForces() {
+    Grenadier s;
+    PhysicsWorld& p = s.physics();
+    const size_t sedan = 19;
+    const Vec3 was = p.pose(s.game.propBody(sedan)).position;
+    const auto worst = [&](size_t car) { float w = 0; const SoftBody& m = p.metal(s.game.propBody(car)); for (size_t i = 0; i < m.cage().nodes.size(); ++i) w = std::max(w, length(m.moved(i))); return w; };
+    BlastNet b;
+    b.position = was + Vec3{-1.5f, 0.1f, 0};
+    const Vec3 can = b.position + Vec3{0, 0.1f, 2.0f};
+    p.teleport(s.game.propBody(1), {can, {}});
+    EXPECT(blastProp(p, s.game.propBody(sedan), PropKind::Sedan, b) && blastProp(p, s.game.propBody(1), PropKind::Can, b));
+    EXPECT(length(p.velocity(s.game.propBody(1))) > 5);
+    s.run(1.5f);
+    const float grenade = worst(sedan);
+    b.kind = BlastKind::Rocket;
+    blastProp(p, s.game.propBody(sedan), PropKind::Sedan, b);
+    float highest = 0;
+    for (int i = 0; i < 180; ++i) { s.run(kDt); highest = std::max(highest, p.pose(s.game.propBody(sedan)).position.y); }
+    std::printf("  a grenade bends a car %.2f m, a rocket %.2f m, throws it %.1f m along and %.2f m up\n", grenade, worst(sedan), length(flat(p.pose(s.game.propBody(sedan)).position - was)), highest);
+    EXPECT(grenade > 0.08f && grenade < 0.3f && worst(sedan) > 0.35f && worst(sedan) < 0.9f && highest > 0.05f && highest < 3);
+    EXPECT(length(flat(p.pose(s.game.propBody(sedan)).position - was)) > 0.1f);  // the kerb is in the way
+    EXPECT(p.pose(s.game.propBody(sedan)).position.y > -0.5f);
+    // Behind a house: nothing.
+    const Vec3 far = {41.0f, 0.28f, -8.0f};
+    b.position = {41.0f, 0.3f, 0.5f};
+    const Vec3 v0 = p.velocity(s.game.propBody(14));
+    const bool reached = blastProp(p, s.game.propBody(14), PropKind::Crate, b);
+    std::printf("  through the warehouse wall: %s\n", reached ? "felt" : "nothing");
+    EXPECT(length(p.pose(s.game.propBody(14)).position - far) < 0.5f && length(p.velocity(s.game.propBody(14)) - v0) < 12);
+    EXPECT(blastShare(blastSpec(BlastKind::Grenade), 1) == 1 && blastShare(blastSpec(BlastKind::Grenade), 9.1f) == 0 && blastShare(blastSpec(BlastKind::Grenade), 5) < 0.6f);
+}
+static void smokeScreen() {
+    Grenadier s;
+    s.stand({0, 0, -16});
+    s.grab(2);
+    EXPECT(s.stateOf(2) == kPinIn);
+    s.finger();
+    s.toss(1, 3.0f);
+    s.run(kSmokeFuse + 0.3f);
+    EXPECT(s.stateOf(2) == kSmoking);
+    s.run(5);
+    const Vec3 at = s.game.propPose(s.mine(2)).position;
+    EXPECT(s.game.drawList().puffs.size() >= 17);
+    EXPECT(cloudHides(at + Vec3{-12, 1.6f, 0}, at + Vec3{12, 1.6f, 0}, at, 1) && !cloudHides(at + Vec3{-12, 1.6f, 7}, at + Vec3{12, 1.6f, 7}, at, 1));
+    const float outside = s.game.drawList().smoke;
+    s.stand({at.x, 0, at.z}); s.run(0.3f);
+    std::printf("  smoke: %.2f beside it, %.2f inside\n", outside, s.game.drawList().smoke);
+    EXPECT(s.game.drawList().smoke > 0.9f);
+    s.run(kSmokeSeconds);
+    EXPECT(s.stateOf(2) != kSmoking && s.game.drawList().smoke == 0);
+}
+static void rocketLauncher() {
+    Grenadier s;
+    for (size_t i = 0; i < ravenCityProps().size(); ++i)  // they lie where they were put, not on the floor
+        if (ravenCityProps()[i].kind == PropKind::Launcher) EXPECT(length(s.game.propPose(i).position - ravenCityProps()[i].home.position) < 0.05f);
+    s.take(gunNumber(GunKind::Launcher));
+    EXPECT(s.gun().hand == 1 && s.state().chambered);
+    s.stand({3.2f, 0, -60});
+    const size_t car = 26;  // the sedan at z -84
+    const Vec3 parked = s.game.propPose(car).position;
+    s.aim(parked + Vec3{0, 0.7f, 0}, 0.5f);
+    s.pull(0.02f);
+    EXPECT(!s.state().chambered && s.game.rockets().size() == 1);
+    float took = 0;
+    while (!s.game.rockets().empty() && took < 3) { s.run(kDt); took += kDt; }
+    float worst = 0;
+    const SoftBody& metal = s.physics().metal(s.game.propBody(car));
+    for (size_t i = 0; i < metal.cage().nodes.size(); ++i) worst = std::max(worst, length(metal.moved(i)));
+    std::printf("  24 m in %.2f s; the car is bent %.2f m; %zu puffs\n", took, worst, s.game.drawList().puffs.size());
+    EXPECT(took > 0.15f && took < 0.8f && worst > 0.3f && s.game.drawList().puffs.size() > 50);
+    s.pull(0.05f);
+    EXPECT(s.game.rockets().empty());  // empty: a click
+    // Another rocket from the belt, pushed in at the front.
+    s.aim({3.2f, 1.5f, -100}, 0.3f);
+    s.other(s.pouch()); s.in.hands[0].grip = 1; s.run(0.1f);
+    for (int i = 0; i < 40 && !s.state().chambered; ++i) s.other(s.onGun(s.spec().well), 0.03f);
+    EXPECT(s.state().chambered);
+    s.in.hands[0].grip = 0; s.run(0.3f);
+    // Two into the helicopter, and it will not fly again.
+    s.physics().teleport(s.game.propBody(kHeli), {{3.2f, 0.03f, -95}, yawRotation(1.57f)});
+    for (int shot = 0; shot < 2; ++shot) {
+        if (shot) {
+            s.aim({3.2f, 1.5f, -100}, 0.3f);
+            s.other(s.pouch()); s.in.hands[0].grip = 1; s.run(0.1f);
+            for (int i = 0; i < 40 && !s.state().chambered; ++i) s.other(s.onGun(s.spec().well), 0.03f);
+            s.in.hands[0].grip = 0; s.run(1.0f);
+        }
+        s.aim(s.game.propPose(kHeli).position + Vec3{0, 1.2f, 0}, 0.5f);
+        s.pull(0.02f); s.run(1);
+        std::printf("  helicopter after %d: %.0f%% worn\n", shot + 1, s.game.online().wear(true) * 100);
+    }
+    EXPECT(s.game.online().wear(true) > 0.99f);
+}
+
 struct Flyer : Sim {
     BodyId heli() const { return game.propBody(kHeli); }
     Pose craft() const { return game.physics().pose(heli()); }
@@ -1047,7 +1196,7 @@ int main() {
         {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"room keypad", keypad}, {"getting in and out of the jeep", getInAndOut},
         {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"crashing and mending", crashing}, {"kerbs do not dent", kerbsDoNotDent},
         {"leaning on things", leaning}, {"car into car", carIntoCar}, {"parked cars", parkedCars},
-        {"rifle", rifle}, {"shotgun", shotgun}, {"pistol", pistol}, {"helicopter guns", noseGuns}, {"fire and smoke", muzzleFire}, {"menu and respawning", quickMenu},
+        {"rifle", rifle}, {"shotgun", shotgun}, {"pistol", pistol}, {"grenades", grenades}, {"what a blast moves", blastForces}, {"smoke", smokeScreen}, {"rocket launcher", rocketLauncher}, {"helicopter guns", noseGuns}, {"fire and smoke", muzzleFire}, {"menu and respawning", quickMenu},
         {"fly the easy way", flyEasily}, {"fly by hand", flyByHand}, {"loops and rolls", stunts}, {"caught in the downwash", downwash}, {"helicopter crash", heliCrash}, {"landing without an engine", deadEngine},
         {"into a building and up to its roof", insideBuilding}, {"draw list", tooMuch}};
     for (const auto& t : tests) {

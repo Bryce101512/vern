@@ -354,7 +354,10 @@ void Effects::engineSmoke(Vec3 at, Vec3 velocity, float health, float dt) {
 void Effects::draw(DrawList& out, Vec3 eye) const {
     const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
     std::vector<std::pair<float, const Particle*>> order;
-    order.reserve(puffs_.size());
+    std::vector<Particle> balls;
+    addClouds(&balls);
+    order.reserve(puffs_.size() + balls.size());
+    for (const Particle& p : balls) order.push_back({dot(p.position - eye, p.position - eye), &p});
     for (const Particle& p : puffs_) order.push_back({dot(p.position - eye, p.position - eye), &p});
     std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     for (const auto& [far, q] : order) {

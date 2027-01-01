@@ -118,7 +118,7 @@ void Game::useJeep(const PlayerInput& input, float dt) {
             hands[i].gripping = h.grip > (jeep_.holdingWheel(i) ? 0.25f : 0.5f);
             hands[i].pose = toCar * h.pose;
         }
-        const auto pedal = [&](int i) { return player_.isGun(player_.hand(i).held) ? 0.0f : player_.hand(i).trigger; };  // that finger is on another trigger
+        const auto pedal = [&](int i) { return fingerTaken(i) ? 0.0f : player_.hand(i).trigger; };  // that finger is on another trigger
         if (shift) jeep_.toggleGear(speed);
         c = jeep_.driveWith(hands, pedal(1), pedal(0), input.moveX, input.handbrake, speed, now.slip, dt);
         for (int i = 0; i < 2; ++i) {

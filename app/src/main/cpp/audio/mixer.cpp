@@ -138,7 +138,7 @@ private:
 }  // namespace
 
 struct Mixer::Impl {
-    enum class Kind : uint8_t { Play, Listener, Surroundings, Speaker, Engine, Rotor, Minigun };
+    enum class Kind : uint8_t { Play, Listener, Surroundings, Speaker, Engine, Rotor, Minigun, Deafen };
     struct Command {
         Kind kind;
         Sound sound;
@@ -198,6 +198,9 @@ struct Mixer::Impl {
     float gunLow = 0, farLow[2] = {}, hum1 = 0, hum2 = 0, motorNoise = 0;
     float deaf = 0;                        // 0 hearing everything, 1 nothing but the guns
     void runMinigun(float* out, float* echoIn);
+    float stunned = 0, stunLow[2] = {}, ringing = 0;  // after an explosion close by
+    int stunWait = 0;
+    void ringEars();
     float windSlow = 0, windGoal = 0.5f, windLow[2] = {}, windMid[2] = {}, hum[2] = {}, leafLow = 0, leafIn = 0;
     int gustIn = 0;
     float limiter = 1;
@@ -247,6 +250,12 @@ void Mixer::setMinigun(const MinigunSound& m) {
     c.minigun = m;
     impl_->commands.push(c);
 }
+void Mixer::deafen(float amount) {
+    Impl::Command c{};
+    c.kind = Impl::Kind::Deafen;
+    c.options.gain = clampf(amount, 0, 1);
+    impl_->commands.push(c);
+}
 void Mixer::setEngine(const EngineSound& e) {
     Impl::Command c{};
     c.kind = Impl::Kind::Engine;
@@ -274,6 +283,7 @@ void Mixer::Impl::accept(const Command& c) {
         case Kind::Engine: engine = c.engine; break;
         case Kind::Rotor: rotor = c.rotor; break;
         case Kind::Minigun: minigun = c.minigun; break;
+        case Kind::Deafen: stunned = std::max(stunned, c.options.gain); stunWait = int(kRate * 0.12f); break;
         case Kind::Speaker:
             speakers[c.index].position = c.options.position;
             speakers[c.index].blocked = c.options.blocked;
@@ -488,6 +498,23 @@ void Mixer::Impl::speak(Speaker& s, float* out, float* echoIn) {
     }
 }
 
+// The bang itself is heard in full. Then everything sounds as if through a wall, and comes back over some seconds.
+void Mixer::Impl::ringEars() {
+    if (stunned < 0.004f) return;
+    if (stunWait > 0) { stunWait -= kBlock; return; }
+    const float cut = coefficient(12000.0f * std::pow(0.028f, std::min(stunned * 1.4f, 1.0f))), quiet = 1 - 0.55f * stunned;
+    for (int i = 0; i < kBlock; ++i) {
+        ringing += 3700.0f / kRate; ringing -= std::floor(ringing);
+        const float tone = std::sin(6.2831853f * ringing) * 0.020f * stunned;
+        for (int e = 0; e < 2; ++e) {
+            float& x = block[i * 2 + e];
+            stunLow[e] += cut * (x - stunLow[e]);
+            x = stunLow[e] * quiet + tone;
+        }
+    }
+    stunned *= std::exp(-float(kBlock) / kRate / 1.7f);
+}
+
 void Mixer::Impl::renderBlock() {
     Command c;
     while (commands.pop(&c, 1)) accept(c);
@@ -519,6 +546,7 @@ void Mixer::Impl::renderBlock() {
     for (float& x : block) x *= 1 - 0.97f * deaf;  // everything but the guns
     runMinigun(block, echoIn);
     echo.run(echoIn, block, around);
+    ringEars();
 
     // Turn down sudden peaks instead of letting them distort.
     float peak = 0;

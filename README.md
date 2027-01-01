@@ -137,6 +137,17 @@ The head counts three times, legs about half. Health comes back after five secon
 you get up again at the start four seconds later. Everybody can hurt everybody. Bullets also wear down the jeep and the
 helicopter; a wrench puts that right.
 
+## Grenades, smoke and rockets
+
+![A grenade in the hand, a smoke cloud, and a rocket hitting a car](docs/explosives.png)
+
+- **On your chest** hang two grenades (left) and one smoke grenade (right). Grab one with the grip button. Used ones come back after 15 seconds, or at once when you respawn.
+- **Pull the trigger** of that hand to flick the pin out, or pull the ring with your other hand. It stays safe for as long as you hold it. Let go and the fuse runs: 3.6 seconds.
+- They are ordinary loose objects: they bounce and roll, and anybody can pick a live one up and throw it back. A red **!** marks one that is about to go off near you.
+- **Smoke** burns for 22 seconds. Nobody sees through it, test bots included.
+- **Rocket launchers** lie at the end of the gun table, on the sandbags at BRAVO (two) and on the table at the army base. Take a rocket from your belt with the other hand and push it in at the front. One rocket cripples the helicopter or the jeep, two finish it.
+- Explosions hurt by distance, up to 9 metres, and walls shield you. They bend cars in, throw loose things about, and leave your ears ringing. Your own grenade can knock you out; your own side is safe from it during a match.
+
 ## Matches
 
 ![A match starting, a flag taken, and choosing where to get up](docs/match.png)

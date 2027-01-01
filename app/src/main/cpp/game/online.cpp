@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "blast.h"
 #include "seats.h"
 #include "props.h"
 
@@ -25,6 +26,8 @@ void Online::start(Link* link, PhysicsWorld* physics, std::vector<BodyId> props)
         p.car = isCar(ravenCityProps()[props_.size()].kind);
         if (p.car) { physics->setCrumple(body, true); p.sentShape = physics->metal(body).version(); }
         if (const PropKind k = ravenCityProps()[props_.size()].kind; isGun(k)) p.state = GunState::full(gunOf(k)).packed();
+        else if (isGrenade(k)) p.state = kReady;
+        p.grenade = isGrenade(ravenCityProps()[props_.size()].kind);
         props_.push_back(p);
     }
 }
@@ -112,6 +115,8 @@ void Online::joinedServer(const Welcome& welcome, const Player& player) {
     times_.clear();
     early_.clear();
     earlyShots_.clear();
+    earlyBlasts_.clear();
+    ourBlasts_.clear();
     shots_.clear();
     hits_.clear();
     shapes_.clear();
@@ -132,6 +137,7 @@ void Online::joinedServer(const Welcome& welcome, const Player& player) {
 
 void Online::leftServer() {
     joined_ = false;
+    if (!history_.empty()) for (size_t i = 0; i < props_.size(); ++i) if (!props_[i].ours) props_[i].state = history_.back().props[i].state;
     if (!history_.empty() && !props_[kJeep].ours) ourJeep_ = history_.back().jeep;
     if (!history_.empty() && !props_[kHeli].ours) ourHeli_ = history_.back().heli;
     history_.clear();
@@ -139,7 +145,9 @@ void Online::leftServer() {
     for (auto& o : others_) if (o->outline != kNoBody) physics_->removeBody(o->outline);
     others_.clear();
     for (Prop& p : props_) {  // carry on alone with everything where it was
-        if (!p.ours || p.letGo) physics_->setMotion(p.body, false, true);
+        const bool stowed = p.grenade && isStowed(p.state);
+        if (stowed) physics_->place(p.body, ravenCityProps()[size_t(&p - props_.data())].home);
+        if (!p.ours || p.letGo) physics_->setMotion(p.body, stowed, !stowed);
         if (p.car) physics_->setCrumple(p.body, true);
         p.ours = true;
         p.letGo = false;
@@ -212,6 +220,7 @@ void Online::begin(float dt, Player& player) {
         else offset_ += std::min((difference - offset_) * 0.01, 0.002);
         for (const WorldSound& sound : s.sounds) early_.push_back({time, sound});
         for (const ShotNet& shot : s.shots) earlyShots_.push_back({time, shot});
+        for (const BlastNet& b : s.blasts) earlyBlasts_.push_back({time, b});
         history_.push_back(std::move(s));
         times_.push_back(time);
         if (history_.size() > kHistory) { history_.pop_front(); times_.pop_front(); }
@@ -227,6 +236,10 @@ void Online::begin(float dt, Player& player) {
     while (!earlyShots_.empty() && earlyShots_.front().first <= shown) {
         seen_.push_back(earlyShots_.front().second);
         earlyShots_.pop_front();
+    }
+    while (!earlyBlasts_.empty() && earlyBlasts_.front().first <= shown) {
+        felt_.push_back(earlyBlasts_.front().second);
+        earlyBlasts_.pop_front();
     }
     while (!shapes_.empty() && shapes_.front().first <= clock_) {
         const CarShape s = std::move(shapes_.front().second);
@@ -278,6 +291,7 @@ void Online::sample(double time, size_t* before, size_t* after, float* t, float*
 
 Pose Online::propAt(size_t i) const {
     const PropNet &a = history_[before_].props[i], &b = history_[after_].props[i];
+    if (length(a.pose.position - b.pose.position) > 30) return (between_ < 0.5f ? a : b).pose;  // put somewhere else
     Pose p = blend(a.pose, b.pose, between_);
     if (a.claim != Claim::None) p.position = p.position + b.velocity * beyond_;
     return p;
@@ -470,6 +484,7 @@ void Online::finish(float dt, const Player& player) {
     s.sounds = std::exchange(outbox_, {});
     s.shots = std::exchange(shots_, {});
     s.hits = std::exchange(hits_, {});
+    s.blasts = std::exchange(ourBlasts_, {});
     link_->send(encode(s));
 }
 

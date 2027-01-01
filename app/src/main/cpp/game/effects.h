@@ -29,6 +29,13 @@ public:
     void sparks(Vec3 at, Vec3 direction, int count);
     void shatter(Vec3 at, int pieces, const PhysicsWorld& physics);  // glass
     void loosePart(Vec3 at, Quat turn, Vec3 half, Paint paint, const PhysicsWorld& physics);
+    // effects_blast.cpp
+    void explosion(Vec3 at, float size, bool fiery, Surface surface, const PhysicsWorld& physics);
+    void backblast(Vec3 back, Vec3 along);
+    void rocketTrail(Vec3 from, Vec3 to, float* since);
+    void cloud(Vec3 at, float strength, float age);  // call every frame for each
+    void clearClouds() { clouds_.clear(); }
+    float smokeAt(Vec3 eye) const;                   // 0 clear, 1 right inside
     size_t count() const { return puffs_.size() + bits_.size(); }
 
 private:
@@ -46,7 +53,11 @@ private:
         float angle, spin, ground, age, life;
         Paint paint;
     };
+    struct Cloud { Vec3 at; float strength, age; };
+    static constexpr float kCloud = 4.2f;
     void add(const Particle& p);
+    void addClouds(std::vector<Particle>* out) const;
+    void flying(Vec3 at, Vec3 velocity, Vec3 half, float ground, float life, Paint paint);
     float random() { dice_ = dice_ * 1664525u + 1013904223u; return float(dice_ >> 8) / 16777216.0f; }
     float range(float lo, float hi) { return lo + (hi - lo) * random(); }
     Vec3 scatter(float amount) { return {range(-amount, amount), range(-amount, amount), range(-amount, amount)}; }
@@ -54,6 +65,7 @@ private:
 
     std::vector<Particle> puffs_;
     std::vector<Bit> bits_;
+    std::vector<Cloud> clouds_;
     uint32_t dice_ = 4242;
 };
 

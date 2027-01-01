@@ -25,6 +25,8 @@ void Game::start(const SceneMesh& scene, Link* link, unsigned spawn) {
         for (const Gun& g : guns_) if (props_[g.prop].body == body) return true;
         return false;
     };
+    player_.oneHanded = [this](BodyId body) { return isGrenadeBody(body); };
+    std::fill(std::begin(thrownBy_), std::end(thrownBy_), int8_t(-1));
     for (const Vec3& at : kTargets) { targets_.push_back({at}); targetSun_.push_back(sunAt(at + Vec3{0, kPlateHeight, 0})); }
     link_ = link;
     online_.start(link, &physics_, bodies);
@@ -45,7 +47,8 @@ static WorldSoundKind knockOf(PropKind kind) {
         case PropKind::Ball: return WorldSoundKind::HitBall;
         case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: return WorldSoundKind::Crash;
         case PropKind::Wrench: return WorldSoundKind::HitCan;
-        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: return WorldSoundKind::HitAmmoBox;
+        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: case PropKind::Launcher: return WorldSoundKind::HitAmmoBox;
+        case PropKind::Frag: case PropKind::SmokeGrenade: return WorldSoundKind::HitCan;
     }
     return WorldSoundKind::HitCrate;
 }
@@ -132,6 +135,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     physics_.step(dt);
     rideVehicle(input);
     useGuns(input, dt);
+    useGrenades(dt);
     useNoseGuns(dt);
     coolGuns(dt);
     online_.finish(dt, player_);
@@ -139,7 +143,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     // Alone, we look after things that escape the map. Online, the server does.
     if (!online_.joined())
         for (Prop& p : props_)
-            if (propIsLost(physics_.pose(p.body).position)) {
+            if (!isGrenade(p.kind) && propIsLost(physics_.pose(p.body).position)) {
                 physics_.teleport(p.body, p.home);
                 if (isCar(p.kind)) physics_.setMetal(p.body, {});
                 if (p.kind == PropKind::Helicopter) online_.setHeli({});
@@ -175,6 +179,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
                                              : Paint{0.9f, 0.06f, 0.03f, Material::Glow};
     avatar_.update(body, dt);
     flyBullets(dt);
+    flyRockets(dt);
 
     playSounds(input, dt);
     useKeypad(dt);
@@ -198,7 +203,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
         props_[nextProp_].sun = sunAt(online_.propPose(nextProp_).position);
         props_[nextProp_].ambient = ambientAt(online_.propPose(nextProp_).position + Vec3{0, 0.1f, 0});
     }
-    for (size_t i = 0; i < props_.size(); ++i) if (!isCar(props_[i].kind)) drawProp(i);
+    for (size_t i = 0; i < props_.size(); ++i) if (!isCar(props_[i].kind) && !isGrenade(props_[i].kind)) drawProp(i);
     followCars();
     drawJeep(dt);
     drawSedans(dt);
@@ -208,6 +213,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     drawMatch();
     menu_.draw(draw_, player_.rig());
     drawGuns();
+    drawBlasts(dt);
     effects_.update(dt);
     effects_.draw(draw_, player_.head().position);
 
@@ -397,7 +403,7 @@ void Game::drawBoard() {
     line("ROOM " + roomText(link_ ? link_->room() : 0), 0.28f, 0.105f, white);
     line("FRIENDS TYPE THIS CODE ON THE KEYPAD", 0.155f, 0.036f, dim);
     line("MENU BUTTON ON YOUR LEFT CONTROLLER - MATCHES AND RESPAWNING", 0.105f, 0.024f, amber);
-    line(online_.score() ? "KNOCKOUTS " + std::to_string(online_.score()) : "GUNS ON YOUR LEFT - HELICOPTER DOWN THE STREET BEHIND YOU", -0.318f, online_.score() ? 0.040f : 0.026f, amber);
+    line(online_.score() ? "KNOCKOUTS " + std::to_string(online_.score()) : "GUNS ON YOUR LEFT - GRENADES ON YOUR CHEST - HELICOPTER BEHIND YOU", -0.318f, online_.score() ? 0.040f : 0.026f, amber);
     if (voice_) {
         switch (voice_->mic()) {
             case MicState::Unavailable: line("MIC NOT ALLOWED", -0.365f, 0.045f, dim); break;
@@ -434,7 +440,8 @@ static Paint paintOf(PropKind kind) {
         case PropKind::Ball: return {0.55f, 0.42f, 0.06f};
         case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: break;  // see jeep.cpp
         case PropKind::Wrench: return {0.42f, 0.43f, 0.45f, Material::Metal};
-        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: break;  // see gun_spec.cpp
+        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: case PropKind::Launcher: break;  // see gun_spec.cpp
+        case PropKind::Frag: case PropKind::SmokeGrenade: break;  // see game_blasts.cpp
     }
     return {};
 }
@@ -482,7 +489,8 @@ void Game::drawProp(size_t index) {
             for (float end : {-1.0f, 1.0f})
                 for (float side : {-1.0f, 1.0f}) draw_.add(Shape::RoundedBox, at({end * 0.112f, 0, side * 0.017f}), {0.024f, 0.011f, 0.010f}, paint);
             break;
-        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: {
+        case PropKind::Frag: case PropKind::SmokeGrenade: return;
+        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: case PropKind::Launcher: {
             if (length(pose.position - player_.head().position) > 90) return;
             const Gun* gun = nullptr;
             for (const Gun& g : guns_) if (g.prop == index) gun = &g;
