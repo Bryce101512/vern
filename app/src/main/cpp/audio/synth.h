@@ -1,4 +1,5 @@
-// VERN ships no recordings yet: every sound is calculated when the game starts.
+// Guns are recordings of real ones (see tools/gun_recordings.py). Every other
+// sound is calculated when the game starts.
 // Struck objects are modelled as a few ringing tones plus a burst of noise,
 // which is roughly how real ones work.
 #pragma once
@@ -16,6 +17,7 @@ enum class Sound : uint8_t {
     HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall,
     Bird, Join, Leave, MicOn, MicOff, Key, Crash, Door, Repair, Glass,
     ShotPistol, ShotRifle, ShotShotgun, ShotHeavy, MagazineOut, MagazineIn, Rack, DryFire, Casing,
+    RifleOut, RifleIn, RifleRack, ShellIn, Pump,
     HitWall, HitMetal, HitDirt, Ping, Whiz, Confirm, Hurt, Down,
     Count
 };

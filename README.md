@@ -34,7 +34,7 @@ drive into the warehouses, and ford the river slowly.
 | Left stick click | Sprint on or off |
 | Right stick left / right | Turn 30 degrees |
 | A | Jump |
-| B, tap | Crouch / stand. Crouching for real works too |
+| B, tap | Crouch / stand. Crouching for real works too. With a gun in your right hand, B reloads, so click the right stick instead |
 | B, hold | Lie down / get up |
 | Grip | Grab an object, a ladder or a ledge. Let go while moving your hand to throw |
 | Grip with both hands | Carry one object together |
@@ -84,7 +84,7 @@ three more people can come along. The rotor takes about seven seconds to get up 
 | Left hand: grip the yellow lever beside your seat | Lift it to go up, lower it to come down |
 | Right hand: grip the stick and tilt your wrist, or lean it with your arm | It rolls or pitches that way for as long as you lean it, right round if you let it |
 | Twist the stick, or left thumbstick left / right | Turn |
-| Right trigger | The two guns on the nose. They overheat if you hold it |
+| Right trigger | The two miniguns on the nose: 40 rounds a second, so loud that you cannot hear your friends. Seven seconds without a break overheats them |
 | B | Training mode on or off |
 | A | Get out, on the ground |
 
@@ -114,13 +114,18 @@ Steel plates along the street ring and fall when you hit them.
 | Squeeze grip on a gun | It sits in your hand. Aim with the sights |
 | Trigger | Fires. The rifle keeps firing |
 | Other hand: grip the front of the gun | Steadies it, with about a third of the climb |
-| **Y** | Lets the magazine drop |
+| **B** with the gun in your right hand, **Y** with it in your left | Lets the magazine drop |
 | Free hand: squeeze grip at your belt, then bring it to the gun | A new magazine, or a shell for the shotgun |
-| Grip the bolt or slide and pull back, or press **Y** again | Loads the first round |
-| Shotgun: pull the front grip back and push it forward | Needed after every shot. **Y** does it for you |
+| Grip the bolt or slide and pull back, or press **B** / **Y** again | Loads the first round |
+| Shotgun: pull the front grip back and push it forward | Needed after every shot. **B** / **Y** does it for you |
 | Let go close to your body | A pistol goes on your hip, a long gun on your back. Reach there to take it again |
 | Let go at arm's length | It drops |
 | Look at the back of your left hand | Health, and rounds left |
+
+![Fire and smoke from a rifle and a shotgun](docs/gunfire.png)
+
+The shots, magazines and bolts are recordings of real guns, from Ben Jaszczak's [Free Firearm Sound Library](https://opengameart.org/content/the-free-firearm-sound-library),
+which its makers gave to the public domain (CC0). `tools/gun_recordings.py` shows how they were cut and mixed.
 
 The head counts three times, legs about half. Health comes back after five seconds without being hit. Knocked out,
 you get up again at the start four seconds later. Everybody can hurt everybody. Bullets also wear down the jeep and the

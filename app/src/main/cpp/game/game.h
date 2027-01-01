@@ -46,6 +46,7 @@ public:
     const std::vector<Bullet>& bullets() const { return bullets_; }
     const std::vector<Target>& targets() const { return targets_; }
     size_t holes() const { return holes_.size(); }
+    float noseSpin() const { return noseSpin_; }
     bool knockedOut() const { return down_; }
     HeliNet heliLook() const { return online_.heli(); }
     FlightState flight() const;
@@ -82,6 +83,9 @@ private:
     Pose holster(Pose belt, int slot) const;
     void useGuns(const PlayerInput& input, float dt);
     void useNoseGuns(float dt);
+    void flash(const ShotNet& shot);
+    void coolGuns(float dt);
+    void noseFlash(const ShotNet& shot);
     void spawnBullets(const ShotNet& shot, int shooter);  // shooter -1 is us
     void flyBullets(float dt);
     void drawGuns();
@@ -121,11 +125,12 @@ private:
     std::vector<float> targetSun_;
     int worn_[2] = {-1, -1};       // guns put away: hip, back
     int carrying_[2] = {-1, -1};   // a magazine for this kind of gun, in that hand
-    bool gripWas_[2] = {}, gunBusy_[2] = {}, reloadWas_ = false;
+    bool gripWas_[2] = {}, gunBusy_[2] = {}, reloadWas_[2] = {};
     float bodyYaw_ = 0;
     uint32_t dice_ = 20260101;
     float noseCool_ = 0, noseHeat_ = 0;
-    bool noseHot_ = false, noseSide_ = false;
+    bool noseHot_ = false;
+    float noseSpin_ = 0, noseTurn_ = 0, sinceNose_ = 99;
     int healthWas_ = 100;
     bool down_ = false;
     float pain_ = 0, dark_ = 0;

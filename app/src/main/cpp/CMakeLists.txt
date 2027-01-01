@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
-project(vern LANGUAGES C CXX)
+project(vern LANGUAGES C CXX ASM)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -44,10 +44,15 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cmake/jolt.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cmake/opus.cmake")
 
 # --- The game ---
+# The recorded sounds are pulled into the program by recordings.S.
+set_source_files_properties(audio/recordings.S PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/audio"
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/audio/recordings.bin")
 add_library(vern SHARED
     audio/device.cpp
     audio/mixer.cpp
     audio/synth.cpp
+    audio/recordings.S
     audio/voice_chat.cpp
     game/car_skin.cpp
     game/effects.cpp

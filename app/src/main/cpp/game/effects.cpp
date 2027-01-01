@@ -171,34 +171,89 @@ void Effects::exhaust(Vec3 at, Vec3 velocity, float load, float dt) {
     add(p);
 }
 
-void Effects::muzzle(Vec3 at, Vec3 along, float size) {
-    for (int i = 0; i < 3; ++i) {  // flash
+// Powder that is still burning leaves the barrel as a torn jet of fire, for a few
+// hundredths of a second and never the same twice. The smoke is thrown forward,
+// stops almost at once, and then drifts off with the wind.
+void Effects::muzzle(Vec3 at, Vec3 along, float fire, float smoke) {
+    const float big = fire * range(0.75f, 1.25f);
+    const auto flame = [&](float ahead, float size, uint8_t kind, float bright, Vec3 off) {
         Particle p{};
-        p.position = at + along * (0.05f + 0.07f * float(i)) * size;
-        p.velocity = along * 2.0f;
-        p.size = (0.085f - 0.018f * float(i)) * size;
-        p.life = 0.045f;
+        p.position = at + along * ahead + off;
+        p.velocity = along * (ahead * 2.5f);
+        p.size = size;
+        p.grow = size * 4.0f;
+        p.life = range(0.030f, 0.048f);
         p.drag = 0.1f;
-        p.r = 1.0f; p.g = 0.72f; p.b = 0.30f;
-        p.density = 1;
+        p.r = p.g = p.b = 1;
+        p.density = bright;
         p.seed = random(); p.turn = random();
         p.glow = true;
+        p.flame = kind;
         add(p);
+    };
+    flame(0.02f, 0.125f * big, 170, 0.85f, {});
+    for (int i = 0; i < 6; ++i) {  // the jet: fattest a little way out, then a ragged tip
+        const float k = float(i) / 5;
+        flame((0.015f + 0.185f * k) * big, (0.040f + 0.085f * k * (1 - k) - 0.008f * k) * big * range(0.85f, 1.2f), 85, 0.62f - 0.25f * k, scatter(0.010f * big));
     }
-    for (int i = 0; i < 2; ++i) {
+    Particle glow{};  // the light it throws into the air around
+    glow.position = at + along * 0.08f * big;
+    glow.size = 0.42f * big;
+    glow.life = 0.045f;
+    glow.drag = 0.1f;
+    glow.r = 1.0f; glow.g = 0.50f; glow.b = 0.16f;
+    glow.density = 0.10f;
+    glow.glow = true;
+    add(glow);
+    if (random() < 0.35f * fire) {  // grains that were still burning
+        for (int i = 0; i < 3; ++i) {
+            Particle p{};
+            p.position = at + along * 0.05f;
+            p.velocity = along * range(6, 16) + scatter(2.2f);
+            p.size = 0.0035f;
+            p.life = range(0.05f, 0.16f);
+            p.drag = 5.0f;
+            p.rise = -4.0f;
+            p.r = 1.0f; p.g = 0.55f; p.b = 0.18f;
+            p.density = 1;
+            p.glow = true;
+            add(p);
+        }
+    }
+    for (int i = 0, n = std::max(1, int(3 * smoke + 0.5f)); i < n; ++i) {
+        const float k = (float(i) + random()) / float(n);
         Particle p{};
-        p.position = at + along * 0.10f;
-        p.velocity = along * range(1.5f, 4.0f) + scatter(0.5f);
-        p.size = 0.05f * size;
-        p.grow = 0.45f * size;
-        p.life = range(0.5f, 1.1f);
-        p.rise = 0.25f;
-        p.drag = 3.5f;
-        p.r = p.g = p.b = 0.42f;
-        p.density = 0.14f;
-        p.seed = random(); p.turn = random();
+        p.position = at + along * (0.03f + 0.10f * k);
+        p.velocity = along * (1.0f + 7.0f * k) * range(0.8f, 1.2f) + scatter(0.55f);
+        p.size = range(0.030f, 0.055f) * (0.8f + 0.4f * fire);
+        p.grow = range(0.15f, 0.28f) * std::max(0.7f + 0.3f * smoke, fire * 1.1f);
+        p.life = range(0.7f, 1.5f) * (0.8f + 0.2f * smoke);
+        p.rise = range(0.10f, 0.35f);
+        p.drag = range(5.0f, 7.5f);
+        p.r = 0.46f; p.g = 0.47f; p.b = 0.49f;
+        p.density = range(0.50f, 0.72f);
+        p.seed = random(); p.turn = random(); p.spin = range(-0.12f, 0.12f);
+        p.soft = 0.025f;
         add(p);
     }
+}
+
+// Thin threads from a hot muzzle. They climb straight up, then the wind takes them.
+void Effects::barrel(Vec3 at, Vec3 velocity, float heat, float dt) {
+    if (heat < 0.06f || !often(5 + 16 * std::min(heat, 1.0f), dt)) return;
+    Particle p{};
+    p.position = at + scatter(0.003f);
+    p.velocity = velocity * 0.3f + Vec3{0, range(0.10f, 0.20f), 0} + scatter(0.025f);
+    p.size = 0.007f;
+    p.grow = range(0.030f, 0.055f);
+    p.life = range(0.7f, 1.3f) * (0.6f + 0.4f * std::min(heat, 1.0f));
+    p.rise = 0.35f;
+    p.drag = 0.6f;
+    p.r = 0.50f; p.g = 0.52f; p.b = 0.55f;
+    p.density = 0.16f + 0.24f * std::min(heat, 1.0f);
+    p.seed = random(); p.turn = random(); p.spin = range(-0.2f, 0.2f);
+    p.soft = 0.05f;
+    add(p);
 }
 
 void Effects::impact(Vec3 at, Vec3 normal, int what, float size) {
@@ -274,10 +329,10 @@ void Effects::draw(DrawList& out, Vec3 eye) const {
     std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     for (const auto& [far, q] : order) {
         const Particle& p = *q;
-        const float t = p.age / p.life, in = clampf(p.age / 0.12f, 0, 1);
+        const float t = p.age / p.life, in = clampf(p.age / p.soft, 0, 1);
         const float density = p.density * (p.glow ? 1 - t * t : in * (1 - t) * (1 - t * 0.4f));
         out.puffs.push_back({{p.position.x, p.position.y, p.position.z}, std::max(p.size, 0.005f), {byte(p.r), byte(p.g), byte(p.b), byte(density)},
-                             {byte(p.turn - std::floor(p.turn)), uint8_t(p.glow ? 255 : 0), byte(p.seed), byte(p.stretch)}});
+                             {byte(p.turn - std::floor(p.turn)), p.flame ? p.flame : uint8_t(p.glow ? 255 : 0), byte(p.seed), byte(p.stretch)}});
     }
     for (const Bit& b : bits_) {
         const float s = std::sin(b.angle * 0.5f), shrink = clampf((b.life - b.age) * 2, 0, 1);

@@ -20,7 +20,7 @@ VERN/
     world/                        map geometry, baked light, solid boxes
     physics/                      rigid bodies and the walking capsule (Jolt)
     player/                       movement, hands, climbing, visible body
-    audio/                        sound synthesis, 3D mixer, voice, AAudio device
+    audio/                        sound synthesis, gun recordings, 3D mixer, voice, AAudio device
     game/                         ties the above together, loose objects, online sync
     net/                          messages, WebSocket, TLS, and the server's shared world
     render/                       Vulkan renderer, and the list of things to draw
@@ -147,6 +147,8 @@ headset from what it knows has happened, and drawn as cards in one GPU call.
   placed exactly in the hand every frame, so it never lags, and passes through things while held.
 - **Bullets** fly at real speeds and drop. Each frame tests the stretch flown against the map, cars, loose things, the
   steel plates and other players' heads, trunks and legs.
+- **Fire and smoke** (`Effects::muzzle`, `Effects::barrel`) are camera-facing cards: a star and a jet of flame that live for
+  two to four frames, smoke thrown forward that stops and drifts, and threads from a barrel that is still hot.
 - **Online:** a shot is one 21-byte message with a seed, from which everyone works out the same pellets, tracers and
   holes. The shooter's headset says what it hit, where it saw it. The server checks that the shooter has that gun, that
   it cannot fire that fast, and that there is no wall between, and only then takes health away.
@@ -170,8 +172,10 @@ headset from what it knows has happened, and drawn as cards in one GPU call.
   queues. Each source reaches the two ears with its own delay, loudness and brightness.
 - **Surroundings** are measured by one ray per frame: nearby walls raise the echo and set
   how late it arrives. Rays to each sound decide how much walls muffle it.
-- **Every sound is synthesised** at start-up, so there are no audio files yet. Recordings
-  can replace any of them in `SoundBank` later.
+- **Guns are recordings** of real ones, each shot mixed from three microphones by `tools/gun_recordings.py` into
+  `audio/recordings.bin` (1.9 MB), which `recordings.S` builds into the program. The miniguns start a recorded rifle
+  shot forty times a second, and while they fire close by, everything else is turned down, voices too.
+- **Every other sound is synthesised** at start-up. Recordings can replace any of them in `SoundBank`.
 - **Shared sounds:** the headset that causes a knock, throw or climb plays it at once and
   sends it to the others. Footsteps come from each avatar's own feet.
 - **Voice** is Opus at 24 kbit/s in 20 ms packets, sent only while you speak. Receivers

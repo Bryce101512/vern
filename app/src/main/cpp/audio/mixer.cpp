@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace vern {
 namespace {
@@ -130,7 +131,7 @@ private:
 }  // namespace
 
 struct Mixer::Impl {
-    enum class Kind : uint8_t { Play, Listener, Surroundings, Speaker, Engine, Rotor };
+    enum class Kind : uint8_t { Play, Listener, Surroundings, Speaker, Engine, Rotor, Minigun };
     struct Command {
         Kind kind;
         Sound sound;
@@ -140,6 +141,7 @@ struct Mixer::Impl {
         Surroundings around;
         EngineSound engine;
         RotorSound rotor;
+        MinigunSound minigun;
     };
     struct Voice {
         const std::vector<float>* wave = nullptr;
@@ -176,6 +178,19 @@ struct Mixer::Impl {
     Placed blades, turbine;
     float rotorTurn = 0, rotorSpeed = 0, rotorLoad = 0, turbineOn = 0, thumpLow = 0, slapLow = 0, slapHigh = 0, whine = 0, whine2 = 0, tailTurn = 0, jetLow = 0;
     void runRotor(float* out, float* echoIn);
+    // What the guns did in each of the last blocks: it takes sound a while to get here.
+    static constexpr size_t kPast = 2400;  // a little over three seconds
+    MinigunSound minigun;
+    std::array<std::pair<float, float>, kPast> gunPast{};  // firing, spin
+    size_t gunNow = 0;
+    Placed roar, whirr;
+    float fire = 0, gunSpin = 0, beat = 0, beatStep = 40.0f / kRate, thud = 0, roll = 0, rollLow = 0;
+    struct Round { const std::vector<float>* wave = nullptr; size_t at = 0; float gain = 0; };
+    std::array<Round, 28> rounds{};        // still ringing
+    size_t nextRound = 0;
+    float gunLow = 0, farLow[2] = {}, hum1 = 0, hum2 = 0, motorNoise = 0;
+    float deaf = 0;                        // 0 hearing everything, 1 nothing but the guns
+    void runMinigun(float* out, float* echoIn);
     float windSlow = 0, windGoal = 0.5f, windLow[2] = {}, windMid[2] = {}, hum[2] = {}, leafLow = 0, leafIn = 0;
     int gustIn = 0;
     float limiter = 1;
@@ -219,6 +234,12 @@ void Mixer::setRotor(const RotorSound& r) {
     c.rotor = r;
     impl_->commands.push(c);
 }
+void Mixer::setMinigun(const MinigunSound& m) {
+    Impl::Command c;
+    c.kind = Impl::Kind::Minigun;
+    c.minigun = m;
+    impl_->commands.push(c);
+}
 void Mixer::setEngine(const EngineSound& e) {
     Impl::Command c{};
     c.kind = Impl::Kind::Engine;
@@ -245,6 +266,7 @@ void Mixer::Impl::accept(const Command& c) {
         case Kind::Surroundings: around = c.around; break;
         case Kind::Engine: engine = c.engine; break;
         case Kind::Rotor: rotor = c.rotor; break;
+        case Kind::Minigun: minigun = c.minigun; break;
         case Kind::Speaker:
             speakers[c.index].position = c.options.position;
             speakers[c.index].blocked = c.options.blocked;
@@ -374,6 +396,65 @@ void Mixer::Impl::runRotor(float* out, float* echoIn) {
     turbine.add(jet, out, echoIn);
 }
 
+// Forty rounds a second run together into one tearing growl. Each round is a
+// recorded rifle shot, started again before the last one has died away, with a
+// push of air under it. The crack is gone after a few hundred metres, which
+// leaves the deep buzz people know from a distance, and the rumble rolls on after it stops.
+void Mixer::Impl::runMinigun(float* out, float* echoIn) {
+    gunNow = (gunNow + 1) % kPast;
+    gunPast[gunNow] = {minigun.firing ? 1.0f : 0.0f, minigun.spin};
+    const float d = length(minigun.position - head.position);
+    const size_t late = std::min(kPast - 1, size_t(d / kSoundSpeed * kRate / float(kBlock)));
+    const auto [firing, spinning] = gunPast[(gunNow + kPast - late) % kPast];
+    fire += (firing - fire) * (firing > fire ? 0.5f : 0.12f);
+    gunSpin += (spinning - gunSpin) * 0.05f;
+    roll += (firing - roll) * (firing > roll ? 0.010f : 0.0016f);
+    const float near = 1 - smooth01((d - 6) / 34);
+    const float goal = fire * near;
+    deaf += (goal - deaf) * (goal > deaf ? 0.35f : 0.0022f);   // your ears need most of a second to come back
+    bool ringing = false;
+    for (const Round& r : rounds) ringing |= r.wave != nullptr;
+    if (!ringing && fire < 0.001f && gunSpin < 0.01f && roll < 0.002f) return;
+
+    const float deep = coefficient(190), rumble = coefficient(150), away = coefficient(700.0f + 15000.0f * std::exp(-d / 85.0f));
+    float in[kBlock], motorIn[kBlock];
+    for (int i = 0; i < kBlock; ++i) {
+        beat += beatStep;
+        if (beat >= 1) {
+            beat -= 1;
+            beatStep = (40.0f + 1.6f * random.next()) / kRate;  // never quite even
+            thud = 0;
+            if (firing > 0.5f) {
+                const int kinds = bank.variants(Sound::ShotHeavy);
+                rounds[nextRound] = {&bank.get(Sound::ShotHeavy, std::min(kinds - 1, int((random.next() * 0.5f + 0.5f) * float(kinds)))), 0, 0.86f + 0.14f * random.next()};
+                nextRound = (nextRound + 1) % rounds.size();
+            }
+        }
+        const float t = beat / beatStep / kRate, n = random.next();  // seconds since the last round
+        gunLow += deep * (n - gunLow);
+        rollLow += rumble * (n - rollLow);
+        thud += (70.0f + 120.0f * std::exp(-t * 90.0f)) / kRate;
+        float v = fire * std::sin(6.2831853f * thud) * std::exp(-t * 62.0f) * 0.34f;
+        for (Round& r : rounds) {
+            if (!r.wave) continue;
+            v += (*r.wave)[r.at] * r.gain * 1.9f;
+            if (++r.at >= r.wave->size()) r.wave = nullptr;
+        }
+        v = std::tanh(v * 1.5f) + roll * (rollLow * 1.9f + gunLow * 0.7f) * 0.55f;
+        farLow[0] += away * (v - farLow[0]);
+        farLow[1] += away * (farLow[0] - farLow[1]);
+        in[i] = farLow[1];
+        hum1 += gunSpin * 395.0f / kRate; hum1 -= std::floor(hum1);
+        hum2 += gunSpin * 1183.0f / kRate; hum2 -= std::floor(hum2);
+        motorNoise += 0.25f * (n - motorNoise);
+        motorIn[i] = gunSpin * ((2 * hum1 - 1) * 0.35f + std::sin(6.2831853f * hum2) * 0.25f + motorNoise * 0.30f);
+    }
+    roar.aim(head, minigun.position, 3.9f, 0.60f, minigun.blocked * 0.75f);
+    roar.add(in, out, echoIn);
+    whirr.aim(head, minigun.position, 0.20f, 0.9f, minigun.blocked);
+    whirr.add(motorIn, out, echoIn);
+}
+
 void Mixer::Impl::speak(Speaker& s, float* out, float* echoIn) {
     // Speech arrives in uneven lumps. Collect a little before starting, and if
     // too much piles up after a stall, skip ahead rather than lag behind.
@@ -428,6 +509,8 @@ void Mixer::Impl::renderBlock() {
     runEngine(block, echoIn);
     runRotor(block, echoIn);
     ambience(block, echoIn);
+    for (float& x : block) x *= 1 - 0.97f * deaf;  // everything but the guns
+    runMinigun(block, echoIn);
     echo.run(echoIn, block, around);
 
     // Turn down sudden peaks instead of letting them distort.

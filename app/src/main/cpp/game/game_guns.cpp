@@ -39,7 +39,8 @@ bool passes(Vec3 a, Vec3 b, Vec3 p, Vec3 q, float r, float* share) {
     return true;
 }
 
-Sound shotSound(GunKind k) { return k == GunKind::Pistol ? Sound::ShotPistol : k == GunKind::Rifle ? Sound::ShotRifle : k == GunKind::Shotgun ? Sound::ShotShotgun : Sound::ShotHeavy; }
+Sound shotSound(GunKind k) { return k == GunKind::Pistol ? Sound::ShotPistol : k == GunKind::Rifle ? Sound::ShotRifle : Sound::ShotShotgun; }
+WorldSoundKind rackSound(GunKind k) { return k == GunKind::Pistol ? WorldSoundKind::Rack : k == GunKind::Rifle ? WorldSoundKind::RifleRack : WorldSoundKind::Pump; }
 float shotGain(GunKind k) { return k == GunKind::Pistol ? 3.2f : k == GunKind::Shotgun ? 4.6f : 4.0f; }
 
 }  // namespace
@@ -83,8 +84,9 @@ void Game::useGuns(const PlayerInput& input, float dt) {
         if (gunBusy_[i]) { player_.setBusy(i, false); gunBusy_[i] = false; }
     }
     const auto busy = [&](int i) { player_.setBusy(i, true); gunBusy_[i] = true; };
-    const bool release = input.reload && !reloadWas_;
-    reloadWas_ = input.reload;
+    const bool button[2] = {input.reload, input.reloadRight};
+    bool releases[2];
+    for (int i = 0; i < 2; ++i) { releases[i] = button[i] && !reloadWas_[i]; reloadWas_[i] = button[i]; }
 
     for (size_t k = 0; k < guns_.size(); ++k) {
         Gun& g = guns_[k];
@@ -184,19 +186,19 @@ void Game::useGuns(const PlayerInput& input, float dt) {
             --state.rounds;
             state.chambered = true;
         };
-        if (release) {
+        if (releases[hand]) {
             if (!state.chambered && state.rounds > 0) {  // closes the bolt on a fresh magazine, or works the pump for you
                 if (spec.pump && g.racked == false && g.open) effects_.casing(at(spec.port), rotate(g.pose.rotation, {2.0f, 1.2f, 0.5f}), true, physics_);
                 chamber();
                 g.open = false;
                 g.bolt = 0.8f;
-                sound(WorldSoundKind::Rack, at(spec.bolt), 0.8f);
+                sound(rackSound(g.kind), at(spec.bolt), 0.8f);
                 keyBuzz_[hand] = 0.5f;
             } else if (state.magazine && !spec.pump) {
                 state.magazine = false;
                 state.rounds = 0;
                 effects_.loosePart(at(spec.well - Vec3{0, 0.10f, 0}), g.pose.rotation, {0.012f, 0.012f, 0.055f}, {0.022f, 0.023f, 0.022f}, physics_);
-                sound(WorldSoundKind::MagazineOut, at(spec.well), 0.8f);
+                sound(g.kind == GunKind::Rifle ? WorldSoundKind::RifleOut : WorldSoundKind::MagazineOut, at(spec.well), 0.8f);
                 keyBuzz_[hand] = 0.35f;
             }
         }
@@ -208,7 +210,7 @@ void Game::useGuns(const PlayerInput& input, float dt) {
                 else { state.magazine = true; state.rounds = spec.rounds; }
                 state.magazine = true;
                 carrying_[other] = -1;
-                sound(WorldSoundKind::MagazineIn, at(spec.well), 0.9f);
+                sound(g.kind == GunKind::Shotgun ? WorldSoundKind::ShellIn : g.kind == GunKind::Rifle ? WorldSoundKind::RifleIn : WorldSoundKind::MagazineIn, at(spec.well), 0.9f);
                 keyBuzz_[0] = keyBuzz_[1] = 0.5f;
             }
         }
@@ -221,7 +223,7 @@ void Game::useGuns(const PlayerInput& input, float dt) {
         }
         if (back > 0.88f && !g.racked && (spec.pump || g.boltHand == other)) {
             g.racked = true;
-            sound(WorldSoundKind::Rack, at(spec.bolt), 0.9f);
+            sound(rackSound(g.kind), at(spec.bolt), 0.9f);
             keyBuzz_[other] = 0.5f;
             if (spec.pump && g.open) effects_.casing(at(spec.port), rotate(g.pose.rotation, {2.0f, 1.2f, 0.5f}), true, physics_);
         }
@@ -252,7 +254,7 @@ void Game::useGuns(const PlayerInput& input, float dt) {
                 const ShotNet shot{kNobody, uint8_t(g.kind), uint8_t(dice_ >> 24), from, along};
                 spawnBullets(shot, -1);
                 online_.fire(shot);
-                effects_.muzzle(from, along, spec.pellets > 1 ? 1.5f : g.kind == GunKind::Pistol ? 0.8f : 1.0f);
+                flash(shot);
                 sound_.play(shotSound(g.kind), from, shotGain(g.kind) * 0.5f, 0.03f, 900);
                 state.chambered = false;
                 if (spec.pump) {
@@ -291,28 +293,86 @@ void Game::useGuns(const PlayerInput& input, float dt) {
     online_.wear(std::move(worn));
 }
 
-// The pair on the helicopter's nose, fired with the pilot's right trigger.
+// The miniguns on the helicopter's nose, fired with the pilot's right trigger. The
+// barrels have to spin up first. Everyone hears and sees them from the shots.
 void Game::useNoseGuns(float dt) {
-    noseCool_ -= dt;
-    noseHeat_ = std::max(0.0f, noseHeat_ - dt * 0.30f);
-    if (noseHeat_ <= 0.25f) noseHot_ = false;
     const HandState& h = player_.hand(1);
-    const bool held = h.held != kNoBody && player_.isGun && player_.isGun(h.held);
-    if (Seat(player_.seat()) != Seat::Pilot || held || down_ || noseHot_ || h.trigger < 0.55f || noseCool_ > 0 || online_.heli().rotor < 0.3f) return;
-    const GunSpec& spec = gunSpec(GunKind::Nose);
-    noseCool_ = 1.0f / spec.perSecond;
-    noseHeat_ += 0.030f;
-    if (noseHeat_ > 1) noseHot_ = true;  // let them cool
-    noseSide_ = !noseSide_;
-    const Pose craft = online_.propPose(kHeli);
-    const Vec3 from = (craft * Pose{{noseSide_ ? 0.66f : -0.66f, 0.56f, -1.75f}, {}}).position, along = rotate(craft.rotation, {0, 0, -1});
-    dice_ = dice_ * 1664525u + 1013904223u;
-    const ShotNet shot{kNobody, uint8_t(GunKind::Nose), uint8_t(dice_ >> 24), from, along};
-    spawnBullets(shot, -1);
-    online_.fire(shot);
-    effects_.muzzle(from, along, 1.5f);
-    sound_.play(Sound::ShotHeavy, from, 1.5f, 0.03f, 900);
-    for (float& b : keyBuzz_) b = std::max(b, 0.45f);
+    const bool ready = Seat(player_.seat()) == Seat::Pilot && !player_.isGun(h.held) && !down_ && online_.heli().rotor > 0.3f;
+    const bool wants = ready && !noseHot_ && h.trigger > 0.45f;
+    sinceNose_ += dt;
+    const bool others = sinceNose_ < 0.14f;  // somebody else is firing them
+    noseSpin_ = clampf(noseSpin_ + (wants || others ? dt / 0.32f : -dt / 1.3f), 0, 1);
+    noseTurn_ = std::fmod(noseTurn_ + noseSpin_ * 42.0f * dt, 6.2831853f);
+    bool firing = others;
+    noseCool_ -= dt;
+    if (wants && noseSpin_ > 0.97f) {
+        firing = true;
+        const GunSpec& spec = gunSpec(GunKind::Nose);
+        const Pose craft = online_.propPose(kHeli);
+        const Vec3 along = rotate(craft.rotation, {0, 0, -1});
+        for (; noseCool_ <= 0; noseCool_ += 1.0f / spec.perSecond) {
+            dice_ = dice_ * 1664525u + 1013904223u;
+            const ShotNet shot{kNobody, uint8_t(GunKind::Nose), uint8_t(dice_ >> 24), (craft * Pose{{0, 0.56f, -1.80f}, {}}).position, along};
+            spawnBullets(shot, -1);
+            noseFlash(shot);
+            online_.fire(shot);
+            noseHeat_ += 1.0f / (7.0f * spec.perSecond);  // seven seconds without a break
+        }
+        if (noseHeat_ >= 1) noseHot_ = true;  // let them cool
+        if (online_.isOurs(kHeli)) {  // it pushes the whole machine back
+            const BodyId body = props_[kHeli].body;
+            physics_.setVelocity(body, physics_.velocity(body) - along * (1.6f * dt), physics_.spin(body));
+        }
+        keyBuzz_[0] = std::max(keyBuzz_[0], 0.7f);
+        keyBuzz_[1] = 1;
+    } else {
+        noseCool_ = std::max(noseCool_, 0.0f);
+        noseHeat_ = std::max(0.0f, noseHeat_ - dt * 0.35f);
+        if (noseHeat_ < 0.3f) noseHot_ = false;
+    }
+    if (firing && inHelicopter(Seat(player_.seat()))) for (float& b : keyBuzz_) b = std::max(b, 0.5f);
+    MinigunSound m;
+    m.position = (online_.propPose(kHeli) * Pose{{0, 0.56f, -1.80f}, {}}).position;
+    m.spin = noseSpin_;
+    m.firing = firing;
+    sound_.minigun(m);
+}
+
+// Fire and smoke from the muzzle, and the gun that did it gets hotter.
+void Game::flash(const ShotNet& s) {
+    const GunKind kind = GunKind(s.gun);
+    if (kind == GunKind::Shotgun) effects_.muzzle(s.from, s.direction, 1.7f, 2.0f);
+    else if (kind == GunKind::Pistol) effects_.muzzle(s.from, s.direction, 0.75f, 0.8f);
+    else effects_.muzzle(s.from, s.direction, 1.0f, 1.0f);
+    Gun* mine = nullptr;
+    float nearest = 1.2f;
+    for (Gun& g : guns_) {
+        const float d = length((online_.propPose(g.prop) * Pose{gunSpec(kind).muzzle, {}}).position - s.from);
+        if (g.kind == kind && d < nearest) { nearest = d; mine = &g; }
+    }
+    if (mine) mine->heat = std::min(mine->heat + (kind == GunKind::Shotgun ? 0.45f : kind == GunKind::Pistol ? 0.22f : 0.13f), 1.4f);
+}
+
+// Smoke keeps curling out of a barrel for a few seconds after it was fired.
+void Game::coolGuns(float dt) {
+    if (noseHeat_ > 0.1f && sinceNose_ > 0.1f) {
+        const Pose craft = online_.propPose(kHeli);
+        for (float side : {-0.66f, 0.66f}) effects_.barrel((craft * Pose{{side, 0.56f, -1.80f}, {}}).position, {}, noseHeat_ * 1.5f, dt);
+    }
+    for (Gun& g : guns_) {
+        if (g.heat < 0.03f) continue;
+        g.heat *= std::exp(-dt / 2.4f);
+        const Vec3 muzzle = (online_.propPose(g.prop) * Pose{gunSpec(g.kind).muzzle, {}}).position;
+        if (length(muzzle - player_.head().position) < 30.0f) effects_.barrel(muzzle, {}, g.heat, dt);
+    }
+}
+
+void Game::noseFlash(const ShotNet& s) {
+    const Vec3 side = rotate(online_.propPose(kHeli).rotation, {0.66f, 0, 0});
+    for (float k : {-1.0f, 1.0f}) {
+        effects_.muzzle(s.from + side * k, s.direction, 2.1f, 0.5f);
+        if (s.seed % 3 == 0) effects_.casing(s.from + side * k - s.direction * 0.5f, side * k + Vec3{0, -2.0f, 0}, false, physics_);
+    }
 }
 
 // ------------------------------------------------------------------ bullets
@@ -331,6 +391,10 @@ void Game::spawnBullets(const ShotNet& s, int shooter) {
         Bullet b;
         b.position = s.from;
         b.velocity = normalize(s.direction + side * (std::cos(a) * off) + up * (std::sin(a) * off)) * spec.speed;
+        if (GunKind(s.gun) == GunKind::Nose) {  // one from each side; every fourth burns red
+            b.position = b.position + side * (i ? 0.66f : -0.66f);
+            b.tracer = (s.seed + i) % 4 == 0;
+        }
         b.gun = GunKind(s.gun);
         b.shooter = shooter;
         if (seat != Seat::None) b.ignore = vehicleOf(seat);
@@ -357,7 +421,12 @@ static bool meets(Vec3 a, Vec3 b, Pose space, Pose headPose, const Avatar& body,
 void Game::flyBullets(float dt) {
     for (const ShotNet& s : online_.takeShots()) {
         spawnBullets(s, s.shooter);
-        effects_.muzzle(s.from, s.direction, gunSpec(GunKind(s.gun)).pellets > 1 ? 1.5f : 1.0f);
+        if (GunKind(s.gun) == GunKind::Nose) {  // a roar rather than single shots, see useNoseGuns
+            sinceNose_ = 0;
+            noseFlash(s);
+            continue;
+        }
+        flash(s);
         sound_.play(shotSound(GunKind(s.gun)), s.from, shotGain(GunKind(s.gun)), 0.04f, 900);
     }
     const Vec3 ear = player_.head().position;
@@ -478,7 +547,7 @@ PlayerInput Game::feelHealth(const PlayerInput& input, float dt) {
     PlayerInput can = input;
     if (down_) {
         can.moveX = can.moveY = can.turn = can.tilt = 0;
-        can.jump = can.stance = can.sprint = can.handbrake = can.reload = false;
+        can.jump = can.stance = can.sprint = can.handbrake = can.reload = can.reloadRight = false;
         for (HandInput& h : can.hands) h.grip = h.trigger = 0;
     }
     return can;
@@ -503,6 +572,13 @@ void Game::drawGuns() {
     draw_.ambient = 1;
     for (const Bullet& b : bullets_) {  // a streak of light
         if (b.age < 0.008f) continue;
+        if (b.gun == GunKind::Nose) {
+            if (!b.tracer) continue;
+            const Vec3 way = normalize(b.velocity), side = normalize(cross(way, std::fabs(way.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0}));
+            const float thick = 0.010f + length(b.position - eye) * 0.00060f;
+            draw_.add(Shape::Cube, b.position - way * 3.2f, side * thick, cross(side, way) * thick, way * 3.2f, {1.0f, 0.10f, 0.09f, Material::Glow});
+            continue;
+        }
         const Vec3 way = normalize(b.velocity);
         const float half = std::min(1.3f, length(b.velocity) * 0.0022f), thick = 0.003f + length(b.position - eye) * 0.00018f;
         const Vec3 side = normalize(cross(way, std::fabs(way.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0}));

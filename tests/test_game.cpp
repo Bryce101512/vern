@@ -649,7 +649,13 @@ static void rifle() {
     EXPECT(s.game.bullets().size() <= flying);  // only a click
     s.in.hands[0].grip = 0;
     s.in.reload = true; s.run(0.1f); s.in.reload = false; s.run(0.1f);
-    EXPECT(!s.state().magazine);
+    EXPECT(s.state().magazine);  // Y belongs to the left hand
+    const float tall = s.head().y;
+    s.in.stance = true; s.run(0.1f); s.in.stance = false; s.run(0.3f);
+    EXPECT(!s.state().magazine && std::fabs(s.head().y - tall) < 0.02f);  // B, and we do not crouch
+    s.in.handbrake = true; s.run(0.1f); s.in.handbrake = false; s.run(0.6f);
+    EXPECT(s.head().y < tall - 0.2f);  // the stick click does that
+    s.in.handbrake = true; s.run(0.1f); s.in.handbrake = false; s.run(0.6f);
     s.other(s.pouch()); s.in.hands[0].grip = 1; s.run(0.1f);
     s.in.hands[0].pose.rotation = {0.70710678f, 0, 0, 0.70710678f};  // thumb up
     for (int i = 0; i < 30; ++i) { s.other(s.onGun(s.spec().well) - Vec3{0, 0.05f, 0}, 0.02f); if (s.state().magazine) break; }
@@ -810,10 +816,47 @@ static void noseGuns() {
     s.run(8);
     s.physics().teleport(s.heli(), {{0, 6, 40}, {}});
     s.physics().setVelocity(s.heli(), {}, {});
-    s.in.hands[1].trigger = 1; s.run(0.5f);
+    s.in.hands[1].trigger = 1; s.run(0.2f);
+    EXPECT(s.game.bullets().empty());  // the barrels are still spinning up
+    s.run(0.4f);
     const size_t flying = s.game.bullets().size();
-    s.run(0.3f); s.in.hands[1].trigger = 0;
-    EXPECT(flying >= 1 && s.game.holes() > 0 && s.game.online().wear(true) == 0);  // and never into itself
+    s.run(0.3f);
+    EXPECT(flying >= 2 && s.game.holes() > 0 && s.game.online().wear(true) == 0);  // and never into itself
+    size_t most = 0;
+    int shapes = 0;
+    float ran = 0.7f;
+    for (; ran < 12 && s.game.noseSpin() > 0.9f; ran += 0.1f) { s.run(0.1f); most = std::max(most, s.game.bullets().size()); int n = 0; for (const auto& l : s.game.drawList().shapes) n += int(l.size()); shapes = std::max(shapes, n); }
+    std::printf("  miniguns: fire for %.1f s before they overheat, %zu bullets in the air, %d shapes\n", ran, most, shapes);
+    EXPECT(ran > 6 && ran < 9 && shapes < 4000);
+    s.in.hands[1].trigger = 0;
+}
+// Fire for an instant, smoke that drifts off, and threads of it from a hot barrel.
+static void muzzleFire() {
+    Effects e;
+    DrawList d;
+    const auto look = [&](int& fire, int& smoke) {
+        d.clear(); e.draw(d, {0, 0, 0.6f});
+        fire = smoke = 0;
+        for (const Puff& p : d.puffs) { fire += p.shape[1] == 85 || p.shape[1] == 170; smoke += p.shape[1] == 0; }
+    };
+    int fire = 0, smoke = 0, most = 0;
+    e.muzzle({}, {0, 0, -1}, 1, 1);
+    e.update(0.011f); look(fire, smoke);
+    EXPECT(fire >= 6 && smoke >= 3);
+    for (int i = 0; i < 5; ++i) e.update(0.011f);
+    look(fire, smoke);
+    EXPECT(fire == 0 && smoke >= 3);  // the flash is over, the smoke is not
+    for (int i = 0; i < 270; ++i) { if (i % 8 == 0) e.muzzle({}, {0, 0, -1}, 1, 1); e.update(1.0f / 90); most = std::max(most, int(e.count())); }
+    for (int i = 0; i < 90 * 3; ++i) e.update(1.0f / 90);
+    EXPECT(e.count() == 0);
+    float heat = 1;
+    for (int i = 0; i < 90; ++i) { e.barrel({}, {}, heat, 1.0f / 90); e.update(1.0f / 90); }
+    look(fire, smoke);
+    std::printf("  a rifle held down for three seconds keeps %d puffs in the air; a hot barrel %d\n", most, smoke);
+    EXPECT(most < 110 && smoke > 6 && smoke < 40);
+    heat = 0.03f;
+    for (int i = 0; i < 180; ++i) { e.barrel({}, {}, heat, 1.0f / 90); e.update(1.0f / 90); }
+    EXPECT(e.count() == 0);
 }
 // Right round both ways, and it is up to you to stop.
 static void stunts() {
@@ -945,7 +988,7 @@ int main() {
         {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"room keypad", keypad}, {"getting in and out of the jeep", getInAndOut},
         {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"crashing and mending", crashing}, {"kerbs do not dent", kerbsDoNotDent},
         {"leaning on things", leaning}, {"car into car", carIntoCar}, {"parked cars", parkedCars},
-        {"rifle", rifle}, {"shotgun", shotgun}, {"pistol", pistol}, {"helicopter guns", noseGuns},
+        {"rifle", rifle}, {"shotgun", shotgun}, {"pistol", pistol}, {"helicopter guns", noseGuns}, {"fire and smoke", muzzleFire},
         {"fly the easy way", flyEasily}, {"fly by hand", flyByHand}, {"loops and rolls", stunts}, {"caught in the downwash", downwash}, {"helicopter crash", heliCrash}, {"landing without an engine", deadEngine},
         {"into a building and up to its roof", insideBuilding}, {"draw list", tooMuch}};
     for (const auto& t : tests) {

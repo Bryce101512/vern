@@ -16,6 +16,7 @@ struct Gun {
     float cool = 0;           // seconds until it can fire again
     float bolt = 0;           // 0 closed, 1 right back
     bool open = false;        // empty: the bolt stays back
+    float heat = 0;           // of the barrel
     bool racked = false;      // it has been all the way back
     bool pulled = false;      // trigger
     float climb = 0, aside = 0, shove = 0;  // recoil still to settle
@@ -29,6 +30,7 @@ struct Bullet {
     int shooter = -1;         // -1 is us
     size_t ignore = size_t(-1);  // the vehicle it was fired from
     bool heard = false;
+    bool tracer = true;
 };
 
 struct BulletHole {

@@ -338,11 +338,55 @@ static void rotor() {
     EXPECT(std::fabs(float(kSampleRate) / float(lagAt) - 25.6f) < 0.8f);
 }
 
+static void minigun() {
+    const auto run = [](Vec3 at, bool talking, bool firing, const char* name) {
+        auto m = stillAir();
+        MinigunSound g;
+        g.position = at; g.spin = 1; g.firing = firing;
+        m->setMinigun(g);
+        m->setSpeaker(2, {0.8f, 0, 0.3f}, 0);
+        float phase = 0;
+        Audio a;
+        for (int block = 0; block < 300; ++block) {  // three seconds, with a friend humming beside us
+            float voice[480];
+            for (float& v : voice) { phase += 1000.0f / kSampleRate; v = talking ? std::sin(6.2831853f * phase) * 0.25f : 0; }
+            m->pushSpeech(2, voice, 480);
+            Audio part(960);
+            m->render(part.data(), 480);
+            if (block >= 200) a.insert(a.end(), part.begin(), part.end());
+        }
+        save(name, a);
+        return a;
+    };
+    const auto both = [](const Audio& a) { return std::hypot(energy(a, 0), energy(a, 1)); };
+    const auto tone = [](const Audio& a, float hz) {  // how much of one pitch
+        double c = 0, s = 0;
+        const size_t n = a.size() / 2;
+        for (size_t i = 0; i < n; ++i) { const double p = 6.283185307 * hz * double(i) / kSampleRate; c += a[i * 2 + 1] * std::cos(p); s += a[i * 2 + 1] * std::sin(p); }
+        return float(std::hypot(c, s) / double(n));
+    };
+    const Vec3 nose{-0.42f, -1.0f, -1.3f};  // from the pilot's head
+    const Audio chat = run(nose, true, false, "minigun_chat"), loud = run(nose, true, true, "minigun_near"), alone = run(nose, false, true, "minigun_alone"), far = run({60, 120, -330}, false, true, "minigun_far");
+    const float voice = tone(chat, 1000), left = std::fabs(tone(loud, 1000) - tone(alone, 1000));
+    std::printf("  in the cockpit %.2f, 360 m away %.3f; a friend beside you: %.4f without the guns, %.5f under them\n", both(loud), both(far), voice, left);
+    EXPECT(both(loud) > 0.35f && left < 0.04f * voice);
+    EXPECT(both(far) > 0.03f && both(far) < 0.3f * both(loud));
+    float peak = 0;
+    for (float v : loud) peak = std::max(peak, std::fabs(v));
+    EXPECT(peak <= 1);
+    // From far away it is a buzz with hardly anything above 1000 Hz.
+    Audio low = far;
+    float l = 0;
+    double under = 0, total = 0;
+    for (size_t i = 0; i < low.size() / 2; ++i) { l += 0.1227f * (far[i * 2] - l); under += double(l) * l; total += double(far[i * 2]) * far[i * 2]; }
+    EXPECT(under > 0.6 * total);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) folder = argv[1];
     struct { const char* name; void (*run)(); } tests[] = {
         {"sound bank", bank}, {"direction", direction}, {"distance and walls", distanceAndWalls}, {"echoes", echoes},
-        {"many loud sounds", chaos}, {"wind and footsteps", ambience}, {"voice chat", voice}, {"radio", radio}, {"surfaces", surfaces}, {"engine and tyres", engine}, {"rotor", rotor}};
+        {"many loud sounds", chaos}, {"wind and footsteps", ambience}, {"voice chat", voice}, {"radio", radio}, {"surfaces", surfaces}, {"engine and tyres", engine}, {"rotor", rotor}, {"minigun", minigun}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

@@ -15,7 +15,7 @@ namespace vern {
 
 // Raise this whenever the format or the prop list changes. The server turns
 // away headsets with a different number and they show "UPDATE NEEDED".
-inline constexpr uint16_t kProtocolVersion = 8;
+inline constexpr uint16_t kProtocolVersion = 9;
 
 inline constexpr int kMaxPlayers = 8;
 inline constexpr uint8_t kNobody = 0xff;
@@ -72,8 +72,8 @@ struct PropNet {
 };
 
 // Short sounds caused by a player, heard by everyone.
-enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door, Repair, Glass, MagazineOut, MagazineIn, Rack, DryFire };
-inline constexpr uint8_t kWorldSoundKinds = 18;
+enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door, Repair, Glass, MagazineOut, MagazineIn, Rack, DryFire, RifleOut, RifleIn, RifleRack, ShellIn, Pump };
+inline constexpr uint8_t kWorldSoundKinds = 23;
 struct WorldSound {
     WorldSoundKind kind = WorldSoundKind::Grab;
     Vec3 position;

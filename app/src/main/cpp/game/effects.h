@@ -20,7 +20,8 @@ public:
     void downwash(Vec3 ground, float height, float load, Surface surface, float dt);
     void blades(Vec3 hub, Quat turn, Paint paint, const PhysicsWorld& physics);  // coming off
     void exhaust(Vec3 at, Vec3 velocity, float load, float dt);
-    void muzzle(Vec3 at, Vec3 along, float size);
+    void muzzle(Vec3 at, Vec3 along, float fire, float smoke);  // 1 is a rifle
+    void barrel(Vec3 at, Vec3 velocity, float heat, float dt);  // smoke curling out after shooting
     void impact(Vec3 at, Vec3 normal, int what, float size);  // 0 wall, 1 metal, 2 ground, 3 water, 4 clothing
     void casing(Vec3 at, Vec3 velocity, bool shell, const PhysicsWorld& physics);
     void engineSmoke(Vec3 at, Vec3 velocity, float health, float dt);
@@ -36,6 +37,8 @@ private:
         float r, g, b, density;
         float turn, spin, seed, stretch;
         bool glow;
+        uint8_t flame;       // 0 no, 85 a tongue of fire, 170 a star of it
+        float soft = 0.12f;  // seconds to appear
     };
     struct Bit {  // a piece of metal, glass or rubber
         Vec3 position, velocity, half, axis;

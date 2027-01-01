@@ -113,7 +113,14 @@ void Game::update(const PlayerInput& wanted, float dt) {
     frameTime_ = mixf(frameTime_, dt, 0.02f);
     online_.begin(dt, player_);
     keyBuzz_[0] = keyBuzz_[1] = 0;
-    const PlayerInput input = feelHealth(wanted, dt);
+    PlayerInput input = feelHealth(wanted, dt);
+    // Each hand reloads its own gun: B on the right, Y on the left. While B is
+    // taken, and at any other time, clicking the right stick crouches.
+    if (player_.isGun(player_.hand(1).held)) {
+        input.reloadRight = input.stance;
+        input.stance = false;
+    }
+    if (!player_.seat()) input.stance |= input.handbrake;
     if (online_.takeSeatLost() && player_.seat()) getOut(input);
     player_.ride(carSoon(dt), input);
     player_.update(input, dt, physics_, [this](BodyId body) { return online_.mayGrab(body); });
@@ -124,6 +131,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     rideVehicle(input);
     useGuns(input, dt);
     useNoseGuns(dt);
+    coolGuns(dt);
     online_.finish(dt, player_);
 
     // Alone, we look after things that escape the map. Online, the server does.

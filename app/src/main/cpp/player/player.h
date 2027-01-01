@@ -36,7 +36,8 @@ struct PlayerInput {
     bool stance = false;
     bool sprint = false;
     bool mute = false;
-    bool reload = false;
+    bool reload = false;         // Y: for a gun in the left hand
+    bool reloadRight = false;    // B, while the right hand holds a gun
     bool handbrake = false;
 };
 

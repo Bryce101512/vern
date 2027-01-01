@@ -25,10 +25,15 @@ Recipe recipeFor(WorldSoundKind kind) {
         case WorldSoundKind::HitBall: return {Sound::HitBall, 1.2f, 0.06f};
         case WorldSoundKind::Crash: return {Sound::Crash, 2.6f, 0.08f};
         case WorldSoundKind::Repair: return {Sound::Repair, 0.9f, 0.09f};
-        case WorldSoundKind::MagazineOut: return {Sound::MagazineOut, 0.9f, 0.05f};
-        case WorldSoundKind::MagazineIn: return {Sound::MagazineIn, 0.9f, 0.05f};
-        case WorldSoundKind::Rack: return {Sound::Rack, 1.0f, 0.04f};
-        case WorldSoundKind::DryFire: return {Sound::DryFire, 0.8f, 0.03f};
+        case WorldSoundKind::MagazineOut: return {Sound::MagazineOut, 0.55f, 0.03f};
+        case WorldSoundKind::MagazineIn: return {Sound::MagazineIn, 0.60f, 0.03f};
+        case WorldSoundKind::Rack: return {Sound::Rack, 0.65f, 0.03f};
+        case WorldSoundKind::RifleOut: return {Sound::RifleOut, 0.55f, 0.03f};
+        case WorldSoundKind::RifleIn: return {Sound::RifleIn, 0.65f, 0.03f};
+        case WorldSoundKind::RifleRack: return {Sound::RifleRack, 0.70f, 0.03f};
+        case WorldSoundKind::ShellIn: return {Sound::ShellIn, 0.60f, 0.05f};
+        case WorldSoundKind::Pump: return {Sound::Pump, 0.80f, 0.04f};
+        case WorldSoundKind::DryFire: return {Sound::DryFire, 0.5f, 0.03f};
         case WorldSoundKind::Glass: return {Sound::Glass, 1.6f, 0.10f};
         case WorldSoundKind::Door: return {Sound::Door, 0.9f, 0.05f};
     }
@@ -145,6 +150,12 @@ void Soundscape::speaker(int id, Vec3 at) {
     if (!mixer_ || id < 0 || id >= kMaxSpeakers) return;
     speakerBlocked_[id] += (blocked(at) - speakerBlocked_[id]) * 0.12f;
     mixer_->setSpeaker(id, at, speakerBlocked_[id]);
+}
+
+void Soundscape::minigun(MinigunSound m) {
+    if (!mixer_) return;
+    m.blocked = m.spin > 0.01f ? blocked(m.position) : 0;
+    mixer_->setMinigun(m);
 }
 
 void Soundscape::rotor(RotorSound r) {

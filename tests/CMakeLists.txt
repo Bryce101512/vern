@@ -1,7 +1,7 @@
 # Host tests. No Android tools needed:
 #   cmake -S tests -B build-tests && cmake --build build-tests && ctest --test-dir build-tests --output-on-failure
 cmake_minimum_required(VERSION 3.20)
-project(vern_tests C CXX)
+project(vern_tests C CXX ASM)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 if(NOT CMAKE_BUILD_TYPE)
@@ -12,8 +12,10 @@ include(../cmake/opus.cmake)
 
 set(SRC ../app/src/main/cpp)
 find_package(Threads REQUIRED)
+# The recorded sounds are pulled into the program by recordings.S.
+set_source_files_properties(${SRC}/audio/recordings.S PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/${SRC}/audio OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${SRC}/audio/recordings.bin)
 add_library(vern_logic STATIC
-    ${SRC}/audio/mixer.cpp ${SRC}/audio/synth.cpp ${SRC}/audio/voice_chat.cpp
+    ${SRC}/audio/mixer.cpp ${SRC}/audio/synth.cpp ${SRC}/audio/recordings.S ${SRC}/audio/voice_chat.cpp
     ${SRC}/game/car_skin.cpp ${SRC}/game/effects.cpp ${SRC}/game/game.cpp ${SRC}/game/game_jeep.cpp ${SRC}/game/jeep.cpp
     ${SRC}/game/helicopter.cpp
     ${SRC}/game/game_heli.cpp ${SRC}/game/keypad.cpp ${SRC}/game/room_code.cpp ${SRC}/game/online.cpp ${SRC}/game/props.cpp ${SRC}/game/soundscape.cpp

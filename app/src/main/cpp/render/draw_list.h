@@ -39,7 +39,7 @@ struct Puff {
     float center[3];
     float size;
     uint8_t color[4];   // linear colour, density
-    uint8_t shape[4];   // rotation, glow (0 or 255), seed, stretch
+    uint8_t shape[4];   // rotation, kind (0 smoke, 85 flame, 170 star of fire, 255 light), seed, stretch
 };
 static_assert(sizeof(Puff) == 24);
 
@@ -63,7 +63,7 @@ struct CarDraw {
 struct DrawList {
     static constexpr size_t kMaxCars = 12;
     static constexpr size_t kCarVertices = 4096;
-    static constexpr size_t kMaxInstances = 4096;
+    static constexpr size_t kMaxInstances = 6144;
     static constexpr size_t kMaxShadows = 128;
     static constexpr size_t kMaxPuffs = 360;
 

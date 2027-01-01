@@ -23,7 +23,7 @@ constexpr GunSpec kGuns[] = {
     {"SHOTGUN", 6, 1.6f, false, true, 9, 390, 0.030f, 11, 0.160f, 0.050f, 3.2f, {0.026f, 0.085f, 0.430f},
      {0, -0.040f, 0.150f}, {0, 0.000f, -0.170f}, {0, -0.020f, 0.010f}, {0, 0.000f, -0.170f}, {0, 0.034f, -0.435f}, {0.030f, 0.030f, 0.030f}},
     // The helicopter's pair
-    {"NOSE GUNS", 63, 14, true, false, 1, 760, 0.0035f, 24, 0, 0, 20, {0.05f, 0.05f, 0.45f}, {}, {}, {}, {}, {0, 0, -0.50f}, {0.05f, 0, 0}},
+    {"MINIGUNS", 63, 20, true, false, 2, 800, 0.0060f, 12, 0, 0, 20, {0.05f, 0.05f, 0.45f}, {}, {}, {}, {}, {0, 0, -0.50f}, {0.05f, 0, 0}},
 };
 
 }  // namespace
@@ -104,9 +104,15 @@ void drawGun(DrawList& out, GunKind kind, Pose gun, const GunState& state, float
         box({0, -0.018f, 0.110f}, {0.0040f, 0.012f, 0.0040f}, kSteel);
         box({0, -0.030f, 0.105f}, {0.0045f, 0.0030f, 0.034f}, kSteel);
     } else {
-        tube({0, 0, 0.30f}, {0, 0, -0.10f}, 0.045f, kFrame);
-        tube({0, 0, -0.10f}, {0, 0, -0.48f}, 0.020f, kSteel);
-        tube({0, 0, -0.42f}, {0, 0, -0.50f}, 0.027f, kSteel);
+        // Six barrels that turn; here `bolt` is how far round they are.
+        tube({0, 0, 0.34f}, {0, 0, 0.02f}, 0.062f, kFrame);
+        tube({0, 0.055f, 0.26f}, {0, 0.055f, 0.06f}, 0.035f, kSteel);  // motor
+        for (int i = 0; i < 6; ++i) {
+            const float a = bolt + 1.0471976f * float(i);
+            const Vec3 off{std::cos(a) * 0.032f, std::sin(a) * 0.032f, 0};
+            tube(off + Vec3{0, 0, 0.03f}, off + Vec3{0, 0, -0.52f}, 0.0105f, kSteel);
+        }
+        for (float z : {-0.18f, -0.46f}) tube({0, 0, z}, {0, 0, z - 0.022f}, 0.048f, kFrame);
     }
 }
 
