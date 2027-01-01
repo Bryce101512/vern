@@ -2,11 +2,12 @@
 
 Native VR combat game for Meta Quest 3. C++20, OpenXR and Vulkan. No game engine.
 
-**Current stage: two-player prototype.** You and up to seven others share the first
-street block of Raven City. Everyone sees each other's head, hands, body and movement,
-and every loose object is shared: pick it up, throw it, catch it, hand it over or knock it down. A dedicated server hosts the world.
-You can talk to each other, and the street has sound. There are no weapons or drivable
-vehicles yet.
+**Current stage: multiplayer prototype with a drivable jeep.** You and up to seven others
+share the first streets of Raven City in a private room. Everyone sees each other's head,
+hands, body and movement, and every loose object is shared: pick it up, throw it, catch it,
+hand it over or knock it down. One of you can drive the jeep while up to three ride along.
+You can talk to each other, and the world has sound. A dedicated server hosts it all.
+There are no weapons yet, and the jeep does not show damage yet.
 
 ![Computer preview of the starting view](docs/preview.png)
 
@@ -27,6 +28,28 @@ vehicles yet.
 | X | Mute or unmute your microphone |
 | Trigger | Closes the index finger (used for more in later phases) |
 
+### Driving the jeep
+
+![The view from the driver's seat](docs/driving.png)
+
+Squeeze grip on one of the glowing handles on the jeep's sides. Each handle belongs to the
+seat beside it; the front left one is the driver's.
+
+| Control | Action |
+|---|---|
+| Grip with a hand on the steering wheel | Hold it. Move your hands round to steer, hand over hand for tight turns |
+| Right trigger | Accelerate |
+| Left trigger | Brake |
+| B | Switch between drive and reverse, once you have stopped |
+| Right stick click, held | Handbrake |
+| A | Get out, once you have stopped |
+| Left stick left / right | Steers when no hand holds the wheel |
+
+It behaves like a car: the steering wheel turns 450 degrees each way, the front wheels up
+to 35 degrees, and the wheel straightens itself as you roll. Tyres slide if you ask too much of them and
+grip less on grass. If it ends up on its roof, stay in the driver's seat for two seconds.
+The road past the checkpoint leads to a loop around the town.
+
 To climb over a wall or barrier, grab its top edge and pull down. Things to try: the
 table in front of you, the crates, the barrier, and the ladder to the red building's roof.
 
@@ -34,8 +57,15 @@ Bare-hand tracking is not supported yet; controllers are required.
 
 ## Multiplayer
 
-Everyone who installs the same APK joins the same street automatically. The lamp on your
-left glove and the board next to the table show the connection:
+You start in a private room of your own. Its six-digit code is on the board beside the
+table. To play together, one person reads out their code and the others type it on the
+keypad under the board with a fingertip (straighten your index finger) and press **JOIN**.
+Your headset remembers the room. **NEW ROOM** gives you a fresh code.
+
+The server allows each network 15 different codes in ten minutes, so rooms cannot be found by guessing.
+Anyone who knows the code can join, so share it only with friends.
+
+The lamp on your left glove and the board show the connection:
 
 | Lamp | Meaning |
 |---|---|
@@ -49,15 +79,15 @@ on but quiet, red when muted or not allowed.
 Odd-numbered players are Westland (olive), even-numbered are Eastmark (blue).
 
 **To test it alone:** open the repository's *Actions* tab, choose *Send test player* and
-press *Run workflow*. A waving player joins you for ten minutes. Say something, pause, and
-it repeats what you said, which tests voice chat.
+press *Run workflow* with your room code. A waving player joins you for ten minutes. Say
+something, pause, and it repeats what you said, which tests voice chat. Sit in the driver's
+seat with the jeep standing still, and it walks over and gets in beside you.
 
 ### Voice
 
 The first time, Android asks whether VERN may use the microphone. Voices come from where
 the other player stands and fade with distance; beyond about 30 metres they switch to
-radio. **Anyone with the APK can join and hear you**, because there are no private rooms
-yet, so mute when you do not want that. The server passes speech on and never stores it.
+radio. Only people in your room hear you. The server passes speech on and never stores it.
 The microphone is closed whenever you take the headset off.
 
 The server is the program in `server/`, built by the `Dockerfile` and hosted on Render.
@@ -70,11 +100,14 @@ It redeploys on every push, which drops players for a moment; they reconnect by 
 | Matrix, world and shadow tests (`tests/test_core.cpp`) | Pass |
 | Scripted play: walking, kerbs, walls, turning, jumping, stances, throwing, two-handed carry, ladder to the roof, vaulting (`tests/test_game.cpp`) | Pass |
 | Two players with network delay: seeing each other, throwing, catching, grabbing the same object, handing over, dropouts, garbage data (`tests/test_online.cpp`) | Pass |
+| Jeep: getting in and out, steering with both hands and hand over hand, speed, braking, sliding, kerbs, walls, hills, righting itself (`tests/test_game.cpp`) | Pass |
+| Jeep with two players: riding along, both reaching for one seat, a driver dropping out (`tests/test_online.cpp`) | Pass |
+| Private rooms on a real server: two rooms at once, full rooms, guessing codes | Pass |
 | Sound: direction, distance, walls, echoes, loudness, voice quality under an uneven network (`tests/test_sound.cpp`) | Pass, measured by computer, not by ear |
 | Encrypted connection with the headset's own network code, including refusing fake servers | Pass |
 | The whole app on a simulated headset and software GPU, with memory checking | 1,500 frames, no leaks; also pause/resume, lost tracking, no floor data, unsupported headset |
 | Built into a signed APK by GitHub | See the Actions tab |
-| Hand position and comfort, and frame rate, on a real Quest 3 | Only a person wearing one can judge these |
+| Hand position and comfort, how driving feels, and frame rate, on a real Quest 3 | Only a person wearing one can judge these |
 
 ## Build it
 
@@ -138,6 +171,14 @@ such app from its store, so the `adb` route above is the dependable one.
 - [ ] You can pick up, throw and stack objects
 - [ ] You can climb the ladder onto the red building's roof
 - [ ] The log shows a steady `90.0 FPS` (72 is the minimum)
+
+## Jeep checklist
+
+- [ ] The handles are easy to find and grab
+- [ ] Your hands stay on the steering wheel and turning it feels natural
+- [ ] The speed feels right, and braking is not uncomfortable
+- [ ] A friend in the other seat sees the same drive, without shaking
+- [ ] The frame rate stays at 90, also on the loop road
 
 ## If something goes wrong
 

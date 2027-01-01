@@ -10,6 +10,7 @@ namespace vern {
 
 void Game::start(const SceneMesh& scene, Link* link, unsigned spawn) {
     physics_.addSolids(scene.solids);
+    physics_.addGround(countryHills().points, countryHills().triangles);
     constexpr Vec3 kSpots[] = {{0, 0, 0}, {1.3f, 0, 0.4f}, {-1.4f, 0, 0.5f}, {0.3f, 0, 1.6f}, {1.9f, 0, 1.9f}, {-1.2f, 0, 2.1f}, {0.6f, 0, 3.1f}, {-0.6f, 0, 3.4f}};
     player_.spawn(kSpots[spawn % 8], 0, physics_, scene.solids);
     std::vector<BodyId> bodies;
@@ -17,6 +18,7 @@ void Game::start(const SceneMesh& scene, Link* link, unsigned spawn) {
         props_.push_back({spec.kind, addPropBody(physics_, spec), spec.home});
         bodies.push_back(props_.back().body);
     }
+    link_ = link;
     online_.start(link, &physics_, bodies);
     sound_.start(mixer_, &physics_, scene.trees);
 }
@@ -33,6 +35,7 @@ static WorldSoundKind knockOf(PropKind kind) {
         case PropKind::Can: return WorldSoundKind::HitCan;
         case PropKind::Bottle: return WorldSoundKind::HitBottle;
         case PropKind::Ball: return WorldSoundKind::HitBall;
+        case PropKind::Jeep: return WorldSoundKind::Crash;
     }
     return WorldSoundKind::HitCrate;
 }
@@ -53,15 +56,20 @@ void Game::playSounds(const PlayerInput& input, float dt) {
         props_[i].quiet -= dt;
         if (loudest[i] <= 0 || props_[i].quiet > 0) continue;
         props_[i].quiet = 0.07f;
-        ours({knockOf(props_[i].kind), where[i], clampf(loudest[i] / 6.0f, 0.03f, 1)});
+        if (i == kJeep) {
+            if (loudest[i] < 1.3f) continue;  // cargo shifting about, not a crash
+            props_[i].quiet = 0.30f;
+            if (player_.seat()) keyBuzz_[0] = keyBuzz_[1] = clampf(loudest[i] / 8.0f, 0.3f, 1);
+        }
+        ours({knockOf(props_[i].kind), where[i], clampf(loudest[i] / (i == kJeep ? 12.0f : 6.0f), 0.03f, 1)});
     }
     for (const WorldSound& s : online_.takeSounds()) sound_.worldSound(s);
 
     Vec3 foot;
-    if (avatar_.takeStep(&foot)) sound_.footstep(foot, length(player_.velocity()), true);
+    if (avatar_.takeStep(&foot) && !player_.seat()) sound_.footstep(foot, length(player_.velocity()), true);
     for (auto& o : online_.others()) {
-        if (o->avatar.takeStep(&foot)) sound_.footstep(foot, length(o->state.velocity), false);
-        sound_.speaker(o->id, o->state.head.position + Vec3{0, -0.08f, 0});
+        if (o->avatar.takeStep(&foot) && !o->state.seat) sound_.footstep(foot, length(o->state.velocity), false);
+        sound_.speaker(o->id, o->headInWorld() + Vec3{0, -0.08f, 0});
     }
     const size_t players = online_.others().size();
     if (players != playersBefore_) sound_.notice(players > playersBefore_ ? Sound::Join : Sound::Leave);
@@ -83,8 +91,13 @@ float Game::sunAt(Vec3 point) const {
 
 void Game::update(const PlayerInput& input, float dt) {
     online_.begin(dt, player_);
+    keyBuzz_[0] = keyBuzz_[1] = 0;
+    if (online_.takeSeatLost() && player_.seat()) getOut(input);
+    player_.ride(carSoon(dt), input);
     player_.update(input, dt, physics_, [this](BodyId body) { return online_.mayGrab(body); });
+    useJeep(input, dt);
     physics_.step(dt);
+    rideJeep(input);
     online_.finish(dt, player_);
 
     // Alone, we look after things that escape the map. Online, the server does.
@@ -93,16 +106,21 @@ void Game::update(const PlayerInput& input, float dt) {
             if (propIsLost(physics_.pose(p.body).position)) physics_.teleport(p.body, p.home);
 
     AvatarInput body;
-    body.head = player_.head();
+    const bool seated = player_.seat() != 0;
+    const Pose space = seated ? online_.propPose(kJeep) : Pose{}, local = inverse(space);
+    body.head = local * player_.head();
     for (int i = 0; i < 2; ++i) {
         const HandState& h = player_.hand(i);
-        body.hands[i] = h.pose;
+        body.hands[i] = local * h.shown;
         body.handTracked[i] = h.tracked;
         body.grip[i] = h.grip;
         body.trigger[i] = h.trigger;
         handSun_[i] = mixf(handSun_[i], sunAt(h.pose.position), easing(12.0f, dt));
     }
-    body.groundY = player_.feet().y;
+    body.groundY = seated ? kCarFloor : player_.feet().y;
+    body.seated = seated;
+    if (seated) body.cushion = seatCushion(Seat(player_.seat()));
+    body.driving = Seat(player_.seat()) == Seat::Driver;
     body.velocity = player_.velocity();
     body.onGround = player_.onGround() && !player_.climbing();
     body.showHead = showOwnHead;
@@ -118,23 +136,28 @@ void Game::update(const PlayerInput& input, float dt) {
     avatar_.update(body, dt);
 
     playSounds(input, dt);
+    useKeypad(dt);
 
     draw_.clear();
     const Vec3 chest = player_.head().position + Vec3{0, -0.35f, 0};
     bodySun_ = mixf(bodySun_, sunAt(chest), easing(12.0f, dt));
     draw_.sun = bodySun_;
     draw_.ambient = 1.0f;
+    draw_.space = space;
     avatar_.draw(body, draw_);
+    draw_.space = {};
 
     // Each prop's sunlight is refreshed in turn: cheap, and never noticeable.
     if (!props_.empty()) {
         nextProp_ = (nextProp_ + 1) % props_.size();
         props_[nextProp_].sun = sunAt(online_.propPose(nextProp_).position);
     }
-    for (size_t i = 0; i < props_.size(); ++i) drawProp(i);
+    for (size_t i = 0; i < props_.size(); ++i) if (i != kJeep) drawProp(i);
+    drawJeep(dt);
     drawOthers(dt);
     drawBoard();
 
+    if (seated) return;  // the car's own shadow covers it
     // Soft shadow under the body.
     const Vec3 feet = player_.feet();
     const float drop = physics_.raycast(feet + Vec3{0, 0.1f, 0}, {0, -1, 0}, 3.0f, true) - 0.1f;
@@ -147,30 +170,19 @@ void Game::drawOthers(float dt) {
     const Vec3 eye = player_.head().position;
     for (auto& o : online_.others()) {
         const PlayerNet& n = o->state;
-        o->sun = mixf(o->sun, sunAt(n.head.position + Vec3{0, -0.3f, 0}), easing(12.0f, dt));
+        o->sun = mixf(o->sun, sunAt(o->headInWorld() + Vec3{0, -0.3f, 0}), easing(12.0f, dt));
         draw_.sun = o->sun;
         draw_.ambient = 1.0f;
-        AvatarInput in;
-        in.head = n.head;
-        for (int h = 0; h < 2; ++h) {
-            in.hands[h] = n.hands[h].pose;
-            in.handTracked[h] = n.hands[h].tracked;
-            in.grip[h] = n.hands[h].grip;
-            in.trigger[h] = n.hands[h].trigger;
-        }
-        in.groundY = n.feet.y;
-        in.velocity = n.velocity;
-        in.onGround = n.onGround;
-        in.showHead = true;
-        in.side = o->id & 1;
-        o->avatar.draw(in, draw_);
+        draw_.space = o->space;
+        o->avatar.draw(Online::bodyOf(*o), draw_);
+        draw_.space = {};
 
-        const Vec3 tag = n.head.position + Vec3{0, 0.34f, 0};
+        const Vec3 tag = o->headInWorld() + Vec3{0, 0.34f, 0};
         const Vec3 away = flat(tag - eye);
         if (length(away) > 0.3f && length(away) < 45.0f) {
             const Vec3 right = normalize(cross(away, {0, 1, 0}));
             const float size = 0.055f + length(away) * 0.004f;
-            const Paint color = in.side ? Paint{0.35f, 0.60f, 1.0f, Material::Glow} : Paint{0.75f, 0.85f, 0.35f, Material::Glow};
+            const Paint color = (o->id & 1) ? Paint{0.35f, 0.60f, 1.0f, Material::Glow} : Paint{0.75f, 0.85f, 0.35f, Material::Glow};
             drawText(draw_, "PLAYER " + std::to_string(o->id + 1), tag, right, {0, 1, 0}, size, color);
             if (voice_ && voice_->isTalking(o->id)) {  // three bouncing bars beside the name
                 for (int k = 0; k < 3; ++k) {
@@ -181,18 +193,64 @@ void Game::drawOthers(float dt) {
                 }
             }
         }
-        draw_.shadow(n.feet + Vec3{0, 0.012f, 0}, 0.46f, 0.38f, rotate(yawRotation(yawOf(n.head.rotation)), {1, 0, 0}), n.onGround ? 0.55f : 0.2f);
+        if (!n.seat) draw_.shadow(n.feet + Vec3{0, 0.012f, 0}, 0.46f, 0.38f, rotate(yawRotation(yawOf(n.head.rotation)), {1, 0, 0}), n.onGround ? 0.55f : 0.2f);
+    }
+}
+
+// Typing a room code with a fingertip.
+void Game::useKeypad(float dt) {
+    if (!link_ || player_.seat()) return;
+    sinceTyped_ += dt;
+    if (sinceTyped_ > 30.0f) typed_.clear();  // forgotten halfway
+
+    Vec3 tips[2];
+    bool tracked[2];
+    for (int i = 0; i < 2; ++i) {
+        const HandState& h = player_.hand(i);
+        tracked[i] = h.tracked && h.held == kNoBody;
+        tips[i] = indexFingertip(h.pose, i, h.grip, h.trigger);
+    }
+    int hand = 0;
+    const Key key = keypad_.update(tips, tracked, dt, &hand);
+    if (key == Key::None) return;
+    keyBuzz_[hand] = 0.6f;
+    sinceTyped_ = 0;
+    sound_.notice(Sound::Key);
+
+    const auto go = [&](uint32_t code) {
+        typed_.clear();
+        link_->setRoom(code);
+        if (onRoomChanged) onRoomChanged(code);
+    };
+    if (key >= Key::D0 && key <= Key::D9) {
+        if (typed_.size() < 6) typed_ += char('0' + int(key) - int(Key::D0));
+    } else if (key == Key::Clear) {
+        typed_.clear();
+    } else if (key == Key::Join) {
+        if (typed_.size() == 6) go(uint32_t(std::stoul(typed_)));
+    } else if (key == Key::NewRoom) {
+        go(randomRoomCode());
     }
 }
 
 void Game::drawBoard() {
-    if (length(player_.head().position - kBoard) > 25.0f) return;
+    if (length(player_.head().position - kBoard) > 25.0f || !link_) return;
+    keypad_.draw(draw_);
     const auto line = [&](const std::string& text, float y, float size, Paint p) {
         drawText(draw_, text, kBoard + Vec3{0, y, 0.006f}, {1, 0, 0}, {0, 1, 0}, size, p);
     };
     const Paint white{0.75f, 0.78f, 0.76f, Material::Glow}, dim{0.30f, 0.33f, 0.33f, Material::Glow};
     const Paint green{0.10f, 0.85f, 0.20f, Material::Glow}, amber{1.0f, 0.50f, 0.06f, Material::Glow}, red{0.95f, 0.10f, 0.06f, Material::Glow};
-    line("RAVEN CITY", 0.25f, 0.13f, white);
+    if (!typed_.empty()) {  // someone is using the keypad
+        std::string shown;
+        for (size_t d = 0; d < 6; ++d) shown += std::string(d == 3 ? "  " : d ? " " : "") + (d < typed_.size() ? typed_[d] : '-');
+        line("ENTER ROOM CODE", 0.25f, 0.075f, white);
+        line(shown, 0.02f, 0.14f, amber);
+        line(typed_.size() == 6 ? "NOW PRESS JOIN" : "THEN PRESS JOIN", -0.22f, 0.065f, typed_.size() == 6 ? green : dim);
+        return;
+    }
+    line("ROOM " + roomText(link_ ? link_->room() : 0), 0.28f, 0.105f, white);
+    line("FRIENDS TYPE THIS CODE ON THE KEYPAD", 0.155f, 0.036f, dim);
     if (voice_) {
         switch (voice_->mic()) {
             case MicState::Unavailable: line("MIC NOT ALLOWED", -0.365f, 0.045f, dim); break;
@@ -200,32 +258,23 @@ void Game::drawBoard() {
             default: line("MIC ON - PRESS X TO MUTE", -0.365f, 0.045f, green); break;
         }
     }
+    const auto status = [&](const char* big, Paint color, const std::string& small) {
+        line(big, 0.02f, 0.10f, color);
+        line(small, -0.14f, 0.060f, white);
+    };
     switch (online_.status()) {
         case LinkStatus::Online: {
             const size_t count = online_.others().size() + 1;
-            line("ONLINE", 0.03f, 0.11f, green);
-            line(count == 1 ? "WAITING FOR PLAYERS" : std::to_string(count) + " PLAYERS HERE", -0.14f, 0.065f, white);
-            line(std::string("YOU ARE PLAYER ") + std::to_string(online_.myId() + 1) + (online_.myId() & 1 ? " - EASTMARK" : " - WESTLAND"), -0.265f, 0.045f, dim);
+            status("ONLINE", green, count == 1 ? "ONLY YOU ARE HERE" : std::to_string(count) + " PLAYERS HERE");
+            line("YOU ARE PLAYER " + std::to_string(online_.myId() + 1) + (online_.myId() & 1 ? " - EASTMARK" : " - WESTLAND"), -0.265f, 0.045f, dim);
             break;
         }
-        case LinkStatus::Connecting:
-            line("CONNECTING", 0.0f, 0.11f, amber);
-            break;
-        case LinkStatus::Waking:
-            line("WAKING SERVER", 0.03f, 0.10f, amber);
-            line("CAN TAKE A MINUTE", -0.14f, 0.065f, white);
-            break;
-        case LinkStatus::UpdateNeeded:
-            line("UPDATE NEEDED", 0.03f, 0.10f, red);
-            line("INSTALL THE NEW APK", -0.14f, 0.065f, white);
-            break;
-        case LinkStatus::Full:
-            line("SERVER FULL", 0.03f, 0.11f, red);
-            line("TRYING AGAIN SOON", -0.14f, 0.065f, white);
-            break;
-        case LinkStatus::Off:
-            line("OFFLINE", 0.0f, 0.11f, dim);
-            break;
+        case LinkStatus::Connecting: status("CONNECTING", amber, ""); break;
+        case LinkStatus::Waking: status("WAKING SERVER", amber, "CAN TAKE A MINUTE"); break;
+        case LinkStatus::UpdateNeeded: status("UPDATE NEEDED", red, "INSTALL THE NEW APK"); break;
+        case LinkStatus::Full: status("ROOM FULL", red, "TRYING AGAIN SOON"); break;
+        case LinkStatus::TooMany: status("TOO MANY CODES", red, "WAIT A FEW MINUTES"); break;
+        case LinkStatus::Off: status("OFFLINE", dim, ""); break;
     }
 }
 
@@ -236,6 +285,7 @@ static Paint paintOf(PropKind kind) {
         case PropKind::Can: return {0.36f, 0.055f, 0.045f};
         case PropKind::Bottle: return {0.035f, 0.105f, 0.060f};
         case PropKind::Ball: return {0.55f, 0.42f, 0.06f};
+        case PropKind::Jeep: break;  // see jeep.cpp
     }
     return {};
 }
@@ -277,6 +327,7 @@ void Game::drawProp(size_t index) {
         case PropKind::Ball:
             draw_.add(Shape::Sphere, pose, half, paint);
             break;
+        case PropKind::Jeep: break;
     }
     const float radius = std::max({half.x, half.z, half.y * 0.7f});
     const float below = physics_.raycast(pose.position, {0, -1, 0}, 2.5f, true);

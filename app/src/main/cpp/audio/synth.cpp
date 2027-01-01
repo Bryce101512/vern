@@ -190,6 +190,18 @@ SoundBank::SoundBank() {
     add(Sound::Leave, tones({659.3f, 440.0f}, 0.11f), 0.20f);
     add(Sound::MicOn, tones({880.0f}, 0.05f), 0.16f);
     add(Sound::MicOff, tones({440.0f}, 0.05f), 0.16f);
+    Wave click = silence(0.08f);
+    ring(click, 0.001f, 1450, 0.010f, 1.0f);
+    hiss(click, n, 0.001f, 0.0005f, 0.006f, 3200, 0.8f, 0.8f);
+    add(Sound::Key, click, 0.30f);
+    for (int i = 0; i < 3; ++i) {
+        Wave w = struck(n, 1.1f, {71, 118, 187, 263, 411, 690, 1130}, 0.11f, 900, 2.2f, 0.050f);  // sheet metal giving way
+        grit(w, n, 0.02f, 0.45f, 50, 2600, 1.1f);                                               // and bits falling off
+        add(Sound::Crash, w, 0.92f);
+        w = struck(n, 0.35f, {96, 173, 322}, 0.035f, 1500, 0.9f, 0.014f);
+        hiss(w, n, 0.055f, 0.002f, 0.010f, 2600, 0.8f, 0.5f);
+        add(Sound::Door, w, 0.50f);
+    }
 }
 
 }  // namespace vern

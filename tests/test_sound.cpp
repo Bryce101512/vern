@@ -270,11 +270,50 @@ static void surfaces() {
     EXPECT(surfaceAt({15, 0, -3}) == Surface::Grass && surfaceAt({-9, 12.8f, -16}) == Surface::Concrete && surfaceAt({40, 0, -40}) == Surface::Asphalt);
 }
 
+static void engine() {
+    const auto run = [](float rpm, float load, float skid, float speed, Vec3 at, const char* name) {
+        auto m = stillAir();
+        EngineSound e;
+        e.position = at; e.rpm = rpm; e.load = load; e.skid = skid; e.speed = speed;
+        m->setEngine(e);
+        listen(*m, 1);
+        const Audio a = listen(*m, 2);
+        save(name, a);
+        return a;
+    };
+    const auto both = [](const Audio& a) { return std::hypot(energy(a, 0), energy(a, 1)); };
+    // How many times a second the sound repeats, from its strongest echo of itself.
+    const auto beat = [](const Audio& a) {
+        float best = 0; size_t lagAt = 1;
+        for (size_t lag = 200; lag < 2400; ++lag) {
+            float sum = 0;
+            for (size_t i = 0; i < 24000; ++i) sum += a[i * 2] * a[(i + lag) * 2];
+            if (sum > best * 1.05f) { best = sum; lagAt = lag; }
+        }
+        return float(kSampleRate) / float(lagAt);
+    };
+    const Vec3 ahead{0, 0.9f, -1.4f};
+    const Audio off = run(0, 0, 0, 0, ahead, "engine_off"), idle = run(850, 0, 0, 0, ahead, "engine_idle");
+    const Audio pull = run(3000, 1, 0, 12, ahead, "engine_pulling"), far = run(3000, 1, 0, 12, {0, 0.9f, -60}, "engine_far");
+    const Audio skid = run(3000, 0, 1, 12, ahead, "skid"), coast = run(3000, 0, 0, 12, ahead, "coasting");
+    std::printf("  loudness: off %.4f, idle %.3f, pulling %.3f, 60 m away %.4f; idle beats %.1f a second\n", both(off), both(idle), both(pull), both(far), beat(idle));
+    EXPECT(both(off) < 0.002f);
+    EXPECT(both(idle) > 0.01f && both(pull) > 1.3f * both(idle) && both(pull) < 0.6f);
+    EXPECT(both(far) < 0.25f * both(pull) && both(far) > 0.0005f);
+    EXPECT(both(skid) > 1.2f * both(coast));
+    // 850 turns a minute is 14.2 a second, two firings each: a multiple of half a turn.
+    const float turns = beat(idle) / (850.0f / 120.0f);
+    EXPECT(std::fabs(turns - std::round(turns)) < 0.08f);
+    float peak = 0;
+    for (float v : pull) peak = std::max(peak, std::fabs(v));
+    EXPECT(peak < 1.0f);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) folder = argv[1];
     struct { const char* name; void (*run)(); } tests[] = {
         {"sound bank", bank}, {"direction", direction}, {"distance and walls", distanceAndWalls}, {"echoes", echoes},
-        {"many loud sounds", chaos}, {"wind and footsteps", ambience}, {"voice chat", voice}, {"radio", radio}, {"surfaces", surfaces}};
+        {"many loud sounds", chaos}, {"wind and footsteps", ambience}, {"voice chat", voice}, {"radio", radio}, {"surfaces", surfaces}, {"engine and tyres", engine}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

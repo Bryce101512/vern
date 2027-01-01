@@ -109,6 +109,26 @@ struct World {
     }
     Vec3 prop(int who, size_t i) const { return people[who].game.propPose(i).position; }
     float disagreement(size_t i) const { return length(prop(0, i) - prop(1, i)); }
+    void walkTo(int who, float x, float z) {
+        Person& p = people[who];
+        for (int i = 0; i < 900; ++i) {
+            const Vec3 d = flat(Vec3{x, 0, z} - p.head());
+            if (length(d) < 0.08f) break;
+            p.in.head.rotation = yawRotation(std::atan2(-d.x, -d.z));
+            p.in.moveY = std::min(1.0f, 0.3f + length(d));
+            tick();
+        }
+        p.in.moveY = 0;
+        run(0.2f);
+    }
+    void face(int who, float yaw) { people[who].in.head.rotation = yawRotation(yaw); run(0.2f); }
+    Pose jeep(int who) const { return people[who].game.propPose(kJeep); }
+    void getIn(int who, Seat seat) {
+        reach(who, 1, (jeep(who) * Pose{seatHandle(seat), {}}).position, 0.3f);
+        people[who].in.hands[1].grip = 1; run(0.1f);
+        people[who].in.hands[1].grip = 0; run(0.1f);
+    }
+    int seat(int who) const { return people[who].game.player().seat(); }
     void stand(int who, Vec3 tracking) { people[who].in.head.position = tracking; run(0.4f); }
 };
 
@@ -359,11 +379,93 @@ static void webSocket() {
     }
 }
 
+static void rideTogether() {
+    World w;
+    w.walkTo(0, -0.4f, -5.0f); w.walkTo(0, -1.35f, -7.0f); w.walkTo(0, -1.35f, -9.7f);
+    w.walkTo(1, 0.0f, -1.5f); w.walkTo(1, 0.0f, -5.0f); w.walkTo(1, 1.5f, -7.0f); w.walkTo(1, 1.5f, -9.7f);
+    w.getIn(0, Seat::Driver);
+    w.getIn(1, Seat::Passenger);
+    w.run(0.5f);
+    EXPECT(w.seat(0) == int(Seat::Driver) && w.seat(1) == int(Seat::Passenger));
+    EXPECT(w.people[0].game.online().isOurs(kJeep) && !w.people[1].game.online().isOurs(kJeep));
+    // Drive off. The passenger is carried along smoothly.
+    w.people[0].in.hands[1].trigger = 0.6f;
+    w.run(0.5f);
+    float worst = 0, fastest = 0;
+    Vec3 last = w.people[1].head(); float lastStep = 0;
+    for (int i = 0; i < 200; ++i) {
+        w.tick();
+        const float step = length(w.people[1].head() - last);
+        last = w.people[1].head();
+        if (i > 0) worst = std::max(worst, std::fabs(step - lastStep));
+        lastStep = step;
+        fastest = std::max(fastest, step / kDt);
+        EXPECT(length(w.people[1].head() - (w.jeep(1) * Pose{seatEyes(Seat::Passenger), {}}).position) < 0.05f);
+    }
+    std::printf("  passenger reached %.1f m/s; roughest change between frames %.1f cm\n", fastest, worst * 100);
+    EXPECT(fastest > 6 && worst < 0.06f);
+    // Each sees the other sitting still in the right seat, with the engine running.
+    for (int i = 0; i < 2; ++i) {
+        const auto& o = *w.people[i].game.online().others()[0];
+        const Vec3 eyes = (w.jeep(i) * Pose{seatEyes(Seat(w.seat(1 - i))), {}}).position;
+        EXPECT(o.state.seat == w.seat(1 - i) && length(o.headInWorld() - eyes) < 0.06f);
+    }
+    EXPECT(w.people[1].game.jeepLook().rpm > 800 && w.people[1].game.jeepLook().throttle > 0.3f);
+    // Steering shows too.
+    w.people[0].in.moveX = 0.4f; w.run(0.5f);
+    EXPECT(w.people[1].game.jeepLook().wheel > 0.3f);
+    w.people[0].in.moveX = 0;
+    // Stop; the driver gets out; the car stays and the other can take the wheel.
+    w.people[0].in.hands[1].trigger = 0; w.people[0].in.hands[0].trigger = 1;
+    w.run(4);
+    w.people[0].in.hands[0].trigger = 0;
+    w.people[0].in.jump = true; w.run(0.05f); w.people[0].in.jump = false;
+    w.run(3);
+    EXPECT(w.seat(0) == 0 && !w.people[0].game.online().isOurs(kJeep));
+    EXPECT(length(w.jeep(0).position - w.jeep(1).position) < 0.03f);
+    EXPECT(w.people[1].game.jeepLook().rpm == 0);
+    EXPECT(w.people[1].game.online().others()[0]->state.seat == 0);
+    // A driver whose connection drops: the car rolls to a stop instead of vanishing.
+    w.people[1].in.jump = true; w.run(0.05f); w.people[1].in.jump = false; w.run(0.5f);
+    EXPECT(w.seat(1) == 0);
+    w.getIn(0, Seat::Driver);
+    w.run(0.3f);
+    EXPECT(w.seat(0) == int(Seat::Driver));
+    w.people[0].in.hands[1].trigger = 0.5f; w.run(1.0f);
+    w.disconnect(0);
+    w.run(6);
+    EXPECT(length(w.people[1].game.online().propVelocity(kJeep)) < 0.1f);
+    EXPECT(w.people[1].game.jeepLook().rpm == 0);
+    w.people[0].in.hands[1].trigger = 0;
+    w.connect(0);
+    w.run(1);
+    EXPECT(w.seat(0) == 0 && w.disagreement(kJeep) < 0.05f);
+}
+
+static void sameSeat() {
+    World w;
+    w.walkTo(0, -0.4f, -5.0f); w.walkTo(0, -1.3f, -7.0f); w.walkTo(0, -1.3f, -9.5f);
+    w.walkTo(1, 0.0f, -1.5f); w.walkTo(1, -0.4f, -5.0f); w.walkTo(1, -2.0f, -7.0f); w.walkTo(1, -1.3f, -10.3f);
+    const Vec3 handle = (w.jeep(0) * Pose{seatHandle(Seat::Driver), {}}).position;
+    w.reach(0, 1, handle, 0.3f);
+    w.reach(1, 1, handle, 0.3f);
+    for (Person& p : w.people) p.in.hands[1].grip = 1;  // at the very same moment
+    w.run(0.1f);
+    for (Person& p : w.people) p.in.hands[1].grip = 0;
+    w.run(1.5f);
+    std::printf("  both reached for the driver's seat: seats %d and %d\n", w.seat(0), w.seat(1));
+    EXPECT((w.seat(0) == 1) != (w.seat(1) == 1));
+    EXPECT(w.people[0].game.online().isOurs(kJeep) == (w.seat(0) == 1));
+    EXPECT(w.people[1].game.online().isOurs(kJeep) == (w.seat(1) == 1));
+    EXPECT(w.disagreement(kJeep) < 0.05f);
+}
+
 int main() {
     struct { const char* name; void (*run)(); } tests[] = {
         {"websocket", webSocket}, {"see each other", seeEachOther}, {"smooth movement", smoothMotion}, {"throw", throwToFriend},
         {"catch", catchBall}, {"grab the same thing, hand it over", fightOverCan}, {"walk into crates", knockOver},
-        {"dropout and return", dropout}, {"sounds travel", soundsTravel}, {"bad network", badNetwork}, {"cheating and garbage", cheating}};
+        {"dropout and return", dropout}, {"sounds travel", soundsTravel}, {"bad network", badNetwork}, {"cheating and garbage", cheating},
+        {"ride together", rideTogether}, {"two people, one seat", sameSeat}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

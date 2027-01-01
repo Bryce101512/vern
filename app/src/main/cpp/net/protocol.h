@@ -15,7 +15,7 @@ namespace vern {
 
 // Raise this whenever the format or the prop list changes. The server turns
 // away headsets with a different number and they show "UPDATE NEEDED".
-inline constexpr uint16_t kProtocolVersion = 2;
+inline constexpr uint16_t kProtocolVersion = 4;
 
 inline constexpr int kMaxPlayers = 8;
 inline constexpr uint8_t kNobody = 0xff;
@@ -41,6 +41,16 @@ struct PlayerNet {
     Pose head;
     HandNet hands[2];
     bool onGround = true;
+    uint8_t seat = 0;    // 0 on foot. In the jeep, all positions are in the car's own space
+};
+
+// What others can see of a car besides where it is.
+struct VehicleNet {
+    float wheel = 0;     // steering wheel, radians, clockwise positive
+    float throttle = 0, brake = 0, slip = 0;
+    float rpm = 0;       // 0 when switched off
+    int gear = 1;
+    float spring[4] = {0.31f, 0.31f, 0.31f, 0.31f};
 };
 
 struct PropNet {
@@ -52,24 +62,31 @@ struct PropNet {
 };
 
 // Short sounds caused by a player, heard by everyone.
-enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall };
-inline constexpr uint8_t kWorldSoundKinds = 10;
+enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door };
+inline constexpr uint8_t kWorldSoundKinds = 12;
 struct WorldSound {
     WorldSoundKind kind = WorldSoundKind::Grab;
     Vec3 position;
     float strength = 1;  // 0 to 1
 };
 
-struct Hello { uint16_t version = kProtocolVersion; uint64_t token = 0; };  // the token lets you reclaim your place after a dropout
+// The token lets you reclaim your place after a dropout. The room is its six-digit code.
+struct Hello { uint16_t version = kProtocolVersion; uint64_t token = 0; uint32_t room = 0; };
 struct Welcome { uint8_t yourId = 0; uint8_t propCount = 0; };
-enum class RejectReason : uint8_t { Version = 1, Full = 2 };
+enum class RejectReason : uint8_t {
+    Version = 1,
+    Full = 2,      // eight players are already in that room, or the server has no space for another room
+    TooMany = 3,   // this address has tried too many different codes
+};
 struct Reject { RejectReason reason = RejectReason::Full; };
 
 struct ClientState {
     uint32_t sequence = 0;
+    uint32_t timeMs = 0;  // on the sender's own clock, so the server can tell how late this is
     PlayerNet me;
     std::vector<PropNet> props;  // everything this player controls or has just let go of
     std::vector<WorldSound> sounds;
+    VehicleNet jeep;     // read only from whoever drives it
 };
 
 struct Snapshot {
@@ -79,6 +96,8 @@ struct Snapshot {
     std::vector<Player> players;
     std::vector<PropNet> props;  // only those that changed; the rest are where they were
     std::vector<WorldSound> sounds;
+    uint8_t yourSeat = 0;  // as the server sees it: 0 if someone else was there first
+    VehicleNet jeep;
 };
 
 // 20 ms of somebody's speech. The server passes it on unopened.
@@ -105,6 +124,7 @@ bool decode(const Bytes&, ClientState*);
 bool decode(const Bytes&, Snapshot*);
 bool decode(const Bytes&, VoicePacket*);
 
+VehicleNet blend(const VehicleNet& a, const VehicleNet& b, float t);
 PlayerNet blend(const PlayerNet& a, const PlayerNet& b, float t);
 Pose blend(const Pose& a, const Pose& b, float t);
 

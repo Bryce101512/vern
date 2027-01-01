@@ -39,21 +39,27 @@ struct Paint {
 };
 
 struct DrawList {
-    static constexpr size_t kMaxInstances = 3072;
+    static constexpr size_t kMaxInstances = 4096;
     static constexpr size_t kMaxShadows = 128;
 
     std::vector<Instance> shapes[size_t(Shape::Count)];
     std::vector<ContactShadow> shadows;
     float sun = 1.0f;      // light applied to whatever is added next
     float ambient = 0.9f;
+    Pose space;            // everything added is placed relative to this
 
     void clear() {
         for (auto& s : shapes) s.clear();
         shadows.clear();
+        space = {};
     }
 
     // x, y and z are the half-size axes of the stretched shape, in world space.
     void add(Shape shape, Vec3 center, Vec3 x, Vec3 y, Vec3 z, Paint p, float taper = 1.0f) {
+        center = space.position + rotate(space.rotation, center);
+        x = rotate(space.rotation, x);
+        y = rotate(space.rotation, y);
+        z = rotate(space.rotation, z);
         const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
         Instance i{{{x.x, y.x, z.x, center.x}, {x.y, y.y, z.y, center.y}, {x.z, y.z, z.z, center.z}},
                    {byte(p.r), byte(p.g), byte(p.b), 255},

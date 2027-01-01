@@ -1,5 +1,8 @@
 #include "physics_world.h"
 
+#include "../world/surface.h"
+#include "jeep_spec.h"
+
 #include <Jolt/Jolt.h>
 
 #include <Jolt/Core/Factory.h>
@@ -20,17 +23,24 @@
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
+#include <Jolt/Physics/Vehicle/VehicleConstraint.h>
+#include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
+#include <map>
 #include <utility>
 
 namespace vern {
 namespace {
 
 namespace layer {
-constexpr JPH::ObjectLayer Static = 0, Moving = 1, Held = 2, Walker = 3, Outline = 4, Count = 5;
+constexpr JPH::ObjectLayer Static = 0, Moving = 1, Held = 2, Walker = 3, Outline = 4, Vehicle = 5, Count = 6;
 }
 namespace phase {
 constexpr JPH::BroadPhaseLayer Static{0}, Moving{1};
@@ -79,12 +89,31 @@ public:
         const float speed = std::fabs((b.GetPointVelocity(at) - a.GetPointVelocity(at)).Dot(m.mWorldSpaceNormal));
         if (speed < 0.35f || knocks.size() > 64) return;
         for (const JPH::Body* body : {&a, &b})
-            if (body->GetObjectLayer() == layer::Moving || body->GetObjectLayer() == layer::Held)
+            if (body->GetObjectLayer() == layer::Moving || body->GetObjectLayer() == layer::Held || body->GetObjectLayer() == layer::Vehicle)
                 knocks.push_back({body->GetID().GetIndexAndSequenceNumber(), fromJolt(JPH::Vec3(at)), speed});
     }
 };
 
+// Jolt turns both front wheels equally; real steering linkages do not.
+class JeepController final : public JPH::WheeledVehicleController {
+public:
+    using JPH::WheeledVehicleController::WheeledVehicleController;
+
+protected:
+    void PreCollide(float dt, JPH::PhysicsSystem& system) override {
+        JPH::WheeledVehicleController::PreCollide(dt, system);
+        for (int i = 0; i < 2; ++i) mConstraint.GetWheel(JPH::uint(i))->SetSteerAngle(jeep::roadAngle(i, GetRightInput()));
+    }
+};
+class JeepControllerSettings final : public JPH::WheeledVehicleControllerSettings {
+public:
+    JPH::VehicleController* ConstructController(JPH::VehicleConstraint& constraint) const override {
+        return new JeepController(*this, constraint);
+    }
+};
+
 struct PhysicsWorld::Impl {
+    std::map<BodyId, JPH::Ref<JPH::VehicleConstraint>> cars;
     KnockListener knocks;
     JPH::BroadPhaseLayerInterfaceTable phases{layer::Count, phase::Count};
     JPH::ObjectLayerPairFilterTable pairs{layer::Count};
@@ -121,6 +150,11 @@ PhysicsWorld::PhysicsWorld() {
     w.phases.MapObjectToBroadPhaseLayer(layer::Held, phase::Moving);
     w.phases.MapObjectToBroadPhaseLayer(layer::Walker, phase::Moving);
     w.phases.MapObjectToBroadPhaseLayer(layer::Outline, phase::Moving);
+    w.phases.MapObjectToBroadPhaseLayer(layer::Vehicle, phase::Moving);
+    w.pairs.EnableCollision(layer::Vehicle, layer::Static);
+    w.pairs.EnableCollision(layer::Vehicle, layer::Moving);
+    w.pairs.EnableCollision(layer::Vehicle, layer::Walker);
+    w.pairs.EnableCollision(layer::Vehicle, layer::Vehicle);
     w.pairs.EnableCollision(layer::Outline, layer::Moving);
     w.pairs.EnableCollision(layer::Outline, layer::Walker);
     w.pairs.EnableCollision(layer::Static, layer::Moving);
@@ -143,7 +177,12 @@ PhysicsWorld::PhysicsWorld() {
     w.system.SetContactListener(&w.knocks);
 }
 
-PhysicsWorld::~PhysicsWorld() = default;
+PhysicsWorld::~PhysicsWorld() {
+    for (auto& [id, car] : impl_->cars) {
+        impl_->system.RemoveStepListener(car);
+        impl_->system.RemoveConstraint(car);
+    }
+}
 
 void PhysicsWorld::addSolids(const std::vector<Solid>& solids) {
     const auto add = [&](Vec3 lo, Vec3 hi) {
@@ -157,6 +196,17 @@ void PhysicsWorld::addSolids(const std::vector<Solid>& solids) {
     add({-1000, -2, -1000}, {1000, 0, 1000});
     for (const Solid& s : solids) add(s.lo, s.hi);
     impl_->system.OptimizeBroadPhase();
+}
+
+void PhysicsWorld::addGround(const std::vector<Vec3>& points, const std::vector<uint32_t>& triangles) {
+    JPH::VertexList vertices;
+    for (Vec3 p : points) vertices.push_back({p.x, p.y, p.z});
+    JPH::IndexedTriangleList list;
+    for (size_t i = 0; i + 2 < triangles.size(); i += 3) list.push_back({triangles[i], triangles[i + 1], triangles[i + 2], 0});
+    JPH::MeshShapeSettings mesh(std::move(vertices), std::move(list));
+    JPH::BodyCreationSettings s(mesh.Create().Get(), JPH::Vec3::sZero(), JPH::Quat::sIdentity(), JPH::EMotionType::Static, layer::Static);
+    s.mFriction = 0.8f;
+    impl_->bodies().CreateAndAddBody(s, JPH::EActivation::DontActivate);
 }
 
 // ------------------------------------------------------------ loose objects
@@ -201,6 +251,14 @@ std::vector<BodyId> PhysicsWorld::walkerTouches() const {
 
 void PhysicsWorld::setMotion(BodyId id, bool held, bool gravity) {
     const JPH::BodyID body(id);
+    if (const auto car = impl_->cars.find(id); car != impl_->cars.end()) {
+        const bool on = gravity;
+        if (car->second->GetEnabled() == on) return;
+        car->second->SetEnabled(on);
+        impl_->bodies().SetGravityFactor(body, on ? 1.0f : 0.0f);
+        impl_->bodies().ActivateBody(body);
+        return;
+    }
     const JPH::ObjectLayer wanted = held ? layer::Held : layer::Moving;
     if (impl_->bodies().GetObjectLayer(body) != wanted) impl_->bodies().SetObjectLayer(body, wanted);
     const float factor = gravity ? 1.0f : 0.0f;
@@ -214,6 +272,126 @@ void PhysicsWorld::place(BodyId id, Pose pose) {
     const JPH::BodyID body(id);
     if (impl_->bodies().IsActive(body)) impl_->bodies().SetLinearAndAngularVelocity(body, JPH::Vec3::sZero(), JPH::Vec3::sZero());
     impl_->bodies().SetPositionAndRotationWhenChanged(body, toJolt(pose.position), toJolt(pose.rotation), JPH::EActivation::DontActivate);
+}
+
+void PhysicsWorld::placeMoving(BodyId id, Pose pose, Vec3 linear, Vec3 angular) {
+    const bool moving = length(linear) + length(angular) > 0.02f;
+    impl_->bodies().SetPositionAndRotationWhenChanged(JPH::BodyID(id), toJolt(pose.position), toJolt(pose.rotation),
+                                                      moving ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+    if (moving || !asleep(id)) setVelocity(id, linear, angular);
+}
+
+// ----------------------------------------------------------------- the jeep
+
+BodyId PhysicsWorld::addJeep(Pose pose) {
+    using namespace JPH;
+    Impl& w = *impl_;
+    StaticCompoundShapeSettings parts;
+    const auto part = [&](float x, float y, float z, float hx, float hy, float hz) {
+        parts.AddShape(JPH::Vec3(x, y, z), JPH::Quat::sIdentity(), new BoxShape(JPH::Vec3(hx, hy, hz), 0.02f));
+    };
+    part(0, 0.76f, -1.30f, 0.74f, 0.22f, 0.66f);                                  // bonnet and guards
+    part(0, 0.53f, 0.63f, 0.78f, 0.03f, 1.28f);                                   // floor: things can ride in the back
+    for (float side : {-1.0f, 1.0f}) part(side * 0.755f, 0.74f, 0.63f, 0.03f, 0.24f, 1.28f);
+    part(0, 0.76f, 1.90f, 0.78f, 0.24f, 0.04f);                                   // tailgate
+    for (float side : {-1.0f, 1.0f}) { part(side * 0.38f, 0.74f, 0.26f, 0.21f, 0.10f, 0.22f); part(side * 0.38f, 1.02f, 0.475f, 0.20f, 0.27f, 0.045f); }  // front seats
+    parts.AddShape(JPH::Vec3(0, 1.28f, -0.74f), JPH::Quat::sIdentity(), new BoxShape(JPH::Vec3(0.70f, 0.30f, 0.04f))); // windscreen
+    parts.AddShape(JPH::Vec3(0, 1.36f, 0.62f), JPH::Quat::sIdentity(), new BoxShape(JPH::Vec3(0.68f, 0.38f, 0.04f)));  // roll bar
+    const RefConst<Shape> body = parts.Create().Get();
+    // Engine, axles and gearbox sit low, so the balance point does too.
+    const RefConst<Shape> shape = OffsetCenterOfMassShapeSettings(JPH::Vec3(0, 0.60f, -0.08f) - body->GetCenterOfMass(), body).Create().Get();
+
+    BodyCreationSettings s(shape, toJolt(pose.position), toJolt(pose.rotation), EMotionType::Dynamic, layer::Vehicle);
+    s.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+    s.mMassPropertiesOverride.mMass = jeep::kMass;
+    s.mFriction = 0.4f;
+    s.mLinearDamping = 0.02f;
+    Body* chassis = w.bodies().CreateBody(s);
+    w.bodies().AddBody(chassis->GetID(), EActivation::Activate);
+
+    VehicleConstraintSettings car;
+    car.mUp = JPH::Vec3(0, 1, 0);
+    car.mForward = JPH::Vec3(0, 0, -1);
+    for (int i = 0; i < 4; ++i) {
+        auto* wheel = new WheelSettingsWV;
+        wheel->mPosition = toJolt(jeep::wheelTop(i));
+        wheel->mWheelForward = JPH::Vec3(0, 0, -1);
+        wheel->mRadius = jeep::kWheelRadius;
+        wheel->mWidth = jeep::kWheelWidth;
+        wheel->mSuspensionMinLength = jeep::kSpringMin;
+        wheel->mSuspensionMaxLength = jeep::kSpringMax;
+        wheel->mSuspensionSpring = SpringSettings(ESpringMode::FrequencyAndDamping, i < 2 ? 1.65f : 1.80f, 0.42f);
+        wheel->mInertia = 1.9f;
+        wheel->mMaxSteerAngle = i < 2 ? jeep::kMaxRoadAngle : 0.0f;
+        wheel->mMaxBrakeTorque = i < 2 ? 2100.0f : 1300.0f;  // weight shifts forward when braking
+        wheel->mMaxHandBrakeTorque = i < 2 ? 0.0f : 3500.0f;
+        car.mWheels.push_back(wheel);
+    }
+    auto* drive = new JeepControllerSettings;
+    drive->mEngine.mMaxTorque = 300.0f;
+    drive->mEngine.mMinRPM = 850.0f;
+    drive->mEngine.mMaxRPM = 4800.0f;
+    drive->mEngine.mInertia = 0.35f;
+    drive->mTransmission.mGearRatios = {3.55f, 2.10f, 1.38f, 1.0f};
+    drive->mTransmission.mReverseGearRatios = {-3.4f};
+    drive->mTransmission.mSwitchTime = 0.28f;
+    drive->mTransmission.mClutchReleaseTime = 0.25f;
+    drive->mTransmission.mShiftUpRPM = 3700.0f;
+    drive->mTransmission.mShiftDownRPM = 1700.0f;
+    drive->mDifferentials.resize(2);
+    for (int i = 0; i < 2; ++i) {
+        drive->mDifferentials[size_t(i)].mLeftWheel = i * 2;
+        drive->mDifferentials[size_t(i)].mRightWheel = i * 2 + 1;
+        drive->mDifferentials[size_t(i)].mDifferentialRatio = 4.1f;
+        drive->mDifferentials[size_t(i)].mEngineTorqueRatio = 0.5f;
+    }
+    car.mController = drive;
+    car.mAntiRollBars.resize(2);
+    for (int i = 0; i < 2; ++i) {
+        car.mAntiRollBars[size_t(i)].mLeftWheel = i * 2;
+        car.mAntiRollBars[size_t(i)].mRightWheel = i * 2 + 1;
+        car.mAntiRollBars[size_t(i)].mStiffness = 1400.0f;
+    }
+    JPH::Ref<VehicleConstraint> constraint = new VehicleConstraint(*chassis, car);
+    constraint->SetVehicleCollisionTester(new VehicleCollisionTesterCastCylinder(layer::Vehicle, 0.06f));
+    VehicleConstraint* self = constraint;
+    constraint->SetCombineFriction([self](uint wheel, float& along, float& across, const Body&, const SubShapeID&) {
+        const Vec3 at = fromJolt(JPH::Vec3(self->GetWheel(wheel)->GetContactPosition()));
+        const float grip = surfaceAt(at) == Surface::Grass ? 0.62f : 1.0f;
+        along *= grip;
+        across *= grip;
+    });
+    w.system.AddConstraint(constraint);
+    w.system.AddStepListener(constraint);
+    const BodyId id = chassis->GetID().GetIndexAndSequenceNumber();
+    w.cars[id] = constraint;
+    return id;
+}
+
+void PhysicsWorld::drive(BodyId id, float throttle, float steer, float brake, float handbrake) {
+    JPH::VehicleConstraint& car = *impl_->cars.at(id);
+    static_cast<JPH::WheeledVehicleController*>(car.GetController())->SetDriverInput(throttle, steer, brake, handbrake);
+    if (std::fabs(throttle) + std::fabs(steer) > 0.01f) impl_->bodies().ActivateBody(JPH::BodyID(id));
+}
+
+PhysicsWorld::VehicleState PhysicsWorld::vehicle(BodyId id) const {
+    const JPH::VehicleConstraint& car = *impl_->cars.at(id);
+    const auto* drive = static_cast<const JPH::WheeledVehicleController*>(car.GetController());
+    VehicleState s;
+    for (int i = 0; i < 4; ++i) {
+        const auto* wheel = static_cast<const JPH::WheelWV*>(car.GetWheel(JPH::uint(i)));
+        s.spring[i] = wheel->GetSuspensionLength();
+        if (!wheel->HasContact()) continue;
+        ++s.wheelsDown;
+        const float moving = clampf(length(velocity(id)) / 3.0f, 0, 1);  // slip means nothing at a crawl
+        const float sideways = clampf((std::fabs(wheel->mLateralSlip) - 0.10f) / 0.25f, 0, 1);
+        const float spinning = clampf((std::fabs(wheel->mLongitudinalSlip) - 0.15f) / 0.60f, 0, 1);
+        s.slip = std::max(s.slip, std::max(sideways, spinning) * moving);
+    }
+    s.rpm = drive->GetEngine().GetCurrentRPM();
+    s.gear = drive->GetTransmission().GetCurrentGear();
+    s.speed = dot(velocity(id), rotate(pose(id).rotation, {0, 0, -1}));
+    return s;
 }
 
 BodyId PhysicsWorld::addOutline(Vec3 feet, float height) {

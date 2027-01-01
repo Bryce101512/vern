@@ -3,6 +3,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "../audio/device.h"
@@ -16,7 +17,8 @@ namespace vern {
 
 class XrApp {
 public:
-    bool init(JavaVM* vm, jobject activity);
+    // `folder` is private storage for remembering settings.
+    bool init(JavaVM* vm, jobject activity, const std::string& folder);
     void pollEvents();
     bool renderFrame();     // call only while sessionRunning(); false = fatal error
     void shutdown();        // safe after a failed init()
@@ -64,6 +66,7 @@ private:
     bool quit_ = false;
     JavaVM* vm_ = nullptr;
     jobject activity_ = nullptr;
+    std::string folder_;
     bool focused_ = false, askedForMic_ = false;
     float micCheck_ = 0;
 

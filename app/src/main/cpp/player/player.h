@@ -35,6 +35,7 @@ struct PlayerInput {
     bool stance = false;
     bool sprint = false;
     bool mute = false;
+    bool handbrake = false;
 };
 
 enum class Stance { Stand, Crouch, Prone };
@@ -42,8 +43,10 @@ enum class Stance { Stand, Crouch, Prone };
 struct HandState {
     bool tracked = false;
     Pose pose;              // world space
+    Pose shown;             // where to draw it: on the steering wheel it stays on the rim
     float grip = 0, trigger = 0;
     BodyId held = kNoBody;
+    bool busy = false;      // on the steering wheel: cannot pick anything up
     bool climbing = false;
     float buzz = 0;         // haptic strength requested this frame, 0 to 1
 };
@@ -57,9 +60,18 @@ public:
     void update(const PlayerInput& input, float dt, PhysicsWorld& physics, const MayGrab& mayGrab = {});
     void takeAway(BodyId body);  // someone else got it first
 
-    Pose rig() const { return {origin_, yawRotation(yaw_)}; }
+    // Sitting in a vehicle. Tracking space is fixed to the car from the moment
+    // you sit, so turning your real head looks around the cabin.
+    void sit(uint8_t seat, Vec3 eyesInCar, const PlayerInput& input);
+    void stand(Vec3 feet, float yaw, const PlayerInput& input, PhysicsWorld& physics);
+    void ride(Pose car, const PlayerInput& input);  // call whenever the car has moved
+    uint8_t seat() const { return seat_; }
+
+    Pose rig() const { return seat_ ? car_ * seatRig_ : Pose{origin_, yawRotation(yaw_)}; }
     Pose head() const { return head_; }
     const HandState& hand(int i) const { return hands_[i]; }
+    void setBusy(int i, bool busy) { hands_[i].busy = busy; }
+    void showHand(int i, Pose where) { hands_[i].shown = where; }
     Vec3 feet() const { return feet_; }
     Vec3 velocity() const { return velocity_; }
     Stance stance() const { return stance_; }
@@ -92,6 +104,8 @@ private:
     Vec3 headOffset(const PlayerInput& input) const;
 
     std::vector<Solid> solids_;
+    uint8_t seat_ = 0;
+    Pose car_, seatRig_;
     std::vector<WorldSound> sounds_;
     float falling_ = 0;      // downward speed last frame
     Vec3 origin_;

@@ -9,7 +9,7 @@
 
 namespace vern {
 
-enum class PropKind : uint8_t { Crate, AmmoBox, Can, Ball, Bottle };
+enum class PropKind : uint8_t { Crate, AmmoBox, Can, Ball, Bottle, Jeep };
 
 struct PropSpec {
     PropKind kind;
@@ -17,6 +17,7 @@ struct PropSpec {
 };
 
 const std::vector<PropSpec>& ravenCityProps();
+inline constexpr size_t kJeep = 10;  // its place in that list
 Vec3 propHalfSize(PropKind kind);
 BodyId addPropBody(PhysicsWorld& physics, const PropSpec& spec);
 

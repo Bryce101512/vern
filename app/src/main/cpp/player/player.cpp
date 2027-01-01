@@ -44,6 +44,41 @@ void Player::takeAway(BodyId body) {
     heavyActive_ = false;
 }
 
+void Player::sit(uint8_t seat, Vec3 eyes, const PlayerInput& input) {
+    seat_ = seat;
+    // Whatever way you physically face becomes straight ahead, and your eyes go
+    // to the seat's height whether you are really sitting or standing.
+    const Quat turn = yawRotation(-yawOf(input.head.rotation));
+    seatRig_ = {eyes - rotate(turn, input.head.position), turn};
+    velocity_ = {};
+    stance_ = Stance::Stand;
+    stanceDrop_ = 0;
+    vaultTime_ = -1;
+    onGround_ = true;
+    for (HandState& h : hands_) h.climbing = false;
+}
+
+void Player::stand(Vec3 feet, float yaw, const PlayerInput& input, PhysicsWorld& physics) {
+    seat_ = 0;
+    yaw_ = yaw - yawOf(input.head.rotation);
+    feet_ = feet;
+    shownFeetY_ = feet.y;
+    physics.setWalkerFeet(feet);
+    const Vec3 offset = headOffset(input);
+    origin_ = {feet.x - offset.x, feet.y, feet.z - offset.z};
+    velocity_ = {};
+    falling_ = 0;
+    jumpWasDown_ = true;
+    placeHands(input);
+}
+
+void Player::ride(Pose car, const PlayerInput& input) {
+    if (!seat_) return;
+    car_ = car;
+    feet_ = (car * Pose{{0, 0.56f, 0}, {}}).position;
+    placeHands(input);
+}
+
 void Player::update(const PlayerInput& input, float dt, PhysicsWorld& physics, const MayGrab& mayGrab) {
     for (HandState& h : hands_) h.buzz = 0;
     sounds_.clear();
@@ -51,6 +86,13 @@ void Player::update(const PlayerInput& input, float dt, PhysicsWorld& physics, c
         firstFrame_ = false;
         placeRig(input, dt, physics, false);
         for (int i = 0; i < 2; ++i) grips_[i].squeezed = input.hands[i].grip > 0.5f;
+    }
+    if (seat_) {
+        placeHands(input);
+        updateGrips(dt, physics, mayGrab);
+        carry(dt, physics);
+        jumpWasDown_ = input.jump;
+        return;
     }
     updateStance(input, dt);
     updateTurn(input);
@@ -173,7 +215,7 @@ void Player::placeHands(const PlayerInput& input) {
         hands_[i].tracked = in.tracked;
         hands_[i].grip = in.tracked ? in.grip : 0;
         hands_[i].trigger = in.tracked ? in.trigger : 0;
-        if (in.tracked) hands_[i].pose = rig() * in.pose;
+        if (in.tracked) hands_[i].pose = hands_[i].shown = rig() * in.pose;
     }
     head_ = rig() * input.head;
 }
@@ -217,7 +259,7 @@ void Player::updateGrips(float dt, PhysicsWorld& physics, const MayGrab& mayGrab
             g.reaching = false;
             continue;
         }
-        if (h.held != kNoBody || h.climbing || (!pressed && !g.reaching)) continue;
+        if (h.held != kNoBody || h.climbing || h.busy || (!pressed && !g.reaching)) continue;
 
         const BodyId body = physics.nearestBody(h.pose.position, kGrabRadius);
         if (body != kNoBody && mayGrab && !mayGrab(body)) {
@@ -234,7 +276,7 @@ void Player::updateGrips(float dt, PhysicsWorld& physics, const MayGrab& mayGrab
             sounds_.push_back({WorldSoundKind::Grab, h.pose.position, 0.7f});
             continue;
         }
-        if (!pressed) continue;  // still reaching, but only for objects
+        if (!pressed || seat_) continue;  // still reaching, but only for objects
         bool ladder = false;
         if (const Solid* s = findHold(h.pose.position, &ladder)) {
             h.climbing = true;

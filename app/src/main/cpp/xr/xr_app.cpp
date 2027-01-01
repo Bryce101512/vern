@@ -1,5 +1,6 @@
 #include "xr_app.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <random>
@@ -31,7 +32,8 @@ bool XrApp::hasExtension(const char* name) const {
 
 // ---------------------------------------------------------------- start-up
 
-bool XrApp::init(JavaVM* vm, jobject activity) {
+bool XrApp::init(JavaVM* vm, jobject activity, const std::string& folder) {
+    folder_ = folder;
     vm_ = vm;
     activity_ = activity;
     return createInstance(vm, activity) && createVulkanDevice() && createSession() && createSwapchain(vm) &&
@@ -237,7 +239,8 @@ bool XrApp::createSwapchain(JavaVM* vm) {
     mixer_ = std::make_unique<Mixer>();
     audio_ = std::make_unique<AudioDevice>(mixer_.get(), &microphone_);
     game_->addSound(mixer_.get(), &microphone_);
-    net_ = std::make_unique<NetClient>([vm] { return makeTlsStream(vm); }, kServerHost, kServerPort);
+    net_ = std::make_unique<NetClient>([vm] { return makeTlsStream(vm); }, kServerHost, kServerPort, loadRoom(folder_));
+    game_->onRoomChanged = [this](uint32_t code) { saveRoom(folder_, code); };
     game_->start(scene, net_.get(), std::random_device{}());
     return renderer_.init(gpu_, VkFormat(colorFormat_), {info.width, info.height}, targets, builtinShaders(), scene);
 }
@@ -387,7 +390,7 @@ bool XrApp::renderFrame() {
             lookAfterAudio(dt);
             game_->update(input, dt);
             for (int i = 0; i < 2; ++i)
-                if (game_->player().hand(i).buzz > 0) input_.buzz(session_, i, game_->player().hand(i).buzz);
+                if (const float b = std::max(game_->player().hand(i).buzz, game_->keyBuzz(i)); b > 0) input_.buzz(session_, i, b);
 
             // The headset composites in real-world space, so it gets the tracked
             // poses. Our cameras are those same poses carried into the game world.

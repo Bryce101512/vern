@@ -4,6 +4,9 @@ name: Send test player
 on:
   workflow_dispatch:
     inputs:
+      room:
+        description: Room code from the board in the game, digits only
+        required: true
       minutes:
         description: How many minutes to stay
         default: "10"
@@ -28,7 +31,11 @@ jobs:
         env:
           MINUTES: ${{ inputs.minutes }}
           PLAYERS: ${{ inputs.players }}
+          ROOM: ${{ inputs.room }}
         run: |
+          ROOM=$(printf %s "$ROOM" | tr -cd 0-9)
+          [ ${#ROOM} -eq 6 ] || { echo "The room code must have six digits"; exit 1; }
+          echo "::add-mask::$ROOM"
           HOST=$(sed -n 's/.*kServerHost = "\(.*\)".*/\1/p' app/src/main/cpp/net/server_address.h)
           echo "Joining $HOST"
-          build-tests/live_client "$HOST" 443 "$(awk "BEGIN{print $MINUTES * 60}")" "$PLAYERS"
+          build-tests/live_client "$HOST" 443 "$(awk "BEGIN{print $MINUTES * 60}")" "$PLAYERS" "$((10#$ROOM))"

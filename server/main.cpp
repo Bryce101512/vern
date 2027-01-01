@@ -1,5 +1,5 @@
-// VERN dedicated server. One thread: accepts WebSocket connections, runs the
-// shared world, and sends everyone a picture of it thirty times a second.
+// VERN dedicated server. One thread: accepts WebSocket connections, runs one
+// world per room, and sends each player a picture of theirs thirty times a second.
 // The port comes from the PORT environment variable (default 10000).
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -15,6 +15,8 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <deque>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -31,6 +33,10 @@ constexpr size_t kMaxConnections = 64;
 constexpr size_t kMaxMessage = 4096;       // real messages are well under 1 KB
 constexpr size_t kMaxUnsent = 256 * 1024;  // a reader this far behind is gone
 constexpr double kGreetingTime = 10.0, kSilence = 10.0;
+constexpr size_t kMaxRooms = 24;
+constexpr double kRoomLinger = 40.0;       // an empty room waits this long for dropped players
+constexpr size_t kMaxCodes = 15;           // different rooms one address may try...
+constexpr double kCodeWindow = 600.0;      // ...in this many seconds, so codes cannot be guessed
 constexpr float kStep = 1.0f / 60.0f;
 
 volatile std::sig_atomic_t g_stop = 0;
@@ -40,8 +46,16 @@ double now() {
     return 1.0 + std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
 
+struct Room {
+    uint32_t code = 0;
+    ServerWorld world;
+    double emptySince = 0;
+};
+
 struct Connection {
     int fd = -1;
+    std::shared_ptr<Room> room;
+    std::string address;
     bool upgraded = false, closing = false;
     int player = -1;
     double openedAt = 0, heardAt = 0;
@@ -71,10 +85,13 @@ private:
     void relay(Connection& from, VoicePacket voice);
     bool flush(Connection& c);
     void drop(Connection& c);
+    bool mayTry(const std::string& address, uint32_t code);
+    int players() const;
 
     int listener_ = -1;
     std::vector<std::unique_ptr<Connection>> connections_;
-    ServerWorld world_;
+    std::map<uint32_t, std::shared_ptr<Room>> rooms_;
+    std::map<std::string, std::deque<std::pair<double, uint32_t>>> tries_;  // recent codes per address
 };
 
 bool Server::listenOn(int port) {
@@ -90,7 +107,7 @@ bool Server::listenOn(int port) {
         return false;
     }
     fcntl(listener_, F_SETFL, O_NONBLOCK);
-    std::printf("VERN server on port %d, protocol %d, %d objects\n", port, int(kProtocolVersion), world_.propCount());
+    std::printf("VERN server on port %d, protocol %d\n", port, int(kProtocolVersion));
     return true;
 }
 
@@ -121,10 +138,12 @@ bool Server::handleHead(Connection& c) {
                                    ws::acceptKey(key) + "\r\n\r\n";
         c.push(reinterpret_cast<const uint8_t*>(answer.data()), answer.size());
         c.upgraded = true;
+        // Behind Render every connection comes from a proxy, which notes the real address.
+        c.address = ws::header(head, "CF-Connecting-IP");
         c.parser.feed(reinterpret_cast<const uint8_t*>(rest.data()), rest.size());
         return true;
     }
-    const std::string body = "VERN server is running. Players: " + std::to_string(world_.playerCount()) + "\n";
+    const std::string body = "VERN server is running. Players: " + std::to_string(players()) + "\n";
     const bool headOnly = head.rfind("HEAD ", 0) == 0;
     const std::string answer = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: " +
                                std::to_string(body.size()) + "\r\n\r\n" + (headOnly ? "" : body);
@@ -142,7 +161,7 @@ bool Server::handleMessage(Connection& c, const Bytes& m) {
         }
         ClientState state;
         if (!decode(m, &state)) return false;
-        world_.receive(c.player, state, now());
+        c.room->world.receive(c.player, state, now());
         return true;
     }
     Hello hello;
@@ -156,17 +175,31 @@ bool Server::handleMessage(Connection& c, const Bytes& m) {
         c.closing = true;
         return true;
     }
-    const int id = world_.join(hello.token, now());
-    if (id < 0) {
-        c.push(encode(Reject{RejectReason::Full}));
+    const auto turnAway = [&](RejectReason why) {
+        c.push(encode(Reject{why}));
         c.closing = true;
         return true;
+    };
+    if (!mayTry(c.address, hello.room)) return turnAway(RejectReason::TooMany);
+    std::shared_ptr<Room>& room = rooms_[hello.room];
+    if (!room) {
+        if (rooms_.size() > kMaxRooms) {  // counts the empty entry just made
+            rooms_.erase(hello.room);
+            return turnAway(RejectReason::Full);
+        }
+        room = std::make_shared<Room>();
+        room->code = hello.room;
+        room->emptySince = now();
     }
+    const int id = room->world.join(hello.token, now());
+    if (id < 0) return turnAway(RejectReason::Full);
     for (auto& other : connections_)  // the same headset reconnecting
-        if (other.get() != &c && other->player == id) { other->player = -1; other->closing = true; }
+        if (other.get() != &c && other->room == room && other->player == id) { other->player = -1; other->closing = true; }
+    c.room = room;
     c.player = id;
-    c.push(encode(Welcome{uint8_t(id), uint8_t(world_.propCount())}));
-    std::printf("Player %d joined, %d here\n", id + 1, world_.playerCount());
+    c.push(encode(Welcome{uint8_t(id), uint8_t(room->world.propCount())}));
+    // Codes stay out of the log: whoever reads it could otherwise walk in.
+    std::printf("Player %d joined a room, %d in it, %zu rooms\n", id + 1, room->world.playerCount(), rooms_.size());
     return true;
 }
 
@@ -180,7 +213,7 @@ void Server::relay(Connection& from, VoicePacket voice) {
     voice.player = uint8_t(from.player);
     const Bytes message = encode(voice);
     for (auto& c : connections_)
-        if (c.get() != &from && c->player >= 0 && !c->closing && c->unsent.size() < 16384) c->push(message);
+        if (c.get() != &from && c->room == from.room && c->player >= 0 && !c->closing && c->unsent.size() < 16384) c->push(message);
 }
 
 bool Server::readFrom(Connection& c) {
@@ -232,10 +265,31 @@ void Server::drop(Connection& c) {
     close(c.fd);
     c.fd = -1;
     if (c.player >= 0) {
-        world_.leave(c.player, now());
-        std::printf("Player %d left, %d here\n", c.player + 1, world_.playerCount());
+        c.room->world.leave(c.player, now());
+        std::printf("Player %d left, %d still in that room\n", c.player + 1, c.room->world.playerCount());
         c.player = -1;
     }
+    c.room.reset();
+}
+
+int Server::players() const {
+    int n = 0;
+    for (const auto& [code, room] : rooms_) n += room->world.playerCount();
+    return n;
+}
+
+// Returning to a room you already tried is always fine; only new codes count.
+bool Server::mayTry(const std::string& address, uint32_t code) {
+    const double t = now();
+    for (auto it = tries_.begin(); it != tries_.end();) {
+        while (!it->second.empty() && t - it->second.front().first > kCodeWindow) it->second.pop_front();
+        it = it->second.empty() ? tries_.erase(it) : std::next(it);
+    }
+    auto& recent = tries_[address];
+    for (const auto& [when, tried] : recent) if (tried == code) return true;
+    if (recent.size() >= kMaxCodes) return false;
+    recent.push_back({t, code});
+    return true;
 }
 
 void Server::run() {
@@ -244,7 +298,7 @@ void Server::run() {
         std::vector<pollfd> watch{{listener_, POLLIN, 0}};
         for (const auto& c : connections_) watch.push_back({c->fd, short(POLLIN | (c->unsent.empty() ? 0 : POLLOUT)), 0});
         // With nobody playing there is nothing to simulate, so mostly sleep.
-        const bool playing = world_.playerCount() > 0;
+        const bool playing = players() > 0;
         const double wait = playing ? std::max(0.0, stepped + double(kStep) - now()) : 1.0;
         poll(watch.data(), nfds_t(watch.size()), int(wait * 1000.0 + 0.999));
 
@@ -263,7 +317,8 @@ void Server::run() {
         if (t - stepped > 0.25) stepped = t - double(kStep);  // after a nap, do not try to catch up
         while (stepped + double(kStep) <= t) {
             stepped += double(kStep);
-            world_.step(kStep, stepped);
+            for (auto& [code, room] : rooms_)
+                if (room->world.playerCount() > 0) room->world.step(kStep, stepped);
         }
         const bool snapshot = t >= snapshotAt;
         if (snapshot) snapshotAt = std::max(snapshotAt + double(kSendInterval), t);
@@ -271,13 +326,15 @@ void Server::run() {
             if (c->fd < 0) continue;
             // If the last ones are still queued, this player's network is slow: skip, do not pile up.
             if (snapshot && c->player >= 0) {
-                if (c->unsent.size() < 8192) c->push(encode(world_.snapshotFor(c->player, stepped, c->needsEverything)));
+                if (c->unsent.size() < 8192) c->push(encode(c->room->world.snapshotFor(c->player, stepped, c->needsEverything)));
                 // Changes may have gone by while skipping, so the next one starts afresh.
                 c->needsEverything = c->unsent.size() >= 8192;
             }
             if (!flush(*c)) drop(*c);
         }
         std::erase_if(connections_, [](const auto& c) { return c->fd < 0; });
+        for (auto& [code, room] : rooms_) if (room->world.playerCount() > 0) room->emptySince = t;
+        std::erase_if(rooms_, [&](const auto& r) { return t - r.second->emptySince > kRoomLinger; });
         std::fflush(stdout);
     }
     for (auto& c : connections_) drop(*c);

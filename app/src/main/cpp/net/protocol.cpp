@@ -20,6 +20,7 @@ public:
     void pose(const Pose& p) { vec(p.position); quat(p.rotation); }
     void player(const PlayerNet& p) {
         u8(uint8_t((p.onGround ? 1 : 0) | (p.hands[0].tracked ? 2 : 0) | (p.hands[1].tracked ? 4 : 0)));
+        u8(p.seat);
         vec(p.feet); vec(p.velocity); pose(p.head);
         for (const HandNet& h : p.hands) if (h.tracked) { pose(h.pose); unit(h.grip); unit(h.trigger); }
     }
@@ -28,6 +29,13 @@ public:
         const bool moving = length(p.velocity) + length(p.spin) > 1e-4f;
         u8(moving);
         if (moving) { vec(p.velocity); vec(p.spin); }
+    }
+    void car(const VehicleNet& v) {
+        u16(uint16_t(int16_t(clampf(v.wheel, -8, 8) * 4000.0f)));
+        unit(v.throttle); unit(v.brake); unit(v.slip);
+        u16(uint16_t(clampf(v.rpm, 0, 9000)));
+        u8(uint8_t(v.gear + 1));
+        for (float s : v.spring) unit(s * 2.0f);
     }
     void sounds(const std::vector<WorldSound>& list) {
         u8(uint8_t(list.size()));
@@ -66,6 +74,8 @@ public:
         PlayerNet p;
         const uint8_t flags = u8();
         p.onGround = flags & 1;
+        p.seat = u8();
+        if (p.seat > 4) ok_ = false;
         p.feet = vec(); p.velocity = vec(); p.head = pose();
         for (int i = 0; i < 2; ++i) {
             p.hands[i].tracked = flags & (2 << i);
@@ -83,6 +93,16 @@ public:
         p.pose = pose();
         if (u8()) { p.velocity = vec(); p.spin = vec(); }
         return p;
+    }
+    VehicleNet car() {
+        VehicleNet v;
+        v.wheel = float(int16_t(u16())) / 4000.0f;
+        v.throttle = unit(); v.brake = unit(); v.slip = unit();
+        v.rpm = float(u16());
+        v.gear = int(u8()) - 1;
+        if (v.gear > 8) ok_ = false;
+        for (float& s : v.spring) s = unit() * 0.5f;
+        return v;
     }
     void sounds(std::vector<WorldSound>* list) {
         list->clear();
@@ -118,16 +138,18 @@ private:
 
 }  // namespace
 
-Bytes encode(const Hello& m) { Writer w(MessageType::Hello); w.u16(m.version); w.u64(m.token); return w.out; }
+Bytes encode(const Hello& m) { Writer w(MessageType::Hello); w.u16(m.version); w.u64(m.token); w.u32(m.room); return w.out; }
 Bytes encode(const Welcome& m) { Writer w(MessageType::Welcome); w.u8(m.yourId); w.u8(m.propCount); return w.out; }
 Bytes encode(const Reject& m) { Writer w(MessageType::Reject); w.u8(uint8_t(m.reason)); return w.out; }
 Bytes encode(const ClientState& m) {
     Writer w(MessageType::ClientState);
     w.u32(m.sequence);
+    w.u32(m.timeMs);
     w.player(m.me);
     w.u8(uint8_t(m.props.size()));
     for (const PropNet& p : m.props) w.prop(p);
     w.sounds(m.sounds);
+    w.car(m.jeep);
     return w.out;
 }
 Bytes encode(const Snapshot& m) {
@@ -139,6 +161,8 @@ Bytes encode(const Snapshot& m) {
     w.u8(uint8_t(m.props.size()));
     for (const PropNet& p : m.props) w.prop(p);
     w.sounds(m.sounds);
+    w.u8(m.yourSeat);
+    w.car(m.jeep);
     return w.out;
 }
 
@@ -149,17 +173,19 @@ Bytes encode(const VoicePacket& m) {
     return w.out;
 }
 
-bool decode(const Bytes& b, Hello* m) { Reader r(b, MessageType::Hello); m->version = r.u16(); m->token = r.u64(); return r.done(); }
+bool decode(const Bytes& b, Hello* m) { Reader r(b, MessageType::Hello); m->version = r.u16(); m->token = r.u64(); m->room = r.u32(); return r.done() && m->room < 1000000; }
 bool decode(const Bytes& b, Welcome* m) { Reader r(b, MessageType::Welcome); m->yourId = r.u8(); m->propCount = r.u8(); return r.done() && m->yourId < kMaxPlayers; }
 bool decode(const Bytes& b, Reject* m) { Reader r(b, MessageType::Reject); m->reason = RejectReason(r.u8()); return r.done(); }
 bool decode(const Bytes& b, ClientState* m) {
     Reader r(b, MessageType::ClientState);
     m->sequence = r.u32();
+    m->timeMs = r.u32();
     m->me = r.player();
     const int n = r.u8();
     m->props.clear();
     for (int i = 0; i < n && r.ok(); ++i) m->props.push_back(r.prop());
     r.sounds(&m->sounds);
+    m->jeep = r.car();
     return r.done();
 }
 bool decode(const Bytes& b, Snapshot* m) {
@@ -177,6 +203,8 @@ bool decode(const Bytes& b, Snapshot* m) {
     const int props = r.u8();
     for (int i = 0; i < props && r.ok(); ++i) m->props.push_back(r.prop());
     r.sounds(&m->sounds);
+    m->yourSeat = r.u8();
+    m->jeep = r.car();
     return r.done();
 }
 
@@ -195,7 +223,18 @@ Pose blend(const Pose& a, const Pose& b, float t) {
             normalize(Quat{mixf(p.x, q.x, t), mixf(p.y, q.y, t), mixf(p.z, q.z, t), mixf(p.w, q.w, t)})};
 }
 
+VehicleNet blend(const VehicleNet& a, const VehicleNet& b, float t) {
+    VehicleNet r = t < 0.5f ? a : b;
+    r.wheel = mixf(a.wheel, b.wheel, t);
+    r.throttle = mixf(a.throttle, b.throttle, t);
+    r.slip = mixf(a.slip, b.slip, t);
+    if (a.rpm > 0 && b.rpm > 0) r.rpm = mixf(a.rpm, b.rpm, t);
+    for (int i = 0; i < 4; ++i) r.spring[i] = mixf(a.spring[i], b.spring[i], t);
+    return r;
+}
+
 PlayerNet blend(const PlayerNet& a, const PlayerNet& b, float t) {
+    if (a.seat != b.seat) return b;  // got in or out: these are not the same space
     PlayerNet r = t < 0.5f ? a : b;
     r.feet = mix(a.feet, b.feet, t);
     r.velocity = mix(a.velocity, b.velocity, t);

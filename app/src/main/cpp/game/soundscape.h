@@ -19,6 +19,7 @@ public:
     void worldSound(const WorldSound& s);
     void notice(Sound sound);  // interface sounds
     void speaker(int id, Vec3 at);
+    void engine(EngineSound e);
 
 private:
     float blocked(Vec3 at) const;

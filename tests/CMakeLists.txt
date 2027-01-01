@@ -14,10 +14,13 @@ set(SRC ../app/src/main/cpp)
 find_package(Threads REQUIRED)
 add_library(vern_logic STATIC
     ${SRC}/audio/mixer.cpp ${SRC}/audio/synth.cpp ${SRC}/audio/voice_chat.cpp
-    ${SRC}/game/game.cpp ${SRC}/game/online.cpp ${SRC}/game/props.cpp ${SRC}/game/soundscape.cpp
+    ${SRC}/game/game.cpp ${SRC}/game/game_jeep.cpp ${SRC}/game/jeep.cpp ${SRC}/game/keypad.cpp ${SRC}/game/room_code.cpp ${SRC}/game/online.cpp ${SRC}/game/props.cpp ${SRC}/game/soundscape.cpp
     ${SRC}/net/net_client.cpp ${SRC}/net/plain_stream.cpp ${SRC}/net/protocol.cpp ${SRC}/net/server_world.cpp ${SRC}/net/websocket.cpp
     ${SRC}/render/text.cpp ${SRC}/physics/physics_world.cpp ${SRC}/player/avatar.cpp ${SRC}/player/player.cpp
     ${SRC}/world/scene.cpp)
+if(NOT MSVC)
+    target_compile_options(vern_logic PRIVATE -fno-rtti)  # as Jolt itself is built
+endif()
 target_link_libraries(vern_logic PUBLIC Jolt Opus::opus Threads::Threads)
 add_executable(test_core test_core.cpp)
 add_executable(test_game test_game.cpp)

@@ -30,6 +30,7 @@ public:
     PhysicsWorld& operator=(const PhysicsWorld&) = delete;
 
     void addSolids(const std::vector<Solid>& solids);  // call once, adds the ground too
+    void addGround(const std::vector<Vec3>& points, const std::vector<uint32_t>& triangles);  // hills
 
     BodyId addBox(Vec3 halfSize, Pose pose, float mass);
     BodyId addCylinder(float radius, float halfHeight, Pose pose, float mass);
@@ -48,6 +49,23 @@ public:
     void setMotion(BodyId id, bool held, bool gravity);
     // Puts a body somewhere at rest, without waking it if nothing changed.
     void place(BodyId id, Pose pose);
+
+    // Like place(), for something large that others see moving.
+    void placeMoving(BodyId id, Pose pose, Vec3 linear, Vec3 angular);
+
+    // A four-wheel-drive car with springs, tyres, an engine and a gearbox.
+    // setMotion(id, false, gravity) without gravity switches all that off, for while someone else drives it.
+    struct VehicleState {
+        float spring[4] = {};   // distance from the mount to the wheel's centre
+        float slip = 0;         // 0 rolling cleanly, 1 tyres sliding
+        float rpm = 0;
+        int gear = 0;           // -1 reverse, 0 between gears
+        float speed = 0;        // forward, metres per second
+        int wheelsDown = 0;
+    };
+    BodyId addJeep(Pose pose);
+    void drive(BodyId id, float throttle, float steer, float brake, float handbrake);  // throttle below 0 is reverse
+    VehicleState vehicle(BodyId id) const;
 
     // Another player's solid outline. Pushes loose objects, blocks walking.
     BodyId addOutline(Vec3 feet, float height);

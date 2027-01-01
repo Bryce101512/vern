@@ -317,6 +317,69 @@ constexpr Color kPavement{0.30f, 0.29f, 0.27f};
 constexpr Color kPaint{0.62f, 0.60f, 0.55f};
 constexpr Color kSteel{0.16f, 0.17f, 0.18f};
 
+// A 9 m wide road around the town that joins both ends of the cross street and
+// the main road, so there is somewhere to drive. A rectangle with round corners.
+constexpr float kLoopX = 130.0f, kLoopNorth = -41.0f, kLoopSouth = 130.0f, kLoopCorner = 40.0f, kLoopHalf = 4.5f;
+
+// Distance from the middle of the loop road; negative is inside the loop.
+float fromLoop(float x, float z) {
+    const float middle = (kLoopNorth + kLoopSouth) * 0.5f, half = (kLoopSouth - kLoopNorth) * 0.5f;
+    const float qx = std::fabs(x) - (kLoopX - kLoopCorner), qz = std::fabs(z - middle) - (half - kLoopCorner);
+    return std::hypot(std::max(qx, 0.0f), std::max(qz, 0.0f)) + std::min(std::max(qx, qz), 0.0f) - kLoopCorner;
+}
+
+void addLoopRoad(Builder& b) {
+    // Walk around the loop from one end of the cross street to the other.
+    std::vector<Vec3> at, out;  // centre line and the direction away from town
+    const auto straight = [&](Vec3 from, Vec3 to, Vec3 normal) {
+        const int n = int(std::ceil(length(to - from) / 4.0f));
+        for (int i = 0; i < n; ++i) { at.push_back(mix(from, to, float(i) / float(n))); out.push_back(normal); }
+    };
+    const auto corner = [&](Vec3 centre, float start) {
+        for (int i = 0; i < 20; ++i) {
+            const float a = start + 0.5f * kPi * float(i) / 20.0f;
+            const Vec3 d{std::cos(a), 0, std::sin(a)};
+            at.push_back(centre + d * kLoopCorner);
+            out.push_back(d);
+        }
+    };
+    const float x = kLoopX - kLoopCorner, n = kLoopNorth + kLoopCorner, s = kLoopSouth - kLoopCorner;
+    corner({x, 0, n}, -0.5f * kPi);
+    straight({kLoopX, 0, n}, {kLoopX, 0, s}, {1, 0, 0});
+    corner({x, 0, s}, 0);
+    straight({x, 0, kLoopSouth}, {-x, 0, kLoopSouth}, {0, 0, 1});
+    corner({-x, 0, s}, 0.5f * kPi);
+    straight({-kLoopX, 0, s}, {-kLoopX, 0, n}, {-1, 0, 0});
+    corner({-x, 0, n}, kPi);
+    at.push_back({-x, 0, kLoopNorth});
+    out.push_back({0, 0, -1});
+
+    const auto strip = [&](float from, float to, float y, int across, Color c, size_t first, size_t last) {
+        const uint32_t base = uint32_t(b.mesh.vertices.size()), row = uint32_t(across + 1);
+        for (size_t i = first; i <= last; ++i)
+            for (int k = 0; k <= across; ++k)
+                b.vertex(at[i] + out[i] * mixf(from, to, float(k) / float(across)) + Vec3{0, y, 0}, {0, 1, 0}, c, Material::Asphalt);
+        for (uint32_t i = 0; i < uint32_t(last - first); ++i)
+            for (uint32_t k = 0; k < uint32_t(across); ++k) {
+                const uint32_t a = base + i * row + k;
+                b.triangle(a, a + row, a + row + 1);
+                b.triangle(a, a + row + 1, a + 1);
+            }
+    };
+    strip(-kLoopHalf, kLoopHalf, 0.004f, 4, kAsphalt, 0, at.size() - 1);
+    for (float e : {-4.1f, 4.1f}) strip(e - 0.05f, e + 0.05f, 0.012f, 1, kPaint, 0, at.size() - 1);
+    for (size_t i = 2; i + 1 < at.size(); i += 2) strip(-0.07f, 0.07f, 0.012f, 1, kPaint, i, i + 1);
+    // The main road carries on south to meet it.
+    b.quad({-4.5f, 0.002f, kLoopSouth}, {9, 0, 0}, {0, 0, -60}, kAsphalt, Material::Asphalt, 2.5f);
+    for (float z = 120; z > 72; z -= 6) b.quad({-0.07f, 0.010f, z}, {0.14f, 0, 0}, {0, 0, -3}, kPaint, Material::Asphalt, 1.5f);
+    // Marker posts on the outside show the road's shape from a distance.
+    for (size_t i = 3; i < at.size(); i += 5) {
+        const Vec3 c = at[i] + out[i] * 5.6f;
+        b.box({c.x - 0.05f, 0, c.z - 0.05f}, {c.x + 0.05f, 0.95f, c.z + 0.05f}, {0.55f, 0.54f, 0.50f}, Material::Plain, {0.55f, 0.54f, 0.50f}, Material::Plain, 1.0f, true, false);
+        b.box({c.x - 0.055f, 0.72f, c.z - 0.055f}, {c.x + 0.055f, 0.84f, c.z + 0.055f}, {0.60f, 0.07f, 0.03f}, Material::Plain, {0.60f, 0.07f, 0.03f}, Material::Plain, 1.0f, false, false);
+    }
+}
+
 void addGround(Builder& b) {
     b.quad({-4.5f, 0, 70}, {9, 0, 0}, {0, 0, -140}, kAsphalt, Material::Asphalt, 0.5f);
     for (int side = -1; side <= 1; side += 2) {
@@ -343,30 +406,16 @@ void addGround(Builder& b) {
     for (float x = -4.0f; x < 3.9f; x += 1.0f)
         b.quad({x, 0.008f, -32.6f}, {0.5f, 0, 0}, {0, 0, -2.4f}, kPaint, Material::Asphalt, 0.6f);
 
+    addLoopRoad(b);
+
     // Open country and a ring of hills out to 900 m, to give a real horizon.
-    constexpr int kRings = 14, kSides = 72;
+    const CountryHills& hills = countryHills();
     const uint32_t base = uint32_t(b.mesh.vertices.size());
-    for (int j = 0; j <= kRings; ++j) {
-        const float t = float(j) / kRings;
-        const float r = 60.0f + 840.0f * t * t;
-        for (int i = 0; i <= kSides; ++i) {
-            const float a = 2.0f * kPi * float(i % kSides) / kSides;
-            const float ridge = 0.5f + 0.25f * std::sin(a * 3 + 1) + 0.15f * std::sin(a * 7 + 2) +
-                                0.10f * std::sin(a * 17);
-            const float h = -0.15f + 110.0f * ridge * std::pow(std::max(0.0f, t - 0.45f) / 0.55f, 1.6f);
-            const float shade = 0.8f + 0.4f * float(hash(uint32_t(j * 131 + i % kSides)) & 255) / 255.0f;
-            b.vertex({std::cos(a) * r, h, std::sin(a) * r}, {0, 1, 0},
-                     {0.060f * shade, 0.078f * shade, 0.032f * shade}, Material::Grass);
-        }
+    for (size_t i = 0; i < hills.points.size(); ++i) {
+        const float shade = 0.8f + 0.4f * float(hash(uint32_t(i)) & 255) / 255.0f;
+        b.vertex(hills.points[i], {0, 1, 0}, {0.060f * shade, 0.078f * shade, 0.032f * shade}, Material::Grass);
     }
-    for (int j = 0; j < kRings; ++j) {
-        for (int i = 0; i < kSides; ++i) {
-            const uint32_t a = base + uint32_t(j * (kSides + 1) + i), c = a + 1;
-            const uint32_t d = a + kSides + 1, e = d + 1;
-            b.triangle(a, c, e);
-            b.triangle(a, e, d);
-        }
-    }
+    for (uint32_t i : hills.triangles) b.mesh.indices.push_back(base + i);
 }
 
 void addBuilding(Builder& b, Vec3 lo, Vec3 size, Color wall, Random& rng) {
@@ -451,34 +500,14 @@ void addTable(Builder& b, Vec3 lo, Vec3 hi) {
     }
 }
 
-// Static stand-in for the Phase 4 jeep, at real-world size (4.3 x 1.9 m).
-void addParkedJeep(Builder& b, float x, float z) {
-    const Color body{0.115f, 0.120f, 0.065f}, dark{0.022f, 0.022f, 0.024f}, glass{0.03f, 0.04f, 0.045f};
-    b.box({x - 0.85f, 0.50f, z - 2.10f}, {x + 0.85f, 0.95f, z + 2.10f}, body, Material::Metal, 0.5f);
-    b.box({x - 0.78f, 0.95f, z - 2.00f}, {x + 0.78f, 1.14f, z - 0.75f}, body, Material::Metal, 0.5f);
-    b.box({x - 0.82f, 0.95f, z - 0.70f}, {x + 0.82f, 1.20f, z + 2.05f}, body, Material::Metal, 0.5f);
-    b.box({x - 0.76f, 1.20f, z - 0.62f}, {x + 0.76f, 1.68f, z + 1.95f}, glass, Material::Metal, 0.5f);
-    b.box({x - 0.80f, 1.68f, z - 0.68f}, {x + 0.80f, 1.76f, z + 2.02f}, body, Material::Metal, 0.5f);
-    for (int i = 0; i < 4; ++i) {
-        const float sx = i & 1 ? 1.0f : -1.0f, wz = z + (i & 2 ? 1.35f : -1.35f);
-        b.cylinder({x + sx * 0.68f, 0.40f, wz}, {x + sx * 0.95f, 0.40f, wz}, 0.40f, 0.40f, 20, dark, Material::Plain);
-        b.cylinder({x + sx * 0.90f, 0.40f, wz}, {x + sx * 0.97f, 0.40f, wz}, 0.20f, 0.18f, 12, kSteel, Material::Metal);
-        b.box({x + sx * 0.90f - 0.14f, 0.82f, wz - 0.52f}, {x + sx * 0.90f + 0.14f, 0.90f, wz + 0.52f}, body, Material::Metal, 0.5f);
-    }
-    b.cylinder({x, 1.05f, z + 2.10f}, {x, 1.05f, z + 2.32f}, 0.38f, 0.38f, 18, dark, Material::Plain);
-    for (int s = -1; s <= 1; s += 2)
-        b.cylinder({x + s * 0.60f, 0.80f, z - 2.10f}, {x + s * 0.60f, 0.80f, z - 2.14f}, 0.11f, 0.11f, 12,
-                   {0.5f, 0.5f, 0.46f}, Material::Plain);
-}
-
 void addCheckpoint(Builder& b) {
-    addBarrier(b, -2.9f, -17.0f, true);
-    addBarrier(b, 2.9f, -20.5f, true);
+    addBarrier(b, -3.3f, -17.0f, true);  // the lane between them is wide enough for the jeep
+    addBarrier(b, 3.4f, -20.5f, true);
     // Sandbag wall: rows of flattened bags, offset like bricks.
     Random rng{77};
     for (int row = 0; row < 5; ++row) {
-        for (int i = 0; i < 6 - (row & 1); ++i) {
-            const float bx = 1.35f + 0.58f * float(i) + (row & 1 ? 0.29f : 0.0f), y = 0.19f * float(row);
+        for (int i = 0; i < 4 - (row & 1); ++i) {
+            const float bx = 2.25f + 0.58f * float(i) + (row & 1 ? 0.29f : 0.0f), y = 0.19f * float(row);
             const float k = rng.range(0.85f, 1.1f);
             b.box({bx, y, -15.4f}, {bx + 0.55f, y + 0.18f, -15.05f},
                   {0.27f * k, 0.22f * k, 0.13f * k}, Material::Concrete, 0.3f);
@@ -488,6 +517,9 @@ void addCheckpoint(Builder& b) {
     b.cylinder({-4.3f, 0, -16.0f}, {-4.3f, 3.0f, -16.0f}, 0.05f, 0.05f, 8, kSteel, Material::Metal);
     b.box({-4.38f, 3.0f, -16.08f}, {-4.22f, 3.2f, -15.92f}, {1.0f, 0.16f, 0.03f}, Material::Emissive);
     addTable(b, kTableLo, kTableHi);
+    // Stand for the keypad, which the game draws.
+    b.cylinder({kKeypad.x, 0, kKeypad.z - 0.05f}, {kKeypad.x, kKeypad.y - 0.03f, kKeypad.z - 0.05f}, 0.035f, 0.030f, 10, kSteel, Material::Metal);
+    b.cylinder({kKeypad.x, 0, kKeypad.z - 0.05f}, {kKeypad.x, 0.03f, kKeypad.z - 0.05f}, 0.20f, 0.18f, 16, kSteel, Material::Metal);
     // Status board: the game writes on it.
     b.box({kBoard.x - 0.80f, kBoard.y - 0.42f, kBoard.z - 0.08f}, {kBoard.x + 0.80f, kBoard.y + 0.42f, kBoard.z}, {0.030f, 0.034f, 0.036f}, Material::Plain, 0.4f);
     for (int s = -1; s <= 1; s += 2)
@@ -497,9 +529,34 @@ void addCheckpoint(Builder& b) {
 
 }  // namespace
 
+const CountryHills& countryHills() {
+    static const CountryHills hills = [] {
+        CountryHills h;
+        constexpr int kRings = 18, kSides = 72;
+        for (int j = 0; j <= kRings; ++j) {
+            const float t = float(j) / kRings;
+            const float r = 60.0f + 840.0f * t * t;
+            for (int i = 0; i <= kSides; ++i) {
+                const float a = 2.0f * kPi * float(i % kSides) / kSides;
+                const float ridge = 0.5f + 0.25f * std::sin(a * 3 + 1) + 0.15f * std::sin(a * 7 + 2) + 0.10f * std::sin(a * 17);
+                h.points.push_back({std::cos(a) * r, -0.02f + 110.0f * ridge * std::pow(std::max(0.0f, t - 0.45f) / 0.55f, 1.6f), std::sin(a) * r});
+            }
+        }
+        for (uint32_t j = 0; j < kRings; ++j)
+            for (uint32_t i = 0; i < kSides; ++i) {
+                const uint32_t a = j * (kSides + 1) + i, d = a + kSides + 1;
+                h.triangles.insert(h.triangles.end(), {a, a + 1, d + 1, a, d + 1, d});
+            }
+        return h;
+    }();
+    return hills;
+}
+
 Vec3 sunDirection() { return normalize(Vec3{0.52f, 0.60f, 0.42f}); }
 
 Surface surfaceAt(Vec3 p) {
+    if (std::fabs(p.x) > 95.0f || std::fabs(p.z) > 75.0f)  // out of town: the loop road, or open country
+        return std::fabs(fromLoop(p.x, p.z)) < kLoopHalf || (std::fabs(p.x) < 4.5f && p.z > 0 && p.z < kLoopSouth) ? Surface::Asphalt : Surface::Grass;
     if (p.y > 0.08f) return Surface::Concrete;  // pavements, roofs, barriers
     const bool mainRoad = std::fabs(p.x) < 4.5f && std::fabs(p.z) < 70.0f;
     const bool crossRoad = p.z > -46.0f && p.z < -36.0f && std::fabs(p.x) < 90.0f;
@@ -534,6 +591,12 @@ SceneMesh buildRavenCityBlock(bool bakeLight) {
         b.box({x, 0, z}, {x + w, h, z + d}, walls[i % 6], Material::Facade, {0.1f, 0.1f, 0.1f},
               Material::Concrete, 50.0f, false);
     }
+    // Trees along the loop road, well clear of it.
+    for (int i = 0; i < 22; ++i) {
+        const float side = i & 1 ? 1.0f : -1.0f;
+        const float x = i < 14 ? side * rng.range(139, 158) : rng.range(-110, 110), z = i < 14 ? -20.0f + 10.0f * float(i) : rng.range(139, 155);
+        addTree(b, x, z, rng.range(7, 11), 300u + uint32_t(i));
+    }
 
     for (float z = 24; z > -70; z -= 18) {
         if (z < -34 && z > -48) continue;
@@ -550,7 +613,6 @@ SceneMesh buildRavenCityBlock(bool bakeLight) {
         b.mesh.trees.push_back({t[0], t[2] * 0.7f, t[1]});
     }
 
-    addParkedJeep(b, 3.05f, -8.2f);
     addCheckpoint(b);
     if (bakeLight) b.bakeLight();
     return std::move(b.mesh);

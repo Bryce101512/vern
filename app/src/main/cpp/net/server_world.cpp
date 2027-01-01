@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "../game/jeep.h"
 #include "../game/props.h"
 
 namespace vern {
@@ -11,17 +12,29 @@ namespace {
 constexpr double kKeepPlace = 30.0;      // seconds a dropped player's number is reserved
 constexpr double kTidyAfter = 60.0;      // an empty room is reset after this long
 constexpr float kMaxPlayerSpeed = 12.0f; // faster than any legitimate movement
-constexpr float kMaxPropSpeed = 22.0f;
+constexpr float kMaxPropSpeed = 22.0f, kMaxCarSpeed = 50.0f;
 
 Vec3 limit(Vec3 v, float most) {
     const float l = length(v);
     return l > most ? v * (most / l) : v;
 }
 
+Pose after(Pose p, Vec3 velocity, Vec3 spin, float seconds) {
+    p.position = p.position + velocity * seconds;
+    const float turn = length(spin) * seconds;
+    if (turn > 1e-4f) {
+        const Vec3 axis = spin * (std::sin(turn * 0.5f) / length(spin));
+        p.rotation = normalize(Quat{axis.x, axis.y, axis.z, std::cos(turn * 0.5f)} * p.rotation);
+    }
+    return p;
+}
+
 }  // namespace
 
 ServerWorld::ServerWorld() {
-    physics_.addSolids(buildRavenCityBlock(false).solids);
+    static const std::vector<Solid> solids = buildRavenCityBlock(false).solids;  // the same for every room
+    physics_.addSolids(solids);
+    physics_.addGround(countryHills().points, countryHills().triangles);
     for (const PropSpec& spec : ravenCityProps()) {
         Prop p;
         p.home = spec.home;
@@ -68,6 +81,12 @@ void ServerWorld::leave(int id, double now) {
 void ServerWorld::release(Prop& prop) {
     prop.owner = kNobody;
     prop.claim = Claim::None;
+    if (&prop == &props_[kJeep]) {  // nobody at the wheel: roll to a stop and stay there
+        physics_.drive(prop.body, 0, 0, 0.35f, 1);
+        const float wheel = jeep_.wheel;
+        jeep_ = VehicleNet{};
+        jeep_.wheel = wheel;
+    }
     physics_.setMotion(prop.body, false, true);  // also wakes it, so the change is sent
 }
 
@@ -75,38 +94,76 @@ bool ServerWorld::mayClaim(int id, const Prop& prop, const PropNet& wanted) cons
     const PlayerNet& me = players_[id].state;
     const Vec3 at = physics_.pose(prop.body).position;
     if (length(wanted.pose.position - at) > 4.0f) return false;
+    if (&prop == &props_[kJeep]) return wanted.claim == Claim::Hold && me.seat == uint8_t(Seat::Driver);
     if (wanted.claim == Claim::Hold) {
         if (prop.owner != kNobody && prop.claim == Claim::Hold) return false;  // already in someone's hand
+        const Pose car = me.seat ? physics_.pose(props_[kJeep].body) : Pose{};
+        const float reach = me.seat ? 6.0f : 1.2f;  // the car may have moved on since
         for (const HandNet& h : me.hands)
-            if (h.tracked && length(h.pose.position - wanted.pose.position) < 1.2f) return true;
+            if (h.tracked && length((car * h.pose).position - wanted.pose.position) < reach) return true;
         return false;
     }
     if (prop.owner != kNobody) return false;
     if (length(me.feet - wanted.pose.position) < 3.5f) return true;
     for (const Prop& other : props_)  // knocked over by something this player threw
-        if (other.owner == id && length(physics_.pose(other.body).position - wanted.pose.position) < 2.0f) return true;
+        if (other.owner == id && length(physics_.pose(other.body).position - wanted.pose.position) < (&other == &props_[kJeep] ? 4.5f : 2.0f)) return true;
     return false;
 }
 
-void ServerWorld::applyOwner(Prop& prop, const PropNet& s, double now) {
-    const float allowed = 1.0f + kMaxPropSpeed * float(std::min(now - prop.heardAt, 1.0));
+void ServerWorld::applyOwner(Prop& prop, PropNet s, double now, float late) {
+    // Messages arrive unevenly. At driving speed even 30 ms is a third of a
+    // metre, which a passenger would feel, so move the car to where it is by now.
+    if (&prop == &props_[kJeep]) s.pose = after(s.pose, s.velocity, s.spin, late);
+    const float top = &prop == &props_[kJeep] ? kMaxCarSpeed : kMaxPropSpeed;
+    const float allowed = 1.0f + top * float(std::min(now - prop.heardAt, 1.0));
     if (length(s.pose.position - physics_.pose(prop.body).position) > std::max(allowed, 4.0f)) return;
     prop.heardAt = now;
-    physics_.setMotion(prop.body, s.claim == Claim::Hold, s.claim != Claim::Hold);
+    prop.heard = s;
+    const bool car = &prop == &props_[kJeep];  // its driver works out the springs and tyres
+    physics_.setMotion(prop.body, !car && s.claim == Claim::Hold, !car && s.claim != Claim::Hold);
     physics_.teleport(prop.body, s.pose);
-    physics_.setVelocity(prop.body, limit(s.velocity, kMaxPropSpeed), limit(s.spin, 30.0f));
+    physics_.setVelocity(prop.body, limit(s.velocity, top), limit(s.spin, 30.0f));
 }
 
 // ----------------------------------------------------------------- players
+
+// In the car every position is relative to it, so there is little to get wrong.
+void ServerWorld::receiveSeated(int id, const PlayerNet& s, double now) {
+    Player& p = players_[id];
+    const Vec3 eyes = seatEyes(Seat(s.seat));
+    if (!p.placed || length(s.head.position - eyes) > 1.5f) return;
+    if (!p.state.seat && length(p.state.feet - physics_.pose(props_[kJeep].body).position) > 6.0f) return;  // too far away to get in
+    p.state = s;
+    for (HandNet& h : p.state.hands)
+        if (length(h.pose.position - s.head.position) > 1.8f) h.tracked = false;
+    p.movedAt = now;
+    if (p.outline != kNoBody) physics_.removeBody(p.outline);
+    p.outline = kNoBody;
+}
 
 void ServerWorld::receive(int id, const ClientState& in, double now) {
     Player& p = players_[id];
     if (!p.connected) return;
     p.sequence = in.sequence;
+    // The quickest message shows the true clock difference; any extra is delay.
+    const double difference = now - in.timeMs * 0.001;
+    p.clock = p.clock > 1e17 ? difference : std::min(p.clock + 0.0002, difference);
+    const float late = float(std::clamp(difference - p.clock, 0.0, 0.25));
 
     // Movement is run by the headset so it feels instant. The server checks it.
     PlayerNet s = in.me;
-    const bool sane = std::fabs(s.feet.x) < 400 && std::fabs(s.feet.z) < 400 && s.feet.y > -5 && s.feet.y < 200 &&
+    const bool wasSeated = p.state.seat != 0;
+    for (int i = 0; i < kMaxPlayers; ++i)  // one person per seat, first come first served
+        if (i != id && s.seat && players_[i].connected && players_[i].state.seat == s.seat) s = p.state;
+    if (s.seat) {
+        receiveSeated(id, s, now);
+    } else if (wasSeated) {  // stepped out next to the car
+        const Vec3 car = physics_.pose(props_[kJeep].body).position;
+        if (length(s.feet - car) > 8.0f) s.feet = s.head.position = car + Vec3{2, 0, 0};
+        p.state.feet = s.feet;
+    }
+    if (!s.seat) {
+    const bool sane = std::fabs(s.feet.x) < 720 && std::fabs(s.feet.z) < 720 && s.feet.y > -5 && s.feet.y < 200 &&
                       length(flat(s.head.position - s.feet)) < 2.5f && std::fabs(s.head.position.y - s.feet.y) < 3.0f;
     const float reach = 1.5f + kMaxPlayerSpeed * float(now - p.movedAt);
     if (sane && (!p.placed || length(s.feet - p.state.feet) < reach)) {
@@ -115,15 +172,17 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
         s.velocity = limit(s.velocity, kMaxPlayerSpeed);
         p.state = s;
         p.movedAt = now;
-        if (!p.placed) p.outline = physics_.addOutline(s.feet, 1.7f);
+        if (p.outline == kNoBody) p.outline = physics_.addOutline(s.feet, 1.7f);
         p.placed = true;
+    }
     }
     if (!p.placed) return;
 
     int allowance = 8;
     for (WorldSound sound : in.sounds) {
         if (allowance-- == 0) break;
-        if (length(sound.position - p.state.feet) > 60.0f) continue;
+        const Vec3 from = p.state.seat ? physics_.pose(props_[kJeep].body).position : p.state.feet;
+        if (length(sound.position - from) > 60.0f) continue;
         for (int i = 0; i < kMaxPlayers; ++i)
             if (i != id && players_[i].connected && players_[i].toHear.size() < 24) players_[i].toHear.push_back(sound);
     }
@@ -139,7 +198,8 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
             prop.heardAt = now;
         }
         prop.claim = n.claim;
-        applyOwner(prop, n, now);
+        applyOwner(prop, n, now, late);
+        if (n.id == kJeep) jeep_ = in.jeep;
         if (n.claim == Claim::None) release(prop);
     }
     for (size_t i = 0; i < props_.size(); ++i)
@@ -148,7 +208,7 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
 
 void ServerWorld::step(float dt, double now) {
     for (Player& p : players_)
-        if (p.connected && p.placed)
+        if (p.connected && p.outline != kNoBody)
             physics_.moveOutline(p.outline, p.state.feet, p.state.head.position.y - p.state.feet.y + 0.12f, dt);
     physics_.step(dt);
     physics_.takeImpacts();  // sounds are made by the headsets
@@ -170,6 +230,12 @@ Snapshot ServerWorld::snapshotFor(int id, double now, bool everything) {
     for (int i = 0; i < kMaxPlayers; ++i)
         if (i != id && players_[i].connected && players_[i].placed) s.players.push_back({uint8_t(i), players_[i].state});
     s.sounds = std::exchange(players_[id].toHear, {});
+    s.yourSeat = players_[id].state.seat;
+    s.jeep = jeep_;
+    if (props_[kJeep].owner == kNobody) {
+        const PhysicsWorld::VehicleState car = physics_.vehicle(props_[kJeep].body);
+        std::copy(std::begin(car.spring), std::end(car.spring), std::begin(s.jeep.spring));
+    }
     for (size_t i = 0; i < props_.size(); ++i) {
         // Keep mentioning things for a moment after they stop, so the last word is where they rest.
         if (!everything && now - props_[i].changedAt > 0.25) continue;
@@ -182,6 +248,10 @@ Snapshot ServerWorld::snapshotFor(int id, double now, bool everything) {
             n.velocity = physics_.velocity(props_[i].body);
             n.spin = physics_.spin(props_[i].body);
         }
+        // Physics runs in steps, so its answer is up to one step old. For a car being
+        // driven, work out exactly where it is at the time written on this message.
+        if (i == kJeep && n.owner != kNobody && now - props_[i].heardAt < 0.25)
+            n.pose = after(props_[i].heard.pose, props_[i].heard.velocity, props_[i].heard.spin, float(now - props_[i].heardAt));
         s.props.push_back(n);
     }
     return s;

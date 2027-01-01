@@ -55,31 +55,41 @@ HandAxes handAxes(Pose pose, int side) {
 
 Vec3 wristOf(Pose pose, int side) { return handAxes(pose, side).at(-0.062f, 0.0f, -0.026f); }
 
+struct Finger { float across, start, bones[3], radius; };
+constexpr Finger kFingers[4] = {{0.0315f, 0.036f, {0.043f, 0.026f, 0.021f}, 0.0098f},
+                                   {0.0105f, 0.040f, {0.047f, 0.030f, 0.022f}, 0.0100f},
+                                   {-0.0105f, 0.037f, {0.043f, 0.028f, 0.021f}, 0.0095f},
+                                   {-0.0300f, 0.030f, {0.034f, 0.021f, 0.018f}, 0.0085f}};
+constexpr float kRelaxed[3] = {0.22f, 0.32f, 0.20f}, kClosed[3] = {1.25f, 1.55f, 0.85f};
+
+float curlOf(int finger, float grip, float trigger) { return finger == 0 ? std::max(trigger, grip * 0.35f) : grip; }
+
+// Calls visit(bone, from, to) for each of a finger's three bones.
+template <typename Visit>
+void walkFinger(const HandAxes& h, int i, float curl, Visit visit) {
+    const Finger& f = kFingers[i];
+    Vec3 joint = h.at(f.start, f.across, -0.026f);
+    const Vec3 spread = h.thumb * (f.across * 1.6f * (1 - curl));  // fingers fan out when open
+    float angle = 0;
+    for (int b = 0; b < 3; ++b) {
+        angle += mixf(kRelaxed[b], kClosed[b], curl);
+        const Vec3 next = joint + normalize(h.fingers * std::cos(angle) + h.palm * std::sin(angle) + spread) * f.bones[b];
+        visit(b, joint, next);
+        joint = next;
+    }
+}
+
 void drawHand(const HandAxes& h, float grip, float trigger, DrawList& out) {
     // Palm, and a plate over the back of the glove.
     out.add(Shape::RoundedBox, h.at(-0.010f, 0.002f, -0.027f), h.thumb * 0.043f, h.fingers * 0.052f, h.palm * 0.0165f, kGlove);
     out.add(Shape::RoundedBox, h.at(-0.002f, 0.000f, -0.040f), h.thumb * 0.034f, h.fingers * 0.034f, h.palm * 0.0065f, kGloveBack);
 
-    struct Finger { float across, start, bones[3], radius; };
-    constexpr Finger fingers[4] = {{0.0315f, 0.036f, {0.043f, 0.026f, 0.021f}, 0.0098f},
-                                   {0.0105f, 0.040f, {0.047f, 0.030f, 0.022f}, 0.0100f},
-                                   {-0.0105f, 0.037f, {0.043f, 0.028f, 0.021f}, 0.0095f},
-                                   {-0.0300f, 0.030f, {0.034f, 0.021f, 0.018f}, 0.0085f}};
-    constexpr float relaxed[3] = {0.22f, 0.32f, 0.20f}, closed[3] = {1.25f, 1.55f, 0.85f};
     for (int i = 0; i < 4; ++i) {
-        const Finger& f = fingers[i];
-        const float curl = i == 0 ? std::max(trigger, grip * 0.35f) : grip;
-        Vec3 joint = h.at(f.start, f.across, -0.026f);
-        const Vec3 spread = h.thumb * (f.across * 1.6f * (1 - curl));  // fingers fan out when open
-        float angle = 0;
-        for (int b = 0; b < 3; ++b) {
-            angle += mixf(relaxed[b], closed[b], curl);
-            const Vec3 dir = normalize(h.fingers * std::cos(angle) + h.palm * std::sin(angle) + spread);
-            const Vec3 next = joint + dir * f.bones[b];
-            out.limb(joint, next, f.radius * (1 - 0.08f * b), f.radius * (0.94f - 0.08f * b), kGlove, b == 0, true);
-            if (b == 0) out.ball(joint - h.palm * 0.003f, f.radius * 1.15f, kGloveBack);  // knuckle
-            joint = next;
-        }
+        const float radius = kFingers[i].radius;
+        walkFinger(h, i, curlOf(i, grip, trigger), [&](int b, Vec3 from, Vec3 to) {
+            out.limb(from, to, radius * (1 - 0.08f * b), radius * (0.94f - 0.08f * b), kGlove, b == 0, true);
+            if (b == 0) out.ball(from - h.palm * 0.003f, radius * 1.15f, kGloveBack);  // knuckle
+        });
     }
     // The thumb folds across the fist.
     Vec3 joint = h.at(-0.030f, 0.034f, -0.016f);
@@ -96,8 +106,16 @@ void drawHand(const HandAxes& h, float grip, float trigger, DrawList& out) {
 
 }  // namespace
 
+Vec3 indexFingertip(Pose hand, int side, float grip, float trigger) {
+    Vec3 tip;
+    walkFinger(handAxes(hand, side), 0, curlOf(0, grip, trigger), [&](int, Vec3, Vec3 to) { tip = to; });
+    return tip;
+}
+
 void Avatar::update(const AvatarInput& in, float dt) {
     const float headYaw = yawOf(in.head.rotation);
+    if (in.seated != wasSeated_) started_ = false;  // in and out of the car is a jump, not a stride
+    wasSeated_ = in.seated;
     if (!started_) yaw_ = headYaw;
     // The chest trails the head, and hurries once the neck is twisted far.
     const float twist = angleDelta(yaw_, headYaw);
@@ -106,6 +124,20 @@ void Avatar::update(const AvatarInput& in, float dt) {
     const Vec3 fwd = forwardOf(yaw_);
     const float eyes = in.head.position.y - in.groundY;
     prone_ = smooth01((1.05f - eyes) / 0.60f);
+    if (in.seated) {
+        prone_ = 0;
+        yaw_ = clampf(angleDelta(0, headYaw), -0.5f, 0.5f);  // the belt keeps the body roughly forward
+        neck_ = in.head.position + rotate(in.head.rotation, {0, -0.06f, 0.10f}) + Vec3{0, -0.12f, in.showHead ? 0.02f : 0.075f};
+        pelvis_ = in.cushion + Vec3{0, 0.10f, 0.06f};
+        spine_ = normalize(pelvis_ - neck_);
+        for (int i = 0; i < 2; ++i) {
+            const float side = i == 0 ? -1.0f : 1.0f;
+            foot_[i] = {in.cushion.x + side * (in.driving && i == 1 ? 0.08f : 0.13f), in.groundY, in.cushion.z - (in.driving && i == 1 ? 0.72f : 0.62f)};
+        }
+        stepping_ = -1;
+        started_ = true;
+        return;
+    }
 
     neck_ = in.head.position + rotate(in.head.rotation, {0, -0.06f, 0.10f}) + Vec3{0, -0.12f, 0} - fwd * (in.showHead ? 0.02f : 0.075f);  // further back for yourself, so you can see past your chest
     spine_ = normalize(mix(Vec3{0, -1, 0} - fwd * 0.07f, fwd * -1.0f + Vec3{0, -0.12f, 0}, prone_));
@@ -214,7 +246,7 @@ void Avatar::draw(const AvatarInput& in, DrawList& out) const {
         const float side = i == 0 ? -1.0f : 1.0f;
         const Vec3 hip = pelvis_ + right * (side * 0.090f) - up * 0.02f;
         const Vec3 ankle = foot_[i] + Vec3{0, kAnkle, 0} - fwd * 0.03f;
-        const Vec3 knee = bendJoint(hip, ankle, kThigh, kShin, fwd * mixf(1.0f, -0.05f, prone_) + right * (side * 0.18f) + Vec3{0, prone_ * 0.3f, 0});
+        const Vec3 knee = bendJoint(hip, ankle, kThigh, kShin, fwd * mixf(1.0f, -0.05f, prone_) + right * (side * 0.18f) + Vec3{0, in.seated ? 2.0f : prone_ * 0.3f, 0});
         out.limb(hip, knee, 0.088f, 0.060f, u.trousers);
         out.limb(knee, ankle, 0.060f, 0.046f, u.trousers);
         out.ball(knee + normalize(knee - mix(hip, ankle, 0.5f)) * 0.014f, 0.062f, kPad);

@@ -37,7 +37,7 @@ void android_main(android_app* app) {
     VLOGI("VERN starting");
 
     vern::XrApp xr;
-    bool ok = xr.init(app->activity->vm, app->activity->clazz);
+    bool ok = xr.init(app->activity->vm, app->activity->clazz, app->activity->internalDataPath);
     if (!ok) VLOGE("Start-up failed. The first error above is the cause.");
 
     while (ok && !app->destroyRequested && !xr.shouldQuit()) {

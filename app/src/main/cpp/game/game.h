@@ -7,6 +7,9 @@
 #include "../player/player.h"
 #include "../render/draw_list.h"
 #include "../audio/voice_chat.h"
+#include "room_code.h"
+#include "jeep.h"
+#include "keypad.h"
 #include "online.h"
 #include "props.h"
 #include "soundscape.h"
@@ -26,9 +29,12 @@ public:
     const DrawList& drawList() const { return draw_; }
     const PhysicsWorld& physics() const { return physics_; }
     Online& online() { return online_; }
+    float keyBuzz(int hand) const { return keyBuzz_[hand]; }  // vibration from the keypad this frame
     bool hears(int player) const { return voice_ && voice_->isTalking(player); }
     Pose propPose(size_t i) const { return online_.propPose(i); }
     BodyId propBody(size_t i) const { return props_[i].body; }
+    std::function<void(uint32_t)> onRoomChanged;  // so the app can remember it
+    VehicleNet jeepLook() const { return online_.jeep(); }
     bool showOwnHead = false;  // used by tests to picture the body from outside
 
 private:
@@ -43,7 +49,15 @@ private:
     void drawProp(size_t index);
     void playSounds(const PlayerInput& input, float dt);
     void drawBoard();
+    void useKeypad(float dt);
     void drawOthers(float dt);
+    // game_jeep.cpp
+    Pose carSoon(float dt) const;
+    void seatsTaken(bool taken[kSeats + 1]) const;
+    void useJeep(const PlayerInput& input, float dt);
+    void rideJeep(const PlayerInput& input);
+    void getOut(const PlayerInput& input);
+    void drawJeep(float dt);
     float sunAt(Vec3 point) const;
 
     PhysicsWorld physics_;
@@ -54,6 +68,15 @@ private:
     Mixer* mixer_ = nullptr;
     std::unique_ptr<VoiceChat> voice_;
     bool muteWasDown_ = false;
+    Link* link_ = nullptr;
+    Jeep jeep_;
+    bool exitWasDown_ = false, shiftWasDown_ = false, wasSqueezing_[2] = {};
+    float flipped_ = 0;        // seconds the jeep has been lying on its side
+    float jeepSun_ = 1, sincePlacard_ = 99;
+    Keypad keypad_;
+    std::string typed_;        // room code so far
+    float sinceTyped_ = 0;
+    float keyBuzz_[2] = {};
     float talk_ = 0;
     size_t playersBefore_ = 0;
     DrawList draw_;

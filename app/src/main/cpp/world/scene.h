@@ -53,12 +53,22 @@ struct SceneMesh {
     std::vector<Vec3> trees;    // middle of each crown, for the sound of leaves
 };
 
+// Open country around the town, as triangles. Drawn and driven on.
+struct CountryHills {
+    std::vector<Vec3> points;
+    std::vector<uint32_t> triangles;
+};
+const CountryHills& countryHills();
+
 // The table near the starting point. Loose objects are placed on it by the game.
 inline constexpr Vec3 kTableLo{-2.35f, 0.0f, -2.55f};
 inline constexpr Vec3 kTableHi{-0.95f, 0.80f, -1.95f};
 
 // Middle of the front of the status board. It faces +Z, toward the players.
 inline constexpr Vec3 kBoard{1.95f, 1.55f, -3.4f};
+
+// Middle of the keypad's face, in front of the board at elbow height.
+inline constexpr Vec3 kKeypad{1.95f, 1.06f, -2.95f};
 
 // Direction FROM the ground TOWARD the sun.
 Vec3 sunDirection();

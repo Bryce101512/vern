@@ -19,8 +19,8 @@ uint64_t randomNumber() {
 
 }  // namespace
 
-NetClient::NetClient(MakeStream makeStream, std::string host, int port)
-    : makeStream_(std::move(makeStream)), host_(std::move(host)), port_(port), token_(randomNumber() | 1) {
+NetClient::NetClient(MakeStream makeStream, std::string host, int port, uint32_t room)
+    : makeStream_(std::move(makeStream)), host_(std::move(host)), port_(port), token_(randomNumber() | 1), room_(room) {
     thread_ = std::thread([this] { run(); });
 }
 
@@ -39,6 +39,15 @@ void NetClient::setActive(bool active) {
     if (active_ == active) return;
     active_ = active;
     if (!active && stream_) stream_->close();
+    wake_.notify_all();
+}
+
+void NetClient::setRoom(uint32_t code) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (room_ == code && status_ == LinkStatus::Online) return;
+    room_ = code;
+    moved_ = true;  // skips the usual pause before reconnecting
+    if (stream_) stream_->close();
     wake_.notify_all();
 }
 
@@ -72,13 +81,18 @@ void NetClient::run() {
             wake_.wait(lock, [&] { return quit_ || active_; });
             if (quit_) return;
         }
-        if (status_ != LinkStatus::UpdateNeeded && status_ != LinkStatus::Full)
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (moved_) { failures = 0; setStatus(LinkStatus::Connecting); }
+            moved_ = false;
+        }
+        if (status_ != LinkStatus::UpdateNeeded && status_ != LinkStatus::Full && status_ != LinkStatus::TooMany)
             setStatus(failures == 0 ? LinkStatus::Connecting : LinkStatus::Waking);
 
         std::unique_ptr<Stream> stream = makeStream_();
         {
             std::lock_guard<std::mutex> lock(mutex_);
-            if (quit_ || !active_) continue;
+            if (quit_ || !active_ || moved_) continue;
             stream_ = stream.get();
         }
         const bool played = session(*stream);
@@ -92,10 +106,10 @@ void NetClient::run() {
         if (played) setStatus(LinkStatus::Connecting);
 
         // Wait a little longer after each failure, but never more than eight seconds.
-        const int seconds = status_ == LinkStatus::UpdateNeeded ? 30 : std::min(1 + failures * 2, 8);
+        const int seconds = status_ == LinkStatus::UpdateNeeded || status_ == LinkStatus::TooMany ? 30 : std::min(1 + failures * 2, 8);
         std::unique_lock<std::mutex> lock(mutex_);
         const bool before = active_;
-        wake_.wait_for(lock, std::chrono::seconds(seconds), [&] { return quit_ || active_ != before; });
+        wake_.wait_for(lock, std::chrono::seconds(seconds), [&] { return quit_ || moved_ || active_ != before; });
     }
 }
 
@@ -131,7 +145,7 @@ bool NetClient::session(Stream& stream) {
     {
         std::lock_guard<std::mutex> lock(mutex_);
         outgoing_.clear();
-        outgoing_.push_back(encode(Hello{kProtocolVersion, token_}));
+        outgoing_.push_back(encode(Hello{kProtocolVersion, token_, room_}));
         writing_ = true;
     }
     std::thread writer([&] { writeLoop(&stream); });
@@ -145,7 +159,9 @@ bool NetClient::session(Stream& stream) {
             if (op != ws::Op::Binary || message.empty()) continue;  // the server judges us by our messages, not pongs
             Reject reject;
             if (decode(message, &reject)) {
-                setStatus(reject.reason == RejectReason::Version ? LinkStatus::UpdateNeeded : LinkStatus::Full);
+                setStatus(reject.reason == RejectReason::Version   ? LinkStatus::UpdateNeeded
+                          : reject.reason == RejectReason::TooMany ? LinkStatus::TooMany
+                                                                   : LinkStatus::Full);
                 VLOGW("Turned away by the server: %d", int(reject.reason));
                 open = false;
                 break;

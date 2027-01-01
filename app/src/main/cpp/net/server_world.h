@@ -31,6 +31,7 @@ private:
         uint64_t token = 0;
         double keepUntil = 0, movedAt = 0;
         uint32_t sequence = 0;
+        double clock = 1e18;      // server time minus this player's clock
         PlayerNet state;
         BodyId outline = kNoBody;
         std::vector<WorldSound> toHear;
@@ -41,17 +42,20 @@ private:
         uint8_t owner = kNobody;
         Claim claim = Claim::None;
         double heardAt = 0, changedAt = 0;
+        PropNet heard;  // what its owner last said
     };
 
     bool mayClaim(int id, const Prop& prop, const PropNet& wanted) const;
-    void applyOwner(Prop& prop, const PropNet& state, double now);
+    void applyOwner(Prop& prop, PropNet s, double now, float late);
     void release(Prop& prop);
+    void receiveSeated(int id, const PlayerNet& state, double now);
 
     PhysicsWorld physics_;
     Player players_[kMaxPlayers];
     std::vector<Prop> props_;
     double emptySince_ = 0;
     bool tidy_ = true;
+    VehicleNet jeep_;  // as last reported by its driver
 };
 
 }  // namespace vern

@@ -23,6 +23,8 @@ Recipe recipeFor(WorldSoundKind kind) {
         case WorldSoundKind::HitCan: return {Sound::HitCan, 1.1f, 0.08f};
         case WorldSoundKind::HitBottle: return {Sound::HitBottle, 1.1f, 0.06f};
         case WorldSoundKind::HitBall: return {Sound::HitBall, 1.2f, 0.06f};
+        case WorldSoundKind::Crash: return {Sound::Crash, 2.6f, 0.08f};
+        case WorldSoundKind::Door: return {Sound::Door, 0.9f, 0.05f};
     }
     return {Sound::Grab, 0.5f, 0.1f};
 }
@@ -127,6 +129,12 @@ void Soundscape::speaker(int id, Vec3 at) {
     if (!mixer_ || id < 0 || id >= kMaxSpeakers) return;
     speakerBlocked_[id] += (blocked(at) - speakerBlocked_[id]) * 0.12f;
     mixer_->setSpeaker(id, at, speakerBlocked_[id]);
+}
+
+void Soundscape::engine(EngineSound e) {
+    if (!mixer_) return;
+    e.blocked = blocked(e.position);
+    mixer_->setEngine(e);
 }
 
 }  // namespace vern

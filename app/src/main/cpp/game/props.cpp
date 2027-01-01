@@ -19,6 +19,7 @@ const std::vector<PropSpec>& ravenCityProps() {
             at(PropKind::Crate, {-2.35f, 0.25f, -4.35f}, -0.15f),
             at(PropKind::Crate, {-2.72f, 0.755f, -4.25f}, 0.30f),
             at(PropKind::AmmoBox, {-1.85f, 0.10f, -3.75f}, 0.7f),
+            at(PropKind::Jeep, {0.05f, 0.02f, -9.6f}, 0),
         };
     }();
     return props;
@@ -31,6 +32,7 @@ Vec3 propHalfSize(PropKind kind) {
         case PropKind::Can: return {0.034f, 0.060f, 0.034f};
         case PropKind::Bottle: return {0.036f, 0.120f, 0.036f};
         case PropKind::Ball: return {0.048f, 0.048f, 0.048f};
+        case PropKind::Jeep: return {0.80f, 0.50f, 1.95f};
     }
     return {0.1f, 0.1f, 0.1f};
 }
@@ -43,10 +45,11 @@ BodyId addPropBody(PhysicsWorld& physics, const PropSpec& spec) {
         case PropKind::Can: return physics.addCylinder(half.x, half.y, spec.home, 0.35f);
         case PropKind::Bottle: return physics.addCylinder(half.x, half.y, spec.home, 0.5f);
         case PropKind::Ball: return physics.addSphere(half.x, spec.home, 0.25f);
+        case PropKind::Jeep: return physics.addJeep(spec.home);
     }
     return kNoBody;
 }
 
-bool propIsLost(Vec3 p) { return p.y < -5.0f || std::fabs(p.x) > 200.0f || std::fabs(p.z) > 200.0f; }
+bool propIsLost(Vec3 p) { return p.y < -5.0f || std::fabs(p.x) > 700.0f || std::fabs(p.z) > 700.0f; }
 
 }  // namespace vern

@@ -17,6 +17,8 @@
 #include "../net/net_client.h"
 #include "../player/avatar.h"
 #include "../player/player.h"
+#include "jeep.h"
+#include "props.h"
 
 namespace vern {
 
@@ -25,6 +27,8 @@ public:
     struct Remote {
         int id = 0;
         PlayerNet state;      // where to draw them this frame
+        Pose space;           // state's positions are relative to this: the car, or nothing
+        Vec3 headInWorld() const { return (space * state.head).position; }
         Avatar avatar;
         BodyId outline = kNoBody;
         float sun = 1.0f;
@@ -48,7 +52,14 @@ public:
     int myId() const { return joined_ ? myId_ : 0; }
     std::vector<std::unique_ptr<Remote>>& others() { return others_; }
     Pose propPose(size_t index) const;   // where to draw an object
-    bool isOurs(size_t index) const { return props_[index].ours; }
+    bool isOurs(size_t index) const { return props_[index].ours && !props_[index].letGo; }
+    Vec3 propVelocity(size_t index) const;
+
+    // The jeep: what we report while we run it, and what to show whoever runs it.
+    void setJeep(const VehicleNet& v) { ourJeep_ = v; }
+    VehicleNet jeep() const;
+    bool takeSeatLost() { return std::exchange(seatLost_, false); }  // someone else sat there first
+    const std::vector<std::unique_ptr<Remote>>& others() const { return others_; }
 
 private:
     struct Prop {
@@ -71,6 +82,8 @@ private:
     void sample(double time, size_t* before, size_t* after, float* t, float* beyond) const;
     Pose propAt(size_t index) const;
     void updateOthers(float dt);
+    static AvatarInput bodyOf(const Remote& o);
+    friend class Game;
 
     Link* link_ = nullptr;
     PhysicsWorld* physics_ = nullptr;
@@ -83,6 +96,10 @@ private:
     uint32_t sequence_ = 0;
     double clock_ = 0, offset_ = 0;  // our time minus server time
     float sinceSent_ = 0;
+    VehicleNet ourJeep_;
+    uint8_t sentSeat_ = 0;
+    uint32_t seatSince_ = 0;  // message number that first mentioned the seat we are in
+    bool seatLost_ = false;
     std::vector<WorldSound> outbox_, due_;
     std::deque<std::pair<double, WorldSound>> early_;  // waiting for the picture to catch up
     std::vector<VoicePacket> speech_;

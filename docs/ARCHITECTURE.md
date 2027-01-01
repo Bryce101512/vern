@@ -78,7 +78,26 @@ receives a snapshot of everything 30 times a second.
 
 Known limits, to revisit before combat: WebSocket runs over TCP, so one lost packet delays
 the next ones; hits will need a faster UDP transport, a host that supports it, and rewinding
-for lag. Anyone with the APK can join; there are no accounts or private rooms yet.
+for lag. There are no accounts.
+
+**Rooms:** the server runs up to 24 separate worlds, one per six-digit code. A room exists
+while someone is in it and for 40 seconds after. Codes never appear in the server's log.
+
+## How the jeep works
+
+- **Physics** (`physics/physics_world.cpp`, measurements in `physics/jeep_spec.h`): Jolt's wheeled vehicle with
+  a spring, damper and tyre per wheel, four-wheel drive, a four-speed automatic gearbox and
+  anti-roll bars. The body is hollow, so crates can ride in the back.
+- **Steering** (`game/jeep.cpp`): each hand that grips the rim is followed around the wheel's
+  centre, and the wheel turns by the average. Thirteen degrees at the wheel make one at the road. The
+  inner front wheel turns more than the outer one, as on a real car. With no hand on it,
+  the wheel pulls itself straight, harder at speed.
+- **Sitting** fixes tracking space to the car, with your eyes at the seat's eye height.
+  While you hold the wheel your drawn hands stay on the rim even if your real ones drift.
+- **Online:** the driver's headset runs the car and reports it. Everyone aboard is sent relative to
+  the car, so passengers sit still in their seats however fast it goes. Messages carry the
+  sender's time, and the server moves the car on by however late each one is; otherwise
+  uneven delivery would shake a passenger's view. Seats are first come, first served.
 
 ## How sound works
 
@@ -106,7 +125,7 @@ for lag. Anyone with the APK can join; there are no accounts or private rooms ye
 | Viewport set every frame | Dynamic resolution can be added without rebuilding anything |
 
 Foveated rendering, dynamic resolution, level of detail and culling are **not**
-in yet. One block of about 72,000 triangles does not need them. They belong with
+in yet. A scene of about 92,000 triangles does not need them. They belong with
 the real map in Phase 3, when there is something to measure.
 
 ## Libraries planned for later phases
@@ -135,11 +154,11 @@ distortion should stay out of the headset view because it causes motion sickness
 
 1. Foundation (done)
 2. Player: hands, body, movement, grabbing (done)
-3. Two-player networking prototype (done), then **voice chat and sound (this stage)**
-4. Raven City map, streaming, level of detail, foveation
-5. Jeep, then other ground vehicles
+3. Multiplayer, voice chat and sound (done), private rooms (done)
+4. **Jeep (this stage)**, then other ground vehicles and damage
+5. Raven City map, streaming, level of detail, foveation
 6. Helicopter, then planes
 7. Combat
-8. Full multiplayer: teams, voice, matches, dedicated server
+8. Full multiplayer: teams and matches
 9. Explosions, smoke, destruction, advanced audio
 10. Optimisation pass (and measuring on the headset in every phase before it)

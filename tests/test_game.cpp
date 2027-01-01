@@ -3,6 +3,7 @@
 #include <cstdlib>
 
 #include "../app/src/main/cpp/game/game.h"
+#include "../app/src/main/cpp/physics/jeep_spec.h"
 
 using namespace vern;
 
@@ -147,7 +148,9 @@ static void ladder() {
     Sim s;
     // Walk to the foot of the ladder on the red building, then climb hand over hand.
     const float wall = -31.0f + 6 * kBayWidth;
-    s.in.moveY = 1; s.run(4.9f); s.in.moveY = 0; s.run(0.2f);
+    s.in.moveY = 1; s.run(2.5f); s.in.moveY = 0;
+    s.in.moveX = -1; s.run(0.7f); s.in.moveX = 0;  // around the jeep
+    s.in.moveY = 1; s.run(2.4f); s.in.moveY = 0; s.run(0.2f);
     s.face(1.5708f); s.in.moveY = 1; s.run(3.4f); s.in.moveY = 0; s.run(0.3f);
     std::printf("  at the wall: %.2f %.2f %.2f\n", s.feet().x, s.feet().y, s.feet().z);
     const Vec3 offset = Vec3{-9.6f, 1.65f, wall + 0.55f} - s.head();
@@ -196,6 +199,67 @@ static void barrierVault() {
     std::printf("  after the vault: %.2f %.2f %.2f\n", s.feet().x, s.feet().y, s.feet().z);
     EXPECT(s.feet().z < -17.4f);
 }
+// Remembers which room the game asked for.
+struct RoomLink final : Link {
+    uint32_t code = 111222;
+    int moves = 0;
+    LinkStatus status() const override { return LinkStatus::Connecting; }
+    bool receive(Bytes*) override { return false; }
+    void send(Bytes) override {}
+    uint32_t room() const override { return code; }
+    void setRoom(uint32_t c) override { code = c; ++moves; }
+};
+static void keypad() {
+    RoomLink link;
+    Game game;
+    PlayerInput in;
+    in.head.position = {0, 1.6f, 0};
+    for (int i = 0; i < 2; ++i) in.hands[i] = {true, {{i ? 0.2f : -0.2f, 1.1f, -0.3f}, {}}, 0, 0};
+    game.start(scene(), &link);
+    uint32_t saved = 0;
+    game.onRoomChanged = [&](uint32_t c) { saved = c; };
+    const auto run = [&](float s) { for (int i = 0; i < int(s / kDt); ++i) game.update(in, kDt); };
+    run(0.3f);
+    in.head.position = {1.95f, 1.6f, -2.35f};  // step up to the keypad
+    in.hands[1].grip = 1;                       // point: three fingers closed, index out
+    // Hand roughly level, fingers forward and down onto the sloping keys.
+    const Quat aim = normalize(Quat{std::sin(0.45f), 0, 0, std::cos(0.45f)});
+    in.hands[1].pose.rotation = aim;
+    const Vec3 reach = indexFingertip({{}, aim}, kRight, 1, 0);
+    const auto press = [&](Key key) {
+        for (int i = 0; i < Keypad::kCount; ++i) {
+            if (Keypad::keyAt(i) != key) continue;
+            const auto hover = [&](float above) {
+                const Vec3 tip = Keypad::centerOf(i) + Keypad::facing() * above;
+                return (inverse(game.player().rig()) * Pose{tip - reach, {}}).position;
+            };
+            const Vec3 from = in.hands[1].pose.position;
+            for (int k = 1; k <= 12; ++k) { in.hands[1].pose.position = mix(from, hover(0.05f), k / 12.0f); game.update(in, kDt); }
+            for (int k = 1; k <= 8; ++k) { in.hands[1].pose.position = hover(0.05f - 0.06f * k / 8.0f); game.update(in, kDt); }
+            for (int k = 1; k <= 8; ++k) { in.hands[1].pose.position = hover(-0.01f + 0.06f * k / 8.0f); game.update(in, kDt); }
+        }
+    };
+    in.hands[1].pose.position = {1.95f, 1.5f, -2.5f};
+    run(0.5f);
+    for (Key k : {Key::D4, Key::D8, Key::D2}) press(k);
+    press(Key::Join);                          // too short: nothing happens
+    EXPECT(link.moves == 0);
+    press(Key::Clear);
+    for (Key k : {Key::D4, Key::D8, Key::D2, Key::D1, Key::D9, Key::D3, Key::D7}) press(k);  // the seventh digit is ignored
+    press(Key::Join);
+    std::printf("  joined room %s\n", roomText(link.code).c_str());
+    EXPECT(link.code == 482193 && link.moves == 1 && saved == 482193);
+    press(Key::NewRoom);
+    EXPECT(link.moves == 2 && link.code < kRoomCodes && saved == link.code);
+
+    // Remembered between launches, and never nonsense.
+    const std::string folder = std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp";
+    std::remove((folder + "/room.txt").c_str());
+    const uint32_t first = loadRoom(folder);
+    EXPECT(first < kRoomCodes && loadRoom(folder) == first);
+    saveRoom(folder, 7);
+    EXPECT(loadRoom(folder) == 7 && roomText(7) == "000 007");
+}
 static void tooMuch() {
     Sim s;  // never more to draw than the renderer has room for
     size_t n = 0;
@@ -209,11 +273,190 @@ static void tooMuch() {
         for (const Instance& i : l) for (const auto& r : i.rows) for (float v : r) EXPECT(std::isfinite(v));
 }
 
+// ---------------------------------------------------------------- the jeep
+
+struct Driver : Sim {
+    BodyId jeep() const { return game.propBody(kJeep); }
+    Pose car() const { return game.physics().pose(jeep()); }
+    Vec3 inCar(Vec3 v) const { return (car() * Pose{v, {}}).position; }
+    PhysicsWorld::VehicleState state() const { return game.physics().vehicle(jeep()); }
+    void walkToJeep() {
+        in.moveY = 1; run(2.5f); in.moveY = 0;
+        in.moveX = -1; run(0.62f); in.moveX = 0;
+        in.moveY = 1; run(1.7f); in.moveY = 0; run(0.3f);
+    }
+    void getIn(Seat seat) {
+        moveHand(1, inCar(seatHandle(seat)), 0.3f);
+        in.hands[1].grip = 1; run(0.1f);
+        in.hands[1].grip = 0; run(0.2f);
+    }
+    // A point on the steering wheel, as an angle: 0 is the right-hand side, a quarter turn is the top.
+    Vec3 rim(float angle) const {
+        const Pose w = Jeep::wheelPose(0);
+        return inCar((w * Pose{{std::cos(angle) * Jeep::kWheelRadius, std::sin(angle) * Jeep::kWheelRadius, 0}, {}}).position);
+    }
+    void holdWheel(float left, float right) {
+        moveHand(0, rim(left), 0.2f);
+        moveHand(1, rim(right), 0.2f);
+        in.hands[0].grip = in.hands[1].grip = 1;
+        run(0.05f);
+    }
+    // Both hands go round together, like a real driver's. Clockwise is positive.
+    void turnHands(float from0, float from1, float by, float seconds) {
+        const int n = std::max(1, int(seconds / kDt));
+        for (int i = 1; i <= n; ++i) {
+            const float a = by * float(i) / float(n);
+            in.hands[0].pose.position = (inverse(game.player().rig()) * Pose{rim(from0 - a), {}}).position;
+            in.hands[1].pose.position = (inverse(game.player().rig()) * Pose{rim(from1 - a), {}}).position;
+            game.update(in, kDt);
+        }
+    }
+    void openRoad(float speed = 0) {  // the long straight south of town
+        auto& physics = const_cast<PhysicsWorld&>(game.physics());
+        physics.teleport(jeep(), {{80, 0.03f, 130}, yawRotation(1.5708f)});
+        physics.setVelocity(jeep(), {-speed, 0, 0}, {});
+        run(0.05f);
+    }
+};
+
+static void getInAndOut() {
+    Driver s;
+    EXPECT(s.state().wheelsDown == 4 && s.game.physics().asleep(s.jeep()));
+    s.walkToJeep();
+    EXPECT(s.game.player().seat() == 0);
+    s.getIn(Seat::Driver);
+    EXPECT(s.game.player().seat() == uint8_t(Seat::Driver));
+    EXPECT(length(s.head() - s.inCar(seatEyes(Seat::Driver))) < 0.03f);
+    EXPECT(s.game.jeepLook().rpm > 500);  // engine running
+    s.in.jump = true; s.run(0.05f); s.in.jump = false; s.run(0.5f);
+    EXPECT(s.game.player().seat() == 0 && s.game.player().onGround());
+    const Vec3 beside = (inverse(s.car()) * Pose{s.feet(), {}}).position;
+    std::printf("  stepped out at %.2f %.2f %.2f beside the car\n", beside.x, beside.y, beside.z);
+    EXPECT(std::fabs(beside.x) > 1.0f && std::fabs(beside.x) < 1.8f);
+    EXPECT(s.game.jeepLook().rpm == 0);
+    // From the far side too, as a passenger: nothing moves.
+    s.run(0.5f);
+    s.getIn(Seat::RearLeft);
+    EXPECT(s.game.player().seat() == 0 || s.game.player().seat() == uint8_t(Seat::RearLeft));
+}
+static void steeringWheel() {
+    Driver s;
+    s.walkToJeep();
+    s.getIn(Seat::Driver);
+    s.openRoad();
+    s.holdWheel(2.6f, 0.54f);  // ten to two
+    EXPECT(std::fabs(s.game.jeepLook().wheel) < 0.01f);  // taking hold does not turn it
+    s.turnHands(2.6f, 0.54f, 1.0f, 0.5f);
+    std::printf("  hands went round 1.00 rad clockwise, the wheel %.2f\n", s.game.jeepLook().wheel);
+    EXPECT(std::fabs(s.game.jeepLook().wheel - 1.0f) < 0.03f);
+    // The drawn hand sits on the rim.
+    const Vec3 shown = s.game.player().hand(0).shown.position;
+    EXPECT(length(shown - s.rim(2.6f - 1.0f)) < 0.02f);
+    // Let go with one hand, reach across, carry on: a full turn is easy.
+    for (int k = 0; k < 9; ++k) {
+        const int h = k & 1;
+        s.in.hands[h].grip = 0; s.run(0.03f);
+        s.moveHand(h, s.rim(2.6f), 0.15f);
+        s.in.hands[h].grip = 1; s.run(0.03f);
+        s.in.hands[1 - h].grip = 0; s.run(0.02f);
+        for (int i = 1; i <= 30; ++i) {
+            s.in.hands[h].pose.position = (inverse(s.game.player().rig()) * Pose{s.rim(2.6f - 1.2f * float(i) / 30), {}}).position;
+            s.game.update(s.in, kDt);
+        }
+    }
+    std::printf("  hand over hand: wheel at %.0f degrees\n", s.game.jeepLook().wheel * 57.3f);
+    EXPECT(std::fabs(s.game.jeepLook().wheel - jeep::kMaxWheelTurn) < 0.01f);  // reached the stop
+    // Standing still the wheel stays where it is put. Rolling, it straightens itself.
+    s.in.hands[0].grip = s.in.hands[1].grip = 0;
+    s.moveHand(0, s.inCar({-0.6f, 1.1f, 0}), 0.1f); s.moveHand(1, s.inCar({-0.1f, 1.1f, 0}), 0.1f);
+    s.run(1);
+    EXPECT(s.game.jeepLook().wheel > jeep::kMaxWheelTurn - 0.2f);
+    s.in.hands[1].trigger = 0.5f; s.run(1.6f); s.in.hands[1].trigger = 0.1f;
+    s.run(3.5f);
+    std::printf("  after letting go while moving at %.1f m/s: %.0f degrees\n", s.state().speed, s.game.jeepLook().wheel * 57.3f);
+    EXPECT(std::fabs(s.game.jeepLook().wheel) < 0.35f);
+}
+static void driving() {
+    Driver s;
+    s.walkToJeep();
+    s.getIn(Seat::Driver);
+    s.openRoad();
+    s.holdWheel(2.6f, 0.54f);
+    s.in.hands[1].trigger = 1;
+    float to50 = 0;
+    while (s.state().speed < 13.9f && to50 < 10) { s.run(kDt); to50 += kDt; }
+    std::printf("  0 to 50 km/h in %.1f s\n", to50);
+    EXPECT(to50 > 2.0f && to50 < 5.5f);
+    EXPECT(std::fabs(s.car().position.z - 130) < 0.6f);  // hands still: it goes straight
+    // You ride along exactly, and hands stay on the wheel.
+    EXPECT(length(s.head() - s.inCar(seatEyes(Seat::Driver))) < 0.03f);
+    EXPECT(length(s.game.player().hand(0).shown.position - s.rim(2.6f)) < 0.02f);
+    // A little to the right: it turns right, and leans.
+    s.in.hands[1].trigger = 0.2f;
+    const float before = yawOf(s.car().rotation);
+    s.turnHands(2.6f, 0.54f, 0.6f, 0.3f);
+    s.run(1);
+    EXPECT(angleDelta(before, yawOf(s.car().rotation)) < -0.15f);
+    EXPECT(rotate(s.car().rotation, {0, 1, 0}).y > 0.97f);
+    s.in.hands[1].trigger = 0; s.in.hands[0].trigger = 1;
+    float stop = 0; const Vec3 at = s.car().position;
+    while (std::fabs(s.state().speed) > 0.2f && stop < 8) { s.run(kDt); stop += kDt; }
+    std::printf("  then stopped in %.1f m\n", length(s.car().position - at));
+    EXPECT(length(s.car().position - at) < 18);
+    // Reverse only from a standstill.
+    s.run(0.3f); s.in.hands[0].trigger = 0;
+    s.in.stance = true; s.run(0.05f); s.in.stance = false;
+    s.in.hands[1].trigger = 0.6f; s.run(1.5f);
+    EXPECT(s.state().speed < -1.0f && s.game.jeepLook().gear == -1);
+    // Cannot jump out while moving.
+    s.in.hands[1].trigger = 1; s.run(1);
+    s.in.jump = true; s.run(0.05f); s.in.jump = false;
+    EXPECT(s.game.player().seat() == uint8_t(Seat::Driver));
+}
+static void roughDriving() {
+    Driver s;
+    s.walkToJeep();
+    s.getIn(Seat::Driver);
+    // Full lock at 60 km/h: it slides, it does not roll over.
+    s.openRoad(17);
+    s.in.moveX = 1; s.run(2.0f); s.in.moveX = 0;
+    const float upright = rotate(s.car().rotation, {0, 1, 0}).y;
+    std::printf("  full lock at 60 km/h: upright %.2f, slip %.2f\n", upright, s.state().slip);
+    EXPECT(upright > 0.9f);
+    // Up a kerb at low speed.
+    auto& physics = const_cast<PhysicsWorld&>(s.game.physics());
+    physics.teleport(s.jeep(), {{0, 0.03f, 20}, yawRotation(-1.0f)});
+    physics.setVelocity(s.jeep(), {}, {});
+    s.in.hands[1].trigger = 0.5f;
+    for (int i = 0; i < 400 && s.car().position.x < 5.6f; ++i) s.run(kDt);
+    EXPECT(s.car().position.x > 5.5f);
+    // Into a wall at speed: it stops outside the building and stays on the map.
+    physics.teleport(s.jeep(), {{0, 0.03f, 40}, yawRotation(1.5708f)});
+    physics.setVelocity(s.jeep(), {-15, 0, 0}, {});
+    s.in.hands[1].trigger = 0;
+    s.run(2);
+    std::printf("  after hitting the wall at 15 m/s: x %.2f, upright %.2f\n", s.car().position.x, rotate(s.car().rotation, {0, 1, 0}).y);
+    EXPECT(s.car().position.x > -7.5f && s.car().position.y > -0.3f && s.car().position.y < 1.5f);
+    // Put on its roof, it rights itself once the driver has waited a moment.
+    physics.teleport(s.jeep(), {{0, 1.9f, 110}, normalize(Quat{0, 0, 1, 0.02f})});
+    physics.setVelocity(s.jeep(), {}, {});
+    s.run(0.5f);
+    s.run(6);
+    EXPECT(rotate(s.car().rotation, {0, 1, 0}).y > 0.97f && s.state().wheelsDown == 4);
+    // Up into the hills: the ground there is real.
+    physics.teleport(s.jeep(), {{-330, 30, -330}, yawRotation(0.785f)});
+    physics.setVelocity(s.jeep(), {}, {});
+    s.run(6);
+    std::printf("  in the hills: height %.1f m, wheels down %d\n", s.car().position.y, s.state().wheelsDown);
+    EXPECT(s.car().position.y > 1.0f && s.state().wheelsDown >= 3);
+}
+
 int main() {
     struct { const char* name; void (*run)(); } tests[] = {
         {"standing", standing}, {"walking", walking}, {"room-scale movement", roomScale}, {"turning", turning},
         {"jump, crouch, prone", jumpAndStance}, {"grab and throw", grabAndThrow}, {"two-handed carry", twoHands},
-        {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"draw list", tooMuch}};
+        {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"room keypad", keypad}, {"getting in and out of the jeep", getInAndOut},
+        {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"draw list", tooMuch}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

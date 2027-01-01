@@ -33,6 +33,15 @@ struct Surroundings {
     float leavesGain = 0;
 };
 
+struct EngineSound {
+    Vec3 position;
+    float rpm = 0;            // 0 is off
+    float load = 0;           // how hard it is working, 0 to 1
+    float skid = 0;           // tyres sliding, 0 to 1
+    float speed = 0;          // metres per second, for road noise
+    float blocked = 0;
+};
+
 class Mixer {
 public:
     Mixer();
@@ -42,6 +51,7 @@ public:
     void setListener(Pose head);
     void setSurroundings(const Surroundings& s);
     void play(Sound sound, const PlayOptions& options);
+    void setEngine(const EngineSound& e);
     void setSpeaker(int speaker, Vec3 position, float blocked);
     void pushSpeech(int speaker, const float* samples, int count);  // mono, 48 kHz
 

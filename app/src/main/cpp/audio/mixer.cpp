@@ -130,7 +130,7 @@ private:
 }  // namespace
 
 struct Mixer::Impl {
-    enum class Kind : uint8_t { Play, Listener, Surroundings, Speaker };
+    enum class Kind : uint8_t { Play, Listener, Surroundings, Speaker, Engine };
     struct Command {
         Kind kind;
         Sound sound;
@@ -138,6 +138,7 @@ struct Mixer::Impl {
         PlayOptions options;
         Pose head;
         Surroundings around;
+        EngineSound engine;
     };
     struct Voice {
         const std::vector<float>* wave = nullptr;
@@ -164,6 +165,10 @@ struct Mixer::Impl {
     Echo echo;
     Random random;
     Placed leaves;
+    EngineSound engine;
+    Placed motor, tyres;
+    float turn = 0, rpm = 0, load = 0, skid = 0, motorLow = 0, motorLow2 = 0, airLow = 0, roadLow = 0, squealPhase = 0, squealWander = 0;
+    void runEngine(float* out, float* echoIn);
     float windSlow = 0, windGoal = 0.5f, windLow[2] = {}, windMid[2] = {}, hum[2] = {}, leafLow = 0, leafIn = 0;
     int gustIn = 0;
     float limiter = 1;
@@ -201,6 +206,12 @@ void Mixer::play(Sound sound, const PlayOptions& options) {
     c.options = options;
     impl_->commands.push(c);
 }
+void Mixer::setEngine(const EngineSound& e) {
+    Impl::Command c{};
+    c.kind = Impl::Kind::Engine;
+    c.engine = e;
+    impl_->commands.push(c);
+}
 void Mixer::setSpeaker(int speaker, Vec3 position, float blocked) {
     Impl::Command c{};
     c.kind = Impl::Kind::Speaker;
@@ -219,6 +230,7 @@ void Mixer::Impl::accept(const Command& c) {
     switch (c.kind) {
         case Kind::Listener: head = c.head; break;
         case Kind::Surroundings: around = c.around; break;
+        case Kind::Engine: engine = c.engine; break;
         case Kind::Speaker:
             speakers[c.index].position = c.options.position;
             speakers[c.index].blocked = c.options.blocked;
@@ -269,6 +281,44 @@ void Mixer::Impl::ambience(float* out, float* echoIn) {
         leaves.aim(head, around.leaves, around.leavesGain * 0.20f, 0.9f, 0);
         leaves.add(rustle, out, echoIn);
     }
+}
+
+// A four-cylinder engine fires twice per turn. Each firing is a thump; no two
+// cylinders are quite alike, which gives the lumpy note of an old jeep.
+void Mixer::Impl::runEngine(float* out, float* echoIn) {
+    rpm += (engine.rpm - rpm) * 0.06f;
+    load += (engine.load - load) * 0.05f;
+    skid += (engine.skid - skid) * 0.05f;
+    if (rpm < 120 && skid < 0.01f && engine.speed < 0.3f) return;
+    const float running = clampf((rpm - 150.0f) / 500.0f, 0, 1);
+    const float step = rpm / 60.0f / kRate;  // turns per sample
+    const float cut = coefficient(260.0f + rpm * 0.16f + load * 1500.0f), air = coefficient(500.0f + load * 2200.0f);
+    const float road = clampf(engine.speed / 25.0f, 0, 1), roadCut = coefficient(160.0f + road * 620.0f);
+    constexpr float kUneven[4] = {1.0f, 0.86f, 0.95f, 0.80f};
+    float in[kBlock], rubber[kBlock];
+    for (int i = 0; i < kBlock; ++i) {
+        turn += step;
+        if (turn >= 2.0f) turn -= 2.0f;      // four firings every two turns
+        const float beat = turn * 2.0f;
+        const int cylinder = int(beat) & 3;
+        const float t = beat - std::floor(beat);
+        const float thump = (std::exp(-t * (7.0f - 3.0f * load)) - 0.16f) * kUneven[cylinder];
+        motorLow += cut * (thump - motorLow);
+        motorLow2 += cut * (motorLow - motorLow2);
+        const float n = random.next();
+        airLow += air * (n - airLow);
+        in[i] = running * (motorLow2 * (0.75f + 0.55f * load) + airLow * (0.05f + 0.22f * load) * (0.5f + thump) + std::sin(6.2831853f * turn) * 0.10f);
+        roadLow += roadCut * (n - roadLow);
+        squealWander += 0.0006f * (n - squealWander);
+        squealPhase += (820.0f + squealWander * 9000.0f + engine.speed * 9.0f) / kRate;
+        squealPhase -= std::floor(squealPhase);
+        rubber[i] = roadLow * road * 1.1f + skid * (std::tanh(3.0f * std::sin(6.2831853f * squealPhase) + n * 1.2f) * 0.16f + n * 0.05f);
+    }
+    // Kept low enough to talk over, which a real jeep is not.
+    motor.aim(head, engine.position, 0.50f, 0.85f, engine.blocked);
+    motor.add(in, out, echoIn);
+    tyres.aim(head, engine.position + Vec3{0, -0.6f, 0}, 0.60f, 0.9f, engine.blocked);
+    tyres.add(rubber, out, echoIn);
 }
 
 void Mixer::Impl::speak(Speaker& s, float* out, float* echoIn) {
@@ -322,6 +372,7 @@ void Mixer::Impl::renderBlock() {
         if (v.at + 1 >= double(w.size())) v.wave = nullptr;
     }
     for (Speaker& s : speakers) speak(s, block, echoIn);
+    runEngine(block, echoIn);
     ambience(block, echoIn);
     echo.run(echoIn, block, around);
 

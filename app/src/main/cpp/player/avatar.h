@@ -16,12 +16,18 @@ struct AvatarInput {
     float groundY = 0;     // height of the feet
     Vec3 velocity;
     bool onGround = true;
+    bool seated = false;   // in a car: everything is in the car's space
+    Vec3 cushion;          // and this is the seat
+    bool driving = false;
     int side = 0;          // 0 Westland, 1 Eastmark
     Paint light;           // small lamp on the back of the left glove
     Paint micLight;
     bool showLight = false;
     bool showHead = false; // false for yourself, or you would see inside your own face
 };
+
+// Tip of the index finger for a hand in this pose. Open your index finger to point.
+Vec3 indexFingertip(Pose hand, int side, float grip, float trigger);
 
 class Avatar {
 public:
@@ -33,7 +39,7 @@ public:
 private:
     void updateFeet(const AvatarInput& in, float dt);
 
-    bool started_ = false;
+    bool started_ = false, wasSeated_ = false;
     float yaw_ = 0;
     Vec3 pelvis_, neck_, spine_;   // spine_ points from neck to pelvis
     float prone_ = 0;              // 0 upright, 1 lying down

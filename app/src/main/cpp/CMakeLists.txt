@@ -50,8 +50,12 @@ add_library(vern SHARED
     audio/synth.cpp
     audio/voice_chat.cpp
     game/game.cpp
+    game/game_jeep.cpp
+    game/jeep.cpp
+    game/keypad.cpp
     game/online.cpp
     game/props.cpp
+    game/room_code.cpp
     game/soundscape.cpp
     net/net_client.cpp
     net/protocol.cpp
