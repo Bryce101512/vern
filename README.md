@@ -110,16 +110,16 @@ Bare-hand tracking is not supported yet; controllers are required.
 
 ### The tank
 
-![The tank from the side and from above, the driver's view and the gunner's view](docs/tank.png)
+![The tank from outside, the driver's view, the gunner's view and the view from the cupola](docs/tank.png)
 
 It stands behind the start. In a match it waits on the side street at BRAVO, for whoever gets there first.
 Grab a yellow rail on its side to get in: the front left one is the driver's, the one behind it the gunner's, the one on the right the loader's. **B** takes you to the next free place, so one person can run it alone.
 
-- **Driver:** one lever for each track. Push both to go, pull both to back up, push one to turn, one each way to spin on the spot. The left thumbstick works too.
-- **Gunner:** grip the handle and move your hand to turn the turret and raise the gun. The trigger fires. The green mark shows where the shell will land.
-- **Loading:** take a shell from the racks inside the turret and push it into the back of the gun. Either person in the turret can do it.
+- **Driver:** one lever for each track. Push both to go, pull both to back up, push one to turn, one each way to spin on the spot. Speed and turning build up smoothly, and levers that are nearly level mean straight on. You look out through the window in the front plate. The left thumbstick works too.
+- **Gunner:** grip the handle and move your hand to turn the turret and raise the gun. The trigger fires. The window beside the gun turns with it, and the green mark shows where the shell will land.
+- **Loading:** take a shell from the racks inside the turret and push it into the back of the gun. Either person in the turret can do it. The loader looks out all round through the cupola on the roof.
 - Empty cars are flattened. People in the way are knocked out.
-- **Armour:** it takes about ten rockets in the front, three in the side, two in the back. The turret is open above, so a grenade dropped in hurts the crew badly.
+- **Armour:** it takes about ten rockets in the front, three in the side, two in the back. It is closed all round: bullets do nothing to the crew, and only the roof is thin.
 - The menu has **RESPAWN TANK**, and a wrench mends it.
 
 ## Guns

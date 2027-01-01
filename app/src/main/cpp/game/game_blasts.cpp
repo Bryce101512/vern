@@ -13,33 +13,15 @@
 namespace vern {
 namespace {
 
-constexpr Paint kOlive{0.060f, 0.075f, 0.035f}, kSteel{0.20f, 0.20f, 0.21f, Material::Metal}, kCan{0.17f, 0.18f, 0.18f}, kBand{0.55f, 0.56f, 0.54f};
+constexpr Paint kSteel{0.20f, 0.20f, 0.21f, Material::Metal};
 constexpr float kThrowHelp = 1.4f, kFastest = 21.0f;  // arms in VR stop short, or the controller would fly too
 
 void drawGrenade(DrawList& out, PropKind kind, Pose at, uint8_t state) {
-    const auto on = [&](Vec3 v) { return at.position + rotate(at.rotation, v); };
-    const auto box = [&](Vec3 c, Vec3 half, Paint p) { out.add(Shape::RoundedBox, {on(c), at.rotation}, half, p); };
-    float top = 0.030f;
-    if (kind == PropKind::Frag) {
-        out.add(Shape::Sphere, at, {0.034f, 0.038f, 0.034f}, kOlive);
-        out.add(Shape::Cylinder, at, {0.0352f, 0.0035f, 0.0352f}, {0.45f, 0.36f, 0.05f});
-    } else {
-        top = 0.058f;
-        out.add(Shape::Cylinder, at, {0.030f, 0.058f, 0.030f}, kCan);
-        out.add(Shape::Cylinder, {on({0, 0.030f, 0}), at.rotation}, {0.0306f, 0.008f, 0.0306f}, kBand);
-    }
-    out.add(Shape::Cylinder, {on({0, top + 0.010f, 0}), at.rotation}, {0.012f, 0.012f, 0.012f}, kSteel);
-    if (state <= kPinOut) {  // the lever
-        box({0.016f, top + 0.018f, 0}, {0.017f, 0.0025f, 0.0065f}, kSteel);
-        box({0.0335f, top - 0.012f, 0}, {0.0025f, 0.032f, 0.0065f}, kSteel);
-    }
-    if (state <= kPinIn) {   // the ring
-        const Vec3 c{-0.024f, top + 0.012f, 0};
-        for (int i = 0; i < 6; ++i) {
-            const float a = 1.0472f * float(i), b = a + 1.0472f;
-            out.limb(on(c + Vec3{std::cos(a) * 0.012f, std::sin(a) * 0.012f, 0}), on(c + Vec3{std::cos(b) * 0.012f, std::sin(b) * 0.012f, 0}), 0.0016f, 0.0016f, kSteel, false, false);
-        }
-    }
+    const bool frag = kind == PropKind::Frag;
+    const float top = frag ? 0.0325f : 0.049f;
+    out.model(frag ? Model::GrenadeFrag : Model::GrenadeSmoke, at);
+    if (state <= kPinOut) out.model(Model::GrenadeLever, at * Pose{{0, top, 0}, {}});
+    if (state <= kPinIn) out.model(Model::GrenadeRing, at * Pose{{0, top + 0.016f, 0}, {}});
 }
 
 // Where along a to b does it enter this box? 2 if it does not.
@@ -218,7 +200,7 @@ void Game::flyRockets(float dt) {
         float s = 1;
         int part = 0;
         for (const auto& o : online_.others())
-            if (o->id != r.shooter && o->state.health && meets(from, to, o->space, o->state.head, o->avatar, o->state.seat != 0, &s, &part) && s < nearest) { nearest = s; hit = true; struck = 0xff; }
+            if (o->id != r.shooter && o->state.health && !inTank(Seat(o->state.seat)) && meets(from, to, o->space, o->state.head, o->avatar, o->state.seat != 0, &s, &part) && s < nearest) { nearest = s; hit = true; struck = 0xff; }
         const Vec3 at = mix(from, to, nearest);
         if (!r.shell) effects_.rocketTrail(from, at, &r.trail);
         r.position = at;
@@ -311,7 +293,7 @@ void Game::drawBlasts(float dt) {
             draw_.limb(r.position, r.position - way * std::min(7.0f, r.age * 120), thick, thick * 0.25f, {1.0f, 0.45f, 0.14f, Material::Glow});
             continue;
         }
-        draw_.limb(r.position - way * 0.05f, r.position - way * 0.45f, 0.034f, 0.026f, kOlive);
+        drawMagazine(draw_, GunKind::Launcher, {r.position - way * 0.21f, yawRotation(std::atan2(-way.x, -way.z)) * Quat{std::sin(std::asin(clampf(way.y, -1, 1)) * 0.5f), 0, 0, std::cos(std::asin(clampf(way.y, -1, 1)) * 0.5f)}});
         const float flame = 0.5f + 0.25f * std::sin(r.age * 190);
         const float thick = 0.045f + length(r.position - eye) * 0.0008f;
         draw_.limb(r.position - way * 0.45f, r.position - way * (0.55f + flame), thick, thick * 0.3f, {1.0f, 0.60f, 0.22f, Material::Glow});

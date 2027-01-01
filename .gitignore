@@ -6,3 +6,4 @@ build-tests/
 local.properties
 *.iml
 *.apk
+__pycache__/

@@ -180,6 +180,45 @@ public:
     }
 };
 
+// A real tank of this kind has no steps in its drive: each track runs at whatever speed
+// the driver asks for. So there is no gearbox here either, which would only jerk.
+class TankController final : public JPH::TrackedVehicleController {
+public:
+    using JPH::TrackedVehicleController::TrackedVehicleController;
+    float wanted[2] = {};  // metres per second
+
+protected:
+    void PostCollide(float dt, JPH::PhysicsSystem& system) override {
+        JPH::TrackedVehicleController::PostCollide(dt, system);
+        for (int side = 0; side < 2; ++side) {
+            mTracks[side].mAngularVelocity = wanted[side] / tank::kEndRadius;
+            for (JPH::uint w : mTracks[side].mWheels) static_cast<JPH::WheelTV*>(mConstraint.GetWheel(w))->CalculateAngularVelocity(mConstraint);
+        }
+    }
+    // Each wheel pushes the hull towards the speed of its track, as hard as it grips and no harder.
+    bool SolveLongitudinalAndLateralConstraints(float) override {
+        bool pushed = false;
+        int down = 0;
+        for (const JPH::Wheel* w : mConstraint.GetWheels()) down += w->HasContact();
+        const float share = tank::kMass * 0.6f / float(std::max(down, 1));
+        for (JPH::Wheel* base : mConstraint.GetWheels()) {
+            if (!base->HasContact()) continue;
+            auto* w = static_cast<JPH::WheelTV*>(base);
+            const float slip = (mConstraint.GetVehicleBody()->GetPointVelocity(w->GetContactPosition()) - w->GetContactPointVelocity()).Dot(w->GetContactLongitudinal());
+            const float steep = w->GetContactNormal().GetY() < 0.6f ? 0.08f : 1.0f;  // it does not drive up walls
+            const float grip = steep * w->mCombinedLongitudinalFriction * w->GetSuspensionLambda(), hold = w->mCombinedLateralFriction * w->GetSuspensionLambda();
+            const float impulse = clampf(w->GetLongitudinalLambda() + (wanted[w->mTrackIndex] - slip) * share, -grip, grip);
+            pushed |= w->SolveLongitudinalConstraintPart(mConstraint, impulse, impulse);
+            pushed |= w->SolveLateralConstraintPart(mConstraint, -hold, hold);
+        }
+        return pushed;
+    }
+};
+class TankControllerSettings final : public JPH::TrackedVehicleControllerSettings {
+public:
+    JPH::VehicleController* ConstructController(JPH::VehicleConstraint& constraint) const override { return new TankController(*this, constraint); }
+};
+
 // Tracks do not climb onto a car that is about to be flat. flatten() gives the jolt instead.
 class TrackGround final : public JPH::BodyFilter {
 public:
@@ -773,7 +812,7 @@ BodyId PhysicsWorld::addTank(Pose pose) {
     VehicleConstraintSettings car;
     car.mUp = JPH::Vec3(0, 1, 0);
     car.mForward = JPH::Vec3(0, 0, -1);
-    auto* drive = new TrackedVehicleControllerSettings;
+    auto* drive = new TankControllerSettings;
     for (int side = 0; side < 2; ++side) {
         VehicleTrackSettings& track = drive->mTracks[side];
         track.mDrivenWheel = uint(car.mWheels.size()) + uint(tank::kWheels - 1);
@@ -786,9 +825,9 @@ BodyId PhysicsWorld::addTank(Pose pose) {
             wheel->mWidth = tank::kTrackWidth;
             wheel->mSuspensionMinLength = tank::kSpringMin;
             wheel->mSuspensionMaxLength = end ? tank::kSpringMin : tank::kSpringMax;
-            wheel->mSuspensionSpring = SpringSettings(ESpringMode::FrequencyAndDamping, 1.35f, 0.55f);
-            wheel->mLongitudinalFriction = 3.2f;
-            wheel->mLateralFriction = 1.15f;
+            wheel->mSuspensionSpring = SpringSettings(ESpringMode::FrequencyAndDamping, 1.55f, 0.90f);
+            wheel->mLongitudinalFriction = 1.35f;
+            wheel->mLateralFriction = 0.85f;
             track.mWheels.push_back(uint(car.mWheels.size()));
             car.mWheels.push_back(wheel);
         }
@@ -796,16 +835,7 @@ BodyId PhysicsWorld::addTank(Pose pose) {
         track.mMaxBrakeTorque = 22000.0f;
         track.mAngularDamping = 0.6f;
     }
-    drive->mEngine.mMaxTorque = 1500.0f;
-    drive->mEngine.mMinRPM = 600.0f;
-    drive->mEngine.mMaxRPM = 3600.0f;
-    drive->mEngine.mInertia = 0.6f;
-    drive->mTransmission.mGearRatios = {3.0f, 1.9f, 1.25f};
-    drive->mTransmission.mReverseGearRatios = {-3.0f, -2.0f};
-    drive->mTransmission.mSwitchTime = 0.20f;
-    drive->mTransmission.mClutchReleaseTime = 0.20f;
-    drive->mTransmission.mShiftUpRPM = 2900.0f;
-    drive->mTransmission.mShiftDownRPM = 1400.0f;
+    drive->mTransmission.mMode = ETransmissionMode::Manual;  // and never put into gear
     car.mController = drive;
     JPH::Ref<VehicleConstraint> constraint = new VehicleConstraint(*hull, car);
     w.trackGround.crushable = &w.crushable;
@@ -829,31 +859,13 @@ BodyId PhysicsWorld::addTank(Pose pose) {
     return id;
 }
 
-void PhysicsWorld::driveTracks(BodyId id, float left, float right, float brake) {
+void PhysicsWorld::driveTracks(BodyId id, float left, float right) {
     JPH::VehicleConstraint& car = *impl_->cars.at(id);
-    auto* drive = static_cast<JPH::TrackedVehicleController*>(car.GetController());
-    const Vec3 forward = rotate(pose(id).rotation, {0, 0, -1});
-    const float fast = dot(velocity(id), forward);
-    // At speed it only turns as sharply as it can without throwing everyone about.
-    constexpr float kSharpest = 1.05f;  // radians per second
-    if (left * right >= 0 && std::fabs(fast) > 2.5f) {
-        const float least = 1 - kSharpest * 2 * tank::kHalfTrack / std::fabs(fast);
-        float &slow = std::fabs(left) < std::fabs(right) ? left : right;
-        const float quick = std::fabs(left) < std::fabs(right) ? right : left;
-        if (std::fabs(slow) < std::fabs(quick) * least) slow = quick * least;
-    } else if (left * right < 0) {
-        const float ease = clampf((kSharpest - std::fabs(spin(id).y)) / 0.35f, 0, 1);
-        left *= ease;
-        right *= ease;
-    }
-    const float most = std::max(std::fabs(left), std::fabs(right));
-    // The engine pulls one way; the gears of each track decide what becomes of it.
-    const float way = left + right >= 0 ? 1.0f : -1.0f;
-    const auto share = [&](float v) { const float r = most > 0.01f ? v / most * way : 1.0f; return std::fabs(r) < 0.02f ? 0.02f : r; };
-    // No faster than it should go: a governor.
-    const float room = clampf((tank::kTopSpeed - fast * way) / 1.5f, 0, 1);
-    drive->SetDriverInput(most > 0.01f ? way * most * room : 0, share(left), share(right), brake);
-    if (most > 0.01f) impl_->bodies().ActivateBody(JPH::BodyID(id));
+    auto* drive = static_cast<TankController*>(car.GetController());
+    drive->wanted[0] = left;
+    drive->wanted[1] = right;
+    drive->SetDriverInput(0, 1, 1, 0);
+    if (std::fabs(left) + std::fabs(right) > 0.01f) impl_->bodies().ActivateBody(JPH::BodyID(id));
     const float deep = kWaterLevel - pose(id).position.y;
     if (deep > 0) impl_->bodies().AddForce(JPH::BodyID(id), toJolt(velocity(id) * (-tank::kMass * 0.5f * std::min(deep, 1.0f))), JPH::EActivation::DontActivate);
 }
@@ -870,7 +882,6 @@ PhysicsWorld::TrackState PhysicsWorld::tracks(BodyId id) const {
             s.down |= wheel->HasContact();
         }
     }
-    s.rpm = clampf(drive->GetEngine().GetCurrentRPM() / 3600.0f, 0, 1);
     return s;
 }
 

@@ -165,7 +165,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
         body.handTracked[i] = h.tracked;
         body.grip[i] = h.grip;
         body.trigger[i] = h.trigger;
-        handSun_[i] = mixf(handSun_[i], sunAt(h.pose.position), easing(12.0f, dt));
+        handSun_[i] = mixf(handSun_[i], inTank(Seat(player_.seat())) ? 0 : sunAt(h.pose.position), easing(12.0f, dt));
     }
     body.groundY = seated ? seatFloor(Seat(player_.seat())) : player_.feet().y;
     body.seated = seated;
@@ -196,7 +196,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     draw_.clear();
     draw_.eye = player_.head().position;
     const Vec3 chest = player_.head().position + Vec3{0, -0.35f, 0};
-    bodySun_ = mixf(bodySun_, sunAt(chest), easing(12.0f, dt));
+    bodySun_ = mixf(bodySun_, inTank(Seat(player_.seat())) ? 0 : sunAt(chest), easing(12.0f, dt));
     draw_.sun = bodySun_;
     bodyAmbient_ = mixf(bodyAmbient_, ambientAt(chest), easing(8.0f, dt));
     draw_.ambient = bodyAmbient_;
@@ -238,7 +238,7 @@ void Game::drawOthers(float dt) {
     const Vec3 eye = player_.head().position;
     for (auto& o : online_.others()) {
         const PlayerNet& n = o->state;
-        o->sun = mixf(o->sun, sunAt(o->headInWorld() + Vec3{0, -0.3f, 0}), easing(12.0f, dt));
+        o->sun = mixf(o->sun, inTank(Seat(o->state.seat)) ? 0 : sunAt(o->headInWorld() + Vec3{0, -0.3f, 0}), easing(12.0f, dt));
         draw_.sun = o->sun;
         draw_.ambient = ambientAt(o->headInWorld());
         draw_.space = o->space;

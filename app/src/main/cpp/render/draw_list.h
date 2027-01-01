@@ -10,6 +10,7 @@
 #include "../core/math.h"
 #include "../physics/car_model.h"
 #include "../world/scene.h"
+#include "models.h"
 
 namespace vern {
 
@@ -48,6 +49,13 @@ struct Paint {
     Material material = Material::Plain;
 };
 
+// How one copy of a detailed model is painted.
+struct Coat {
+    Vec3 paint{1, 1, 1};      // for the parts that take the colour of whoever owns it
+    uint8_t camouflage = 0;   // 0 plain, 1 small blotches for cloth, 2 large ones for vehicles
+    float burnt = 0;
+};
+
 // A car's bodywork: one of the meshes in physics/car_model.h, as bent as it is now.
 struct CarDraw {
     uint8_t model = 0;       // 0 jeep, 1 sedan, 2 helicopter
@@ -68,6 +76,7 @@ struct DrawList {
     static constexpr size_t kMaxPuffs = 480;
 
     std::vector<Instance> shapes[size_t(Shape::Count)];
+    std::vector<Instance> models[kModels][kLods];
     std::vector<ContactShadow> shadows;
     std::vector<Puff> puffs;  // furthest first
     std::vector<CarDraw> cars;
@@ -80,6 +89,7 @@ struct DrawList {
 
     void clear() {
         for (auto& s : shapes) s.clear();
+        for (auto& m : models) for (auto& lod : m) lod.clear();
         shadows.clear();
         puffs.clear();
         cars.clear();
@@ -102,6 +112,20 @@ struct DrawList {
     void add(Shape shape, Pose pose, Vec3 half, Paint p, float taper = 1.0f) {
         add(shape, pose.position, rotate(pose.rotation, {half.x, 0, 0}), rotate(pose.rotation, {0, half.y, 0}),
             rotate(pose.rotation, {0, 0, half.z}), p, taper);
+    }
+    // Which version of a model to draw: what matters is how large it looks.
+    int lodOf(Model m, Vec3 world) const {
+        const float far = length(world - eye), r = kModelRadius[int(m)];
+        return far < 1.5f + r * 7.0f ? 0 : far < 5.0f + r * 26.0f ? 1 : 2;
+    }
+    void model(Model m, Pose at, const Coat& coat = {}, int lod = -1, Vec3 scale = {1, 1, 1}) {
+        at = space * at;
+        if (lod < 0) lod = lodOf(m, at.position);
+        const Vec3 x = rotate(at.rotation, {scale.x, 0, 0}), y = rotate(at.rotation, {0, scale.y, 0}), z = rotate(at.rotation, {0, 0, scale.z});
+        const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
+        models[int(m)][lod].push_back({{{x.x, y.x, z.x, at.position.x}, {x.y, y.y, z.y, at.position.y}, {x.z, y.z, z.z, at.position.z}},
+                                       {byte(coat.paint.x), byte(coat.paint.y), byte(coat.paint.z), coat.camouflage},
+                                       {byte(sun), byte(ambient), byte(coat.burnt), 0}});
     }
     void ball(Vec3 c, float r, Paint p) { add(Shape::Sphere, c, {r, 0, 0}, {0, r, 0}, {0, 0, r}, p); }
 

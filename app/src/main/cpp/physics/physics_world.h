@@ -73,11 +73,10 @@ public:
     BodyId addJeep(Pose pose);
     BodyId addHelicopter(Pose pose);  // flown by physics/helicopter.h
     BodyId addTank(Pose pose);
-    void driveTracks(BodyId id, float left, float right, float brake);  // each track, -1 to 1
+    void driveTracks(BodyId id, float left, float right);  // how fast each track should run, metres per second
     struct TrackState {
         float speed[2] = {};    // of the left and right track over the ground, metres per second
         float spring[2][8] = {};
-        float rpm = 0;          // share of the most, 0 to 1
         bool down = false;      // on its tracks
     };
     TrackState tracks(BodyId id) const;

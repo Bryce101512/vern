@@ -457,12 +457,12 @@ void Game::flyBullets(float dt) {
         float s = 1;
         int which = 0;
         for (const auto& o : online_.others())
-            if (o->id != b.shooter && o->state.health && meets(from, to, o->space, o->state.head, o->avatar, o->state.seat != 0, &s, &which) && s < nearest) {
+            if (o->id != b.shooter && o->state.health && !inTank(Seat(o->state.seat)) && meets(from, to, o->space, o->state.head, o->avatar, o->state.seat != 0, &s, &which) && s < nearest) {
                 nearest = s; what = Person; victim = o->id; part = which; stopped = true;
             }
         if (b.shooter >= 0 && !down_) {
             const Pose space = online_.seatSpace(Seat(player_.seat()));
-            if (meets(from, to, space, inverse(space) * player_.head(), avatar_, player_.seat() != 0, &s, &which) && s < nearest) { nearest = s; what = Person; victim = -1; stopped = true; }
+            if (!inTank(Seat(player_.seat())) && meets(from, to, space, inverse(space) * player_.head(), avatar_, player_.seat() != 0, &s, &which) && s < nearest) { nearest = s; what = Person; victim = -1; stopped = true; }
             // Too close for comfort.
             const Vec3 way = to - from;
             const float along = clampf(dot(ear - from, way) / std::max(dot(way, way), 1e-6f), 0, nearest);

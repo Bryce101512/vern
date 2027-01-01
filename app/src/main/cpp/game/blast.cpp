@@ -60,17 +60,12 @@ float blastWear(const PhysicsWorld& physics, BodyId body, const BlastNet& b, boo
     return struck ? spec.wear : spec.wear * 0.7f * clampf(1 - physics.metalDistance(body, b.position) / 4.0f, 0, 1);
 }
 
-bool insideTurret(Pose tank, Vec3 at) {
-    const Vec3 p = (inverse(tank) * Pose{at, {}}).position - tank::kTurret;
-    return std::fabs(p.x) < tank::kHalfTurret && std::fabs(p.z) < tank::kHalfTurret && p.y > -0.1f && p.y < tank::kWall + 0.3f;
-}
-
 float tankWear(Pose tank, const BlastNet& b, bool struck) {
     const Vec3 p = (inverse(tank) * Pose{b.position, {}}).position;
     const float power = b.kind == BlastKind::Grenade ? 0.25f : b.kind == BlastKind::Rocket ? 1.0f : 1.35f;
-    if (insideTurret(tank, b.position)) return 0.45f * power;
     if (!struck) return b.kind != BlastKind::Grenade && std::fabs(p.x) < 3.2f && std::fabs(p.z) < 4.2f && p.y < 3 ? 0.06f : 0;
     // Which face is it nearest to?
+    if (p.y > tank::kDeck + tank::kWall - 0.05f) return 0.45f * power;  // the roof is thin
     const float side = std::fabs(p.x) - tank::kHalfWide, front = -p.z - tank::kHalfLong, back = p.z - tank::kHalfLong;
     if (back > side && back > -0.35f) return 0.60f * power;
     if (front > side && front > -0.75f) return 0.10f * power;

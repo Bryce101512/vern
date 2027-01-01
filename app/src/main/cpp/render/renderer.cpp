@@ -289,6 +289,7 @@ bool Renderer::createPipelines(const ShaderSet& shaders) {
            createPipeline(shaders.skyVert, shaders.skyFrag, Layout::None, &skyPipeline_) &&
            createPipeline(shaders.objectVert, shaders.objectFrag, Layout::Object, &objectPipeline_) &&
            createPipeline(shaders.objectVert, shaders.objectFrag, Layout::Car, &carPipeline_) &&
+           createPipeline(shaders.modelVert, shaders.modelFrag, Layout::Model, &modelPipeline_) &&
            createPipeline(shaders.shadowVert, shaders.shadowFrag, Layout::Shadow, &shadowPipeline_) &&
            createPipeline(shaders.puffVert, shaders.puffFrag, Layout::Puff, &puffPipeline_);
 }
@@ -327,10 +328,17 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, La
         field(0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position));
         field(0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(Vertex, normal));
     }
+    if (layout == Layout::Model) {
+        bindings.push_back({0, sizeof(ModelVertex), VK_VERTEX_INPUT_RATE_VERTEX});
+        field(0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, position));
+        field(0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(ModelVertex, normal));
+        field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(ModelVertex, color));
+        field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(ModelVertex, surface));
+    }
     if (layout == Layout::World) {
         field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Vertex, color));
         field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Vertex, surface));
-    } else if (mesh) {
+    } else if (mesh || layout == Layout::Model) {
         bindings.push_back({1, sizeof(Instance), VK_VERTEX_INPUT_RATE_INSTANCE});
         for (size_t row = 0; row < 3; ++row) field(1, VK_FORMAT_R32G32B32A32_SFLOAT, row * 4 * sizeof(float));
         field(1, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Instance, color));
@@ -350,7 +358,7 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, La
     vertexInput.pVertexBindingDescriptions = bindings.data();
     vertexInput.vertexAttributeDescriptionCount = uint32_t(attributes.size());
     vertexInput.pVertexAttributeDescriptions = attributes.data();
-    const bool solid = layout == Layout::World || mesh;
+    const bool solid = layout == Layout::World || layout == Layout::Model || mesh;
 
     VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     assembly.topology = layout == Layout::Shadow || layout == Layout::Puff ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -428,8 +436,8 @@ bool Renderer::uploadScene(const SceneMesh& scene) {
         appendShape(Shape(i), shapes);
         shapes_[i] = {indexCount_ + uint32_t(before), uint32_t(shapes.indices.size() - before), int32_t(scene.vertices.size())};
     }
-    const CarModel* models[4] = {&jeepModel(), &sedanModel(), &heliModel(), &tankModel()};
-    for (size_t i = 0; i < 4; ++i) {
+    const CarModel* models[3] = {&jeepModel(), &sedanModel(), &heliModel()};
+    for (size_t i = 0; i < 3; ++i) {
         if (models[i]->skin.size() > DrawList::kCarVertices) { VLOGE("Car %zu has too many vertices", i); return false; }
         carFirstIndex_[i] = indexCount_ + uint32_t(shapes.indices.size());
         shapes.indices.insert(shapes.indices.end(), models[i]->triangles.begin(), models[i]->triangles.end());
@@ -439,10 +447,25 @@ bool Renderer::uploadScene(const SceneMesh& scene) {
     const VkDeviceSize vertexBytes = sceneVertexBytes + shapes.vertices.size() * sizeof(Vertex);
     const VkDeviceSize indexBytes = sceneIndexBytes + shapes.indices.size() * sizeof(uint32_t);
 
+    std::vector<char> vertices(vertexBytes), indices(indexBytes);
+    std::memcpy(vertices.data(), scene.vertices.data(), size_t(sceneVertexBytes));
+    std::memcpy(vertices.data() + sceneVertexBytes, shapes.vertices.data(), size_t(vertexBytes - sceneVertexBytes));
+    std::memcpy(indices.data(), scene.indices.data(), size_t(sceneIndexBytes));
+    std::memcpy(indices.data() + sceneIndexBytes, shapes.indices.data(), size_t(indexBytes - sceneIndexBytes));
+    return upload(vertices.data(), vertexBytes, indices.data(), indexBytes, &vertices_, &indices_);
+}
+
+bool Renderer::uploadModels() {
+    if (!loadModels(&models_)) { VLOGE("The detailed models do not belong to this version"); return false; }
+    return upload(models_.vertices, models_.vertexCount * sizeof(ModelVertex), models_.indices, models_.indexCount * sizeof(uint32_t), &modelVertices_, &modelIndices_);
+}
+
+// Into the GPU's own memory, by way of a buffer that both can reach.
+bool Renderer::upload(const void* vertices, VkDeviceSize vertexBytes, const void* indices, VkDeviceSize indexBytes, Buffer* vertexBuffer, Buffer* indexBuffer) {
     if (!createBuffer(vertexBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &vertices_) ||
+                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, vertexBuffer) ||
         !createBuffer(indexBytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &indices_))
+                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, indexBuffer))
         return false;
 
     Buffer staging;
@@ -452,11 +475,8 @@ bool Renderer::uploadScene(const SceneMesh& scene) {
             return false;
         void* mapped = nullptr;
         VK_TRY(vkMapMemory(gpu_.device, staging.memory, 0, VK_WHOLE_SIZE, 0, &mapped));
-        char* to = static_cast<char*>(mapped);
-        std::memcpy(to, scene.vertices.data(), size_t(sceneVertexBytes));
-        std::memcpy(to + sceneVertexBytes, shapes.vertices.data(), size_t(vertexBytes - sceneVertexBytes));
-        std::memcpy(to + vertexBytes, scene.indices.data(), size_t(sceneIndexBytes));
-        std::memcpy(to + vertexBytes + sceneIndexBytes, shapes.indices.data(), size_t(indexBytes - sceneIndexBytes));
+        std::memcpy(mapped, vertices, size_t(vertexBytes));
+        std::memcpy(static_cast<char*>(mapped) + vertexBytes, indices, size_t(indexBytes));
         vkUnmapMemory(gpu_.device, staging.memory);
 
         // Borrow the first frame's command buffer; nothing is in flight yet.
@@ -466,8 +486,8 @@ bool Renderer::uploadScene(const SceneMesh& scene) {
         VK_TRY(vkBeginCommandBuffer(cmd, &begin));
         const VkBufferCopy vertexCopy{0, 0, vertexBytes};
         const VkBufferCopy indexCopy{vertexBytes, 0, indexBytes};
-        vkCmdCopyBuffer(cmd, staging.handle, vertices_.handle, 1, &vertexCopy);
-        vkCmdCopyBuffer(cmd, staging.handle, indices_.handle, 1, &indexCopy);
+        vkCmdCopyBuffer(cmd, staging.handle, vertexBuffer->handle, 1, &vertexCopy);
+        vkCmdCopyBuffer(cmd, staging.handle, indexBuffer->handle, 1, &indexCopy);
         VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
         barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         barrier.dstAccessMask = VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_INDEX_READ_BIT;
@@ -497,7 +517,7 @@ bool Renderer::init(const GraphicsDevice& gpu, VkFormat colorFormat, VkExtent2D 
         createAttachment(colorFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, VK_IMAGE_ASPECT_COLOR_BIT, &msaaColor_) &&
         createAttachment(kDepthFormat, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT, VK_IMAGE_ASPECT_DEPTH_BIT, &depth_) &&
         createRenderPass(colorFormat) && createFramebuffers(colorFormat, targets) && createFrames() &&
-        createPipelines(shaders) && uploadScene(scene);
+        createPipelines(shaders) && uploadScene(scene) && uploadModels();
     if (ok) VLOGI("Renderer ready: %ux%u per eye, 4x MSAA, %u triangles", size.width, size.height, indexCount_ / 3);
     return ok;
 }
@@ -530,6 +550,24 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
         if (instanceCount[i]) std::memcpy(instances + used, list.data(), instanceCount[i] * sizeof(Instance));
         used += instanceCount[i];
     }
+    // Detailed models: only the copies that either eye can see.
+    struct Copies { ModelRange range; uint32_t first, count; };
+    Copies copies[kModels * kLods];
+    size_t copyCount = 0;
+    for (int m = 0; m < kModels; ++m)
+        for (int lod = 0; lod < kLods; ++lod) {
+            const uint32_t first = used;
+            for (const Instance& i : objects.models[m][lod]) {
+                if (used >= DrawList::kMaxInstances) break;
+                const Vec3 c = kModelCentre[m], at{i.rows[0][0] * c.x + i.rows[0][1] * c.y + i.rows[0][2] * c.z + i.rows[0][3],
+                                                   i.rows[1][0] * c.x + i.rows[1][1] * c.y + i.rows[1][2] * c.z + i.rows[1][3],
+                                                   i.rows[2][0] * c.x + i.rows[2][1] * c.y + i.rows[2][2] * c.z + i.rows[2][3]};
+                const Vec3 reach{kModelRadius[m], kModelRadius[m], kModelRadius[m]};
+                if (!boxInView(u.viewProj[0], at - reach, at + reach) && !boxInView(u.viewProj[1], at - reach, at + reach)) continue;
+                instances[used++] = i;
+            }
+            if (used > first && models_.range[m][lod].indexCount) copies[copyCount++] = {models_.range[m][lod], first, used - first};
+        }
     // Bodywork is copied only when its shape has changed since this frame slot last saw it.
     struct Panel { uint32_t first, count, instance; int32_t vertices; };
     Panel panels[kCarInstances];
@@ -596,6 +634,19 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
                              shapes_[i].firstVertex, firstInstance[i]);
     }
 
+    trianglesDrawn_ = 0;
+    if (copyCount) {
+        vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, modelPipeline_);
+        vkCmdBindVertexBuffers(f.commands, 0, 1, &modelVertices_.handle, offsets);
+        vkCmdBindIndexBuffer(f.commands, modelIndices_.handle, 0, VK_INDEX_TYPE_UINT32);
+        for (size_t i = 0; i < copyCount; ++i) {
+            vkCmdDrawIndexed(f.commands, copies[i].range.indexCount, copies[i].count, copies[i].range.firstIndex, copies[i].range.firstVertex, copies[i].first);
+            trianglesDrawn_ += copies[i].range.indexCount / 3 * copies[i].count;
+        }
+        vkCmdBindVertexBuffers(f.commands, 0, 1, &vertices_.handle, offsets);
+        vkCmdBindIndexBuffer(f.commands, indices_.handle, 0, VK_INDEX_TYPE_UINT32);
+    }
+
     if (panelCount) {
         vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, carPipeline_);
         vkCmdBindVertexBuffers(f.commands, 0, 1, &f.cars.handle, offsets);
@@ -605,7 +656,6 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
 
     vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, worldPipeline_);
     findVisible(chunks_, u.viewProj, (eyes[0].position + eyes[1].position) * 0.5f, &visible_);
-    trianglesDrawn_ = 0;
     for (const DrawRange& r : visible_) {
         vkCmdDrawIndexed(f.commands, r.count, 1, r.first, 0, 0);
         trianglesDrawn_ += r.count / 3;
@@ -645,6 +695,8 @@ void Renderer::shutdown() {
     vkDeviceWaitIdle(d);
     destroyBuffer(&vertices_);
     destroyBuffer(&indices_);
+    destroyBuffer(&modelVertices_);
+    destroyBuffer(&modelIndices_);
     for (Frame& f : frames_) {
         vkDestroyFence(d, f.fence, nullptr);
         destroyBuffer(&f.uniforms);
@@ -656,6 +708,7 @@ void Renderer::shutdown() {
     vkDestroyPipeline(d, skyPipeline_, nullptr);
     vkDestroyPipeline(d, objectPipeline_, nullptr);
     vkDestroyPipeline(d, carPipeline_, nullptr);
+    vkDestroyPipeline(d, modelPipeline_, nullptr);
     vkDestroyPipeline(d, shadowPipeline_, nullptr);
     vkDestroyPipeline(d, puffPipeline_, nullptr);
     vkDestroyPipelineLayout(d, pipelineLayout_, nullptr);

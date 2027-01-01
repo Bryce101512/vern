@@ -121,7 +121,7 @@ void ServerWorld::blast(const BlastNet& b, int except, double now) {
         const float share = blastShare(spec, length(head + line * along - b.position));
         if (share < 0.02f || !canSee(from, who.state)) continue;
         // Armour helps those in the tank, unless it lands in their laps.
-        const float cover = !who.state.seat ? 1.0f : !inTank(Seat(who.state.seat)) ? 0.5f : insideTurret(physics_.pose(props_[kTank].body), b.position) ? 1.0f : 0.22f;
+        const float cover = !who.state.seat ? 1.0f : !inTank(Seat(who.state.seat)) ? 0.5f : 0.06f;
         hurt(i, spec.damage * share * cover, b.by, now);
     }
     for (size_t i = 0; i < kFirstGrenade; ++i) {

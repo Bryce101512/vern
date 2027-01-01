@@ -8,15 +8,15 @@ float seatX(Seat s) { return (isLeft(s) ? -1.0f : 1.0f) * (inHelicopter(s) ? 0.4
 }  // namespace
 
 Vec3 seatEyes(Seat s) {
-    if (s == Seat::TankDriver) return {-0.50f, 1.64f, -1.12f};
-    if (inTurret(s)) return s == Seat::Gunner ? Vec3{-0.54f, 1.26f, -0.12f} : Vec3{0.52f, 1.34f, 0.30f};
+    if (s == Seat::TankDriver) return {-0.50f, 1.22f, -1.20f};
+    if (inTurret(s)) return s == Seat::Gunner ? Vec3{-0.58f, 0.42f, -0.52f} : Vec3{0.50f, 1.00f, 0.27f};
     if (inHelicopter(s)) return {seatX(s), isRear(s) ? 1.60f : 1.56f, isRear(s) ? 0.58f : -0.50f};
     return {seatX(s), isRear(s) ? 1.62f : 1.55f, isRear(s) ? 1.02f : 0.16f};
 }
-float seatFloor(Seat s) { return s == Seat::TankDriver ? 0.52f : inTurret(s) ? 0.06f : kCarFloor; }
+float seatFloor(Seat s) { return s == Seat::TankDriver ? 0.48f : s == Seat::Gunner ? tank::kBasket : s == Seat::Loader ? -0.17f : kCarFloor; }
 Vec3 seatCushion(Seat s) {
-    if (s == Seat::TankDriver) return {-0.50f, 0.90f, -1.04f};
-    if (inTurret(s)) return seatEyes(s) + Vec3{0, -0.74f, 0.08f};
+    if (s == Seat::TankDriver) return {-0.50f, 0.56f, -1.14f};
+    if (inTurret(s)) return s == Seat::Gunner ? Vec3{-0.58f, -0.32f, -0.46f} : Vec3{0.50f, 0.28f, 0.33f};
     if (inHelicopter(s)) return {seatX(s), isRear(s) ? 0.88f : 0.84f, isRear(s) ? 0.66f : -0.42f};
     return {seatX(s), isRear(s) ? 0.92f : 0.84f, isRear(s) ? 1.10f : 0.24f};
 }

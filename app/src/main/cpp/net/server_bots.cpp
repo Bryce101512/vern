@@ -265,7 +265,7 @@ void ServerWorld::botShoots(int id, double now) {
     bool head = false;
     for (int i = 0; i < kMaxPlayers; ++i) {
         const Player& t = players_[i];
-        if (i == id || !there(t) || !t.placed || t.health <= 0 || t.team == me.team) continue;
+        if (i == id || !there(t) || !t.placed || t.health <= 0 || t.team == me.team || inTank(Seat(t.state.seat))) continue;  // armour
         const Pose space = seatSpace(t.state);
         const Vec3 top = (space * t.state.head).position, feet = t.state.seat ? top - Vec3{0, 0.7f, 0} : t.state.feet + Vec3{0, 0.1f, 0};
         float s;

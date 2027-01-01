@@ -46,6 +46,10 @@ void Game::useTank(const PlayerInput& input, float dt) {
     }
 
     const Seat now = Seat(player_.seat());
+    if (online_.isOurs(kTank)) {
+        const Quat turned = physics_.pose(body).rotation;
+        tank_.feel(dot(physics_.velocity(body), rotate(turned, {0, 0, -1})), dot(physics_.spin(body), rotate(turned, {0, 1, 0})));
+    }
     const bool works = online_.wear(2) < 1;
     const auto handsIn = [&](DriverHand hands[2]) {
         const Pose toSeat = inverse(carSoon(dt));
@@ -59,13 +63,13 @@ void Game::useTank(const PlayerInput& input, float dt) {
     if (now == Seat::TankDriver) {
         DriverHand hands[2];
         handsIn(hands);
-        TrackCommand c = tank_.driveWith(hands, input.moveX, input.moveY, dt);
         const float power = works ? mixf(0.55f, 1.0f, 1 - online_.wear(2)) : 0;
-        physics_.driveTracks(body, c.left * power, c.right * power, works ? c.brake : 1);
+        const TrackCommand c = tank_.driveWith(hands, input.moveX, input.moveY, power, dt);
+        physics_.driveTracks(body, c.left, c.right);
         for (int i = 0; i < 2; ++i) { player_.setBusy(i, tank_.holding(i)); keyBuzz_[i] = std::max(keyBuzz_[i], tank_.buzz(i)); }
         const PhysicsWorld::TrackState t = physics_.tracks(body);
         const float lever[2] = {tank_.lever(0), tank_.lever(1)};
-        online_.setTracks(t.speed, lever, works ? std::max(t.rpm, 0.16f) : 0);
+        online_.setTracks(t.speed, lever, works ? 0.16f + 0.74f * tank_.effort() : 0);
         // On its side, going nowhere: put it back on its tracks.
         const Pose at = physics_.pose(body);
         flipped_ = rotate(at.rotation, {0, 1, 0}).y < 0.45f && length(physics_.velocity(body)) < 0.8f ? flipped_ + dt : 0;
@@ -74,7 +78,8 @@ void Game::useTank(const PlayerInput& input, float dt) {
             flipped_ = 0;
         }
     } else if (online_.isOurs(kTank)) {
-        physics_.driveTracks(body, 0, 0, 1);
+        const TrackCommand c = tank_.rollOut(dt);
+        physics_.driveTracks(body, c.left, c.right);
         const PhysicsWorld::TrackState t = physics_.tracks(body);
         const float lever[2] = {};
         online_.setTracks(t.speed, lever, 0);
@@ -157,7 +162,7 @@ void Game::cannonBlast(const ShotNet& s) {
     effects_.muzzle(s.from, s.direction, 6.0f, 7.0f);
     effects_.cannon(s.from, s.direction, surfaceAt(s.from), physics_);
     const Pose turret = online_.propPose(kTank) * tank::turretPose(online_.tank().yaw);
-    effects_.emptyShell((turret * Pose{{0.05f, tank::kTrunnion.y - 0.05f, 0.35f}, {}}).position, rotate(turret.rotation, {0.5f, 0.3f, 1.3f}), turret.position.y + 0.10f);
+    effects_.emptyShell((turret * Pose{{0.05f, tank::kTrunnion.y - 0.05f, 0.15f}, {}}).position, rotate(turret.rotation, {0.5f, 0.3f, 1.3f}), turret.position.y + 0.10f);
     if (online_.isOurs(kTank)) physics_.push(props_[kTank].body, (turret * Pose{tank::kTrunnion, {}}).position, s.direction * (-tank::kMass * 0.42f));
     const float far = length(player_.head().position - s.from);
     if (far < 9) {
@@ -229,7 +234,7 @@ void Game::drawTank(float dt) {
     draw_.ambient = ambientAt(pose.position + Vec3{0, 2.3f, 0});
     Tank::Look look;
     std::copy(std::begin(taken), std::end(taken), std::begin(look.occupied));
-    look.inside = far < 6;
+    look.inside = far < 9;
     look.health = health;
     const Vec3 up = rotate(pose.rotation, {0, 1, 0});
     for (int side = 0; side < 2; ++side)
@@ -241,7 +246,7 @@ void Game::drawTank(float dt) {
             out += (goal - out) * easing(25, dt);
             look.ground[side][i] = out;
         }
-    tank_.draw(draw_, pose, state, cars_[tankCar_].skin, uint8_t(tankCar_), look, dt);
+    tank_.draw(draw_, pose, state, look, dt);
 
     const float speed = length(velocity);
     for (int side = 0; side < 2; ++side) {
@@ -270,9 +275,9 @@ void Game::drawTank(float dt) {
         static const char* const kLoader[] = {"TAKE A SHELL FROM THE RACK BEHIND YOU", "PUSH IT INTO THE BACK OF THE GUN", "B - TO THE DRIVERS SEAT     A - GET OUT"};
         const char* const* lines = seat == Seat::TankDriver ? kDriver : seat == Seat::Gunner ? kGunner : kLoader;
         draw_.space = online_.seatSpace(seat);
-        const Vec3 at = seatEyes(seat) + (seat == Seat::TankDriver ? Vec3{0, -0.13f, -0.85f} : Vec3{0, -0.22f, -0.80f});
-        for (int i = 0; i < 3; ++i) drawText(draw_, lines[i], at - Vec3{0, 0.032f * float(i), 0}, {1, 0, 0}, {0, 1, 0}, 0.0165f, {0.75f, 0.78f, 0.76f, Material::Glow});
-        if (health < 0.5f) drawText(draw_, health <= 0 ? "KNOCKED OUT - GET OUT" : "BADLY HIT", at + Vec3{0, 0.045f, 0}, {1, 0, 0}, {0, 1, 0}, 0.022f, {1.0f, 0.20f, 0.04f, Material::Glow});
+        const Vec3 at = seatEyes(seat) + (seat == Seat::TankDriver ? Vec3{0, 0.190f, -0.31f} : seat == Seat::Gunner ? Vec3{0.02f, -0.150f, -0.44f} : Vec3{0, -0.10f, -0.26f});
+        for (int i = 0; i < 3; ++i) drawText(draw_, lines[i], at - Vec3{0, 0.0175f * float(i), 0}, {1, 0, 0}, {0, 1, 0}, seat == Seat::Gunner ? 0.0074f : 0.0088f, {0.75f, 0.78f, 0.76f, Material::Glow});
+        if (health < 0.5f) drawText(draw_, health <= 0 ? "KNOCKED OUT - GET OUT" : "BADLY HIT", at + Vec3{0, 0.024f, 0}, {1, 0, 0}, {0, 1, 0}, 0.012f, {1.0f, 0.20f, 0.04f, Material::Glow});
         draw_.space = {};
     }
 }

@@ -33,6 +33,12 @@ const uint32_t kPuffVert[] = {
 const uint32_t kPuffFrag[] = {
 #include "puff.frag.inc"
 };
+const uint32_t kModelVert[] = {
+#include "model.vert.inc"
+};
+const uint32_t kModelFrag[] = {
+#include "model.frag.inc"
+};
 }  // namespace
 
 ShaderSet builtinShaders() {
@@ -40,6 +46,7 @@ ShaderSet builtinShaders() {
             {kSkyVert, sizeof(kSkyVert)}, {kSkyFrag, sizeof(kSkyFrag)},
             {kObjectVert, sizeof(kObjectVert)}, {kObjectFrag, sizeof(kObjectFrag)},
             {kShadowVert, sizeof(kShadowVert)}, {kShadowFrag, sizeof(kShadowFrag)},
-            {kPuffVert, sizeof(kPuffVert)}, {kPuffFrag, sizeof(kPuffFrag)}};
+            {kPuffVert, sizeof(kPuffVert)}, {kPuffFrag, sizeof(kPuffFrag)},
+            {kModelVert, sizeof(kModelVert)}, {kModelFrag, sizeof(kModelFrag)}};
 }
 }  // namespace vern

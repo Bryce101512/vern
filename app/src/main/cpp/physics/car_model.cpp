@@ -538,13 +538,14 @@ CarModel makeHelicopter() {
 // -------------------------------------------------------------------- tank
 
 // An open-topped medium tank. The turret is drawn by game/tank.cpp, because it turns.
+// Only its shape for physics: how it looks is in tools/models/tank.py.
 CarModel makeTank() {
     using namespace tank;
     CarModel m;
     m.mass = kMass;
     m.centre = {0, 0.72f, 0.05f};
     m.coreLo = {-0.9f, 0.60f, -2.0f};
-    m.coreHi = {0.9f, 1.20f, 2.0f};
+    m.coreHi = {0.9f, 1.40f, 2.0f};
     m.length = 2 * kHalfLong;
     m.crashSpeed = 1e9f;
 
@@ -557,61 +558,13 @@ CarModel makeTank() {
     g.strength = [](Vec3) { return 0.0f; };
     m.cage = buildCage(g);
 
+    // Closed all round: nothing gets in to the crew.
     const auto hull = [&](Vec3 lo, Vec3 hi) { m.hull.push_back({lo, hi, -1, {}}); };
     hull({-0.94f, kBelly, -2.20f}, {0.94f, 0.96f, 2.45f});
     hull({-0.94f, 0.66f, -2.55f}, {0.94f, 0.96f, -2.20f});
-    hull({-kHalfWide, 0.96f, -1.95f}, {kHalfWide, kDeck, 2.55f});
-    hull({-kHalfWide, 0.96f, -2.45f}, {kHalfWide, 1.12f, -1.95f});
-    const float z0 = kTurret.z - kHalfTurret, z1 = kTurret.z + kHalfTurret, top = kDeck + kWall;
-    for (float s : {-1.0f, 1.0f}) hull({s > 0 ? kHalfTurret - 0.10f : -kHalfTurret, kDeck, z0}, {s > 0 ? kHalfTurret : 0.10f - kHalfTurret, top, z1});
-    hull({-kHalfTurret + 0.1f, kDeck, z0 - 0.1f}, {kHalfTurret - 0.1f, top, z0});
-    hull({-kHalfTurret + 0.1f, kDeck, z1 - 0.1f}, {kHalfTurret - 0.1f, top, z1});
-
-    Press press(m, 1);
-    // Nose: lower plate, glacis, then the deck with the driver's hatch in it.
-    const auto across = [&](CarPart part, float half, float z0, float y0, float z1, float y1, int nu, int nv) {
-        press.sheet(part, nu, nv, [&](float u, float v) { return Vec3{mixf(-half, half, u), mixf(y0, y1, v), mixf(z0, z1, v)}; });
-    };
-    across(CarPart::Body, 0.94f, -2.05f, kBelly, -2.60f, 0.78f, 6, 2);
-    across(CarPart::Body, 0.94f, -2.60f, 0.78f, -2.42f, 1.02f, 6, 1);
-    across(CarPart::Body, kHalfWide, -2.42f, 1.02f, -1.72f, kDeck, 10, 4);
-    across(CarPart::Body, kHalfWide, kWellHi.z, kDeck, 1.45f, kDeck, 10, 8);
-    press.flat(CarPart::Body, {-kHalfWide, kDeck, kWellLo.z}, {kHalfWide + kWellLo.x, 0, 0}, {0, 0, kWellHi.z - kWellLo.z}, 2, 2);
-    press.flat(CarPart::Body, {kWellHi.x, kDeck, kWellLo.z}, {kHalfWide - kWellHi.x, 0, 0}, {0, 0, kWellHi.z - kWellLo.z}, 4, 2);
-    const Vec3 deep{0, kWellHi.y - kWellLo.y, 0}, wide{kWellHi.x - kWellLo.x, 0, 0}, along{0, 0, kWellHi.z - kWellLo.z};
-    press.flat(CarPart::Dark, kWellLo, wide, along, 2, 2);     // the driver's floor
-    press.flat(CarPart::Dark, kWellLo + along, wide, deep, 2, 2);
-    press.flat(CarPart::Dark, kWellLo + wide, wide * -1.0f, deep, 2, 2);
-    press.flat(CarPart::Dark, kWellLo, along, deep, 2, 2);
-    press.flat(CarPart::Dark, kWellLo + wide + along, along * -1.0f, deep, 2, 2);
-    across(CarPart::Dark, kHalfWide, 1.45f, kDeck, 2.52f, kDeck - 0.06f, 10, 4);          // engine deck
-    across(CarPart::Body, kHalfWide, 2.52f, kDeck - 0.06f, 2.62f, 0.98f, 10, 1);
-    across(CarPart::Body, 0.94f, 2.62f, 0.98f, 2.40f, kBelly, 6, 2);
-    press.flat(CarPart::Black, {0.94f, kBelly, 2.40f}, {-1.88f, 0, 0}, {0, 0, -4.45f}, 4, 6);  // belly
-    for (float s : {-1.0f, 1.0f}) {
-        // Side of the hull behind the wheels, and the box over the track with its skirt.
-        const auto wall = [&](CarPart part, float x, float z0, float z1, float y0, float y1, int nu, int nv) {
-            press.sheet(part, nu, nv, [&](float u, float v) { return Vec3{s * x, mixf(y0, y1, v), mixf(z0, z1, s > 0 ? 1 - u : u)}; });
-        };
-        wall(CarPart::Dark, 0.94f, -2.30f, 2.45f, kBelly, 1.00f, 8, 2);
-        press.sheet(CarPart::Body, 12, 2, [&](float u, float v) {
-            const float z = mixf(-2.42f, 2.60f, s > 0 ? 1 - u : u), top = z < -1.72f ? mixf(1.02f, kDeck, (z + 2.42f) / 0.70f) : z > 1.45f ? kDeck - 0.06f * (z - 1.45f) / 1.07f : kDeck;
-            return Vec3{s * kHalfWide, mixf(0.94f, top, v), z};
-        });
-        press.flat(CarPart::Dark, {s > 0 ? 0.94f : -kHalfWide, 0.945f, -2.42f}, {kHalfWide - 0.94f, 0, 0}, {0, 0, 5.02f}, 1, 8);  // underside of it
-        for (int k = 0; k < 5; ++k) {  // skirt plates, with gaps
-            const float a = -2.10f + 0.86f * float(k);
-            press.box(CarPart::Body, {s > 0 ? kHalfWide : -kHalfWide - 0.025f, 0.70f, a}, {s > 0 ? kHalfWide + 0.025f : -kHalfWide, 1.00f, a + 0.82f}, 1, 1, 2);
-        }
-        press.box(CarPart::Body, {s * 1.16f - 0.20f, kDeck - 0.02f, 1.55f}, {s * 1.16f + 0.20f, kDeck + 0.16f, 2.35f}, 1, 1, 2);  // stowage
-        press.disc(s < 0 ? CarPart::HeadlightLeft : CarPart::HeadlightRight, {s * 1.18f, 1.10f, -2.42f}, 0.075f, -1);
-        press.box(CarPart::Black, {s * 1.18f - 0.10f, 1.02f, -2.41f}, {s * 1.18f + 0.10f, 1.20f, -2.28f}, 1, 1, 1);
-        press.box(CarPart::Steel, {s * 0.55f - 0.05f, 0.62f, -2.72f}, {s * 0.55f + 0.05f, 0.76f, -2.50f}, 1, 1, 1);  // tow eyes
-        press.flat(CarPart::TailLights, {s * 1.15f - 0.06f, 1.08f, 2.63f}, {0.12f, 0, 0}, {0, 0.05f, 0}, 1, 1);
-        press.box(CarPart::Steel, {s * 0.55f - 0.10f, 0.96f, 2.52f}, {s * 0.55f + 0.10f, 1.10f, 2.80f}, 1, 1, 1);    // exhausts
-    }
-    for (int i = 0; i < 9; ++i) press.box(CarPart::Black, {-0.85f, kDeck - 0.03f, 1.56f + 0.10f * float(i)}, {0.85f, kDeck + 0.015f, 1.60f + 0.10f * float(i)}, 2, 1, 1);  // grille
-    press.finish();
+    hull({-kHalfWide, 0.96f, -1.75f}, {kHalfWide, kDeck, 2.55f});
+    hull({-kHalfWide, 0.96f, -2.50f}, {kHalfWide, 1.08f, -1.75f});
+    hull({kTurret.x - kHalfTurret, kDeck, kTurret.z - kHalfTurret}, {kTurret.x + kHalfTurret, kDeck + kWall, kTurret.z + kHalfTurret});
     return m;
 }
 

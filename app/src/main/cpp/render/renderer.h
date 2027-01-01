@@ -29,7 +29,7 @@ struct ShaderCode {
 };
 
 struct ShaderSet {
-    ShaderCode worldVert, worldFrag, skyVert, skyFrag, objectVert, objectFrag, shadowVert, shadowFrag, puffVert, puffFrag;
+    ShaderCode worldVert, worldFrag, skyVert, skyFrag, objectVert, objectFrag, shadowVert, shadowFrag, puffVert, puffFrag, modelVert, modelFrag;
 };
 
 // The shaders compiled into the app by CMake.
@@ -81,7 +81,7 @@ private:
         uint32_t firstIndex = 0, indexCount = 0;
         int32_t firstVertex = 0;
     };
-    enum class Layout { None, World, Object, Car, Shadow, Puff };
+    enum class Layout { None, World, Object, Car, Shadow, Puff, Model };
 
     bool findMemory(uint32_t typeBits, VkMemoryPropertyFlags wanted, uint32_t* index) const;
     bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, Buffer* out);
@@ -94,6 +94,8 @@ private:
     bool createPipelines(const ShaderSet& shaders);
     bool createPipeline(const ShaderCode& vert, const ShaderCode& frag, Layout layout, VkPipeline* out);
     bool uploadScene(const SceneMesh& scene);
+    bool uploadModels();
+    bool upload(const void* vertices, VkDeviceSize vertexBytes, const void* indices, VkDeviceSize indexBytes, Buffer* vertexBuffer, Buffer* indexBuffer);
 
     GraphicsDevice gpu_;
     VkPhysicalDeviceMemoryProperties memory_{};
@@ -110,7 +112,10 @@ private:
     VkPipeline skyPipeline_ = VK_NULL_HANDLE;
     VkPipeline objectPipeline_ = VK_NULL_HANDLE;
     VkPipeline carPipeline_ = VK_NULL_HANDLE;  // the same, but both sides of the metal show
-    uint32_t carFirstIndex_[4] = {};
+    uint32_t carFirstIndex_[3] = {};
+    VkPipeline modelPipeline_ = VK_NULL_HANDLE;
+    ModelFile models_;
+    Buffer modelVertices_, modelIndices_;
     VkPipeline shadowPipeline_ = VK_NULL_HANDLE;
     VkPipeline puffPipeline_ = VK_NULL_HANDLE;
     std::vector<Chunk> chunks_;

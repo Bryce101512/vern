@@ -183,9 +183,14 @@ someone else. Inside one, the shaders hide the view by distance.
 
 ## How the tank works
 
-The hull is one more car model, with armour instead of metal that bends. Jolt's tracked-vehicle controller moves it;
-`PhysicsWorld::driveTracks` limits how sharply it turns. It weighs 6.5 tonnes in physics, because solvers
-dislike very heavy things beside very light ones.
+The hull is one more car model for physics, with armour instead of metal that bends. It weighs 6.5 tonnes there, because
+solvers dislike very heavy things beside very light ones.
+
+There is no gearbox: each track has a speed it is asked to run at, and `TankController` in `physics/physics_world.cpp`
+pushes the hull towards it as hard as the track grips. `Tank::driveWith` turns the two levers into a speed and a turn, and lets
+both build up and die away. Hands tremble and are never level, so the levers are smoothed and a small difference between them counts as none.
+
+Its crew sits inside. The windows are real openings in the model, so the world outside is simply there, in full depth.
 
 Two people share it. The driver's headset runs the hull, as with the jeep. The gunner's headset says where
 the turret points, and the server puts both halves into one `TankNet`. Everyone in the turret is positioned in
@@ -193,6 +198,17 @@ the turret's own space (`seatFrame` in `game/seats.h`), so they turn with it exa
 
 Empty cars do not collide with a moving tank. `PhysicsWorld::flatten` presses their metal down under the
 tracks instead, and gives the tank a jolt. That is cheaper than a crash and never leaves it stuck on a roof.
+
+## How the detailed models work
+
+`tools/models` holds a small modelling kit in Python (`kit.py`) and a file for each thing made with it. `build.py` runs them all
+and writes `render/models.bin`, which `render/models.S` builds into the program, and `render/model_names.h`. Nobody needs Python to build the game.
+
+- Every model comes in three versions: near, middling and far. `DrawList::model` picks by how large it will look; the renderer leaves out copies that neither eye sees.
+- There are no textures. Each corner carries a colour, a finish (paint, gunmetal, steel, rubber, cloth...), how much of its colour the game decides, and how worn
+  it is. `shaders/finish.glsl` adds grain, camouflage, scratches down to bare metal, and reflections of the sky.
+- `bake.cpp` works out beforehand how dark every corner and gap is. Inside the tank it also bakes the light of the small lamps.
+- Edges are bevelled, because real ones catch the light.
 
 ## How the helicopter works
 

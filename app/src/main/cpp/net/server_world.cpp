@@ -140,7 +140,7 @@ void ServerWorld::release(Prop& prop) {
         jeep_ = std::move(parked);
     }
     if (&prop == &props_[kTank]) {
-        physics_.driveTracks(prop.body, 0, 0, 1);
+        physics_.driveTracks(prop.body, 0, 0);
         for (float& v : tank_.speed) v = 0;
         for (float& v : tank_.lever) v = 0;
         tank_.rpm = 0;
