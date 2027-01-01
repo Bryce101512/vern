@@ -1,9 +1,11 @@
 #include "renderer.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 
 #include "../core/log.h"
+#include "shapes.h"
 
 // Logs the failing call and returns false from the enclosing function.
 #define VK_TRY(call)                                                        \
@@ -28,6 +30,9 @@ struct FrameUniforms {
 static_assert(sizeof(FrameUniforms) == 64 * 4 + 16 * 3);
 
 constexpr uint32_t kBothEyes = 0b11;
+
+constexpr VkDeviceSize kInstanceBytes = DrawList::kMaxInstances * sizeof(Instance);
+constexpr VkDeviceSize kShadowBytes = DrawList::kMaxShadows * sizeof(ContactShadow);
 
 }  // namespace
 
@@ -241,6 +246,11 @@ bool Renderer::createFrames() {
             return false;
         VK_TRY(vkMapMemory(gpu_.device, f.uniforms.memory, 0, VK_WHOLE_SIZE, 0, &f.mapped));
 
+        if (!createBuffer(kInstanceBytes + kShadowBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &f.moving))
+            return false;
+        VK_TRY(vkMapMemory(gpu_.device, f.moving.memory, 0, VK_WHOLE_SIZE, 0, &f.movingMapped));
+
         VkDescriptorSetAllocateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         set.descriptorPool = descriptorPool_;
         set.descriptorSetCount = 1;
@@ -266,11 +276,13 @@ bool Renderer::createPipelines(const ShaderSet& shaders) {
     layout.setLayoutCount = 1;
     layout.pSetLayouts = &setLayout_;
     VK_TRY(vkCreatePipelineLayout(gpu_.device, &layout, nullptr, &pipelineLayout_));
-    return createPipeline(shaders.worldVert, shaders.worldFrag, true, &worldPipeline_) &&
-           createPipeline(shaders.skyVert, shaders.skyFrag, false, &skyPipeline_);
+    return createPipeline(shaders.worldVert, shaders.worldFrag, Layout::World, &worldPipeline_) &&
+           createPipeline(shaders.skyVert, shaders.skyFrag, Layout::None, &skyPipeline_) &&
+           createPipeline(shaders.objectVert, shaders.objectFrag, Layout::Object, &objectPipeline_) &&
+           createPipeline(shaders.shadowVert, shaders.shadowFrag, Layout::Shadow, &shadowPipeline_);
 }
 
-bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, bool hasVertices, VkPipeline* out) {
+bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, Layout layout, VkPipeline* out) {
     VkShaderModule modules[2] = {VK_NULL_HANDLE, VK_NULL_HANDLE};
     const ShaderCode* code[2] = {&vert, &frag};
     for (int i = 0; i < 2; ++i) {
@@ -293,23 +305,38 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, bo
         stages[i].pName = "main";
     }
 
-    const VkVertexInputBindingDescription binding{0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX};
-    const VkVertexInputAttributeDescription attributes[4] = {
-        {0, 0, VK_FORMAT_R32G32B32_SFLOAT, uint32_t(offsetof(Vertex, position))},
-        {1, 0, VK_FORMAT_R8G8B8A8_SNORM, uint32_t(offsetof(Vertex, normal))},
-        {2, 0, VK_FORMAT_R8G8B8A8_UNORM, uint32_t(offsetof(Vertex, color))},
-        {3, 0, VK_FORMAT_R8G8B8A8_UNORM, uint32_t(offsetof(Vertex, surface))},
+    std::vector<VkVertexInputBindingDescription> bindings;
+    std::vector<VkVertexInputAttributeDescription> attributes;
+    const auto field = [&](uint32_t binding, VkFormat format, size_t offset) {
+        attributes.push_back({uint32_t(attributes.size()), binding, format, uint32_t(offset)});
     };
-    VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
-    if (hasVertices) {
-        vertexInput.vertexBindingDescriptionCount = 1;
-        vertexInput.pVertexBindingDescriptions = &binding;
-        vertexInput.vertexAttributeDescriptionCount = 4;
-        vertexInput.pVertexAttributeDescriptions = attributes;
+    if (layout == Layout::World || layout == Layout::Object) {
+        bindings.push_back({0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX});
+        field(0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position));
+        field(0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(Vertex, normal));
     }
+    if (layout == Layout::World) {
+        field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Vertex, color));
+        field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Vertex, surface));
+    } else if (layout == Layout::Object) {
+        bindings.push_back({1, sizeof(Instance), VK_VERTEX_INPUT_RATE_INSTANCE});
+        for (size_t row = 0; row < 3; ++row) field(1, VK_FORMAT_R32G32B32A32_SFLOAT, row * 4 * sizeof(float));
+        field(1, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Instance, color));
+        field(1, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Instance, surface));
+    } else if (layout == Layout::Shadow) {
+        bindings.push_back({0, sizeof(ContactShadow), VK_VERTEX_INPUT_RATE_INSTANCE});
+        field(0, VK_FORMAT_R32G32B32A32_SFLOAT, 0);
+        field(0, VK_FORMAT_R32G32B32A32_SFLOAT, 4 * sizeof(float));
+    }
+    VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
+    vertexInput.vertexBindingDescriptionCount = uint32_t(bindings.size());
+    vertexInput.pVertexBindingDescriptions = bindings.data();
+    vertexInput.vertexAttributeDescriptionCount = uint32_t(attributes.size());
+    vertexInput.pVertexAttributeDescriptions = attributes.data();
+    const bool solid = layout == Layout::World || layout == Layout::Object;
 
     VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-    assembly.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    assembly.topology = layout == Layout::Shadow ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
     VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     viewport.viewportCount = 1;
@@ -317,7 +344,7 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, bo
 
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.cullMode = hasVertices ? VkCullModeFlags(VK_CULL_MODE_BACK_BIT) : VkCullModeFlags(VK_CULL_MODE_NONE);
+    raster.cullMode = solid ? VkCullModeFlags(VK_CULL_MODE_BACK_BIT) : VkCullModeFlags(VK_CULL_MODE_NONE);
     raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     raster.lineWidth = 1.0f;
 
@@ -328,10 +355,19 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, bo
     // last, so it only shades pixels that nothing else covered.
     VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     depth.depthTestEnable = VK_TRUE;
-    depth.depthWriteEnable = hasVertices ? VK_TRUE : VK_FALSE;
+    depth.depthWriteEnable = solid ? VK_TRUE : VK_FALSE;
     depth.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
 
     VkPipelineColorBlendAttachmentState blendAttachment{};
+    if (layout == Layout::Shadow) {
+        blendAttachment.blendEnable = VK_TRUE;
+        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
+        blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blendAttachment.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blendAttachment.alphaBlendOp = VK_BLEND_OP_ADD;
+    }
     blendAttachment.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
                                      VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
     VkPipelineColorBlendStateCreateInfo blend{VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO};
@@ -366,9 +402,18 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, bo
 // ------------------------------------------------------------- scene upload
 
 bool Renderer::uploadScene(const SceneMesh& scene) {
-    const VkDeviceSize vertexBytes = scene.vertices.size() * sizeof(Vertex);
-    const VkDeviceSize indexBytes = scene.indices.size() * sizeof(uint32_t);
+    // The unit shapes share the map's buffers, placed after it.
+    SceneMesh shapes;
     indexCount_ = uint32_t(scene.indices.size());
+    for (size_t i = 0; i < size_t(Shape::Count); ++i) {
+        const size_t before = shapes.indices.size();
+        appendShape(Shape(i), shapes);
+        shapes_[i] = {indexCount_ + uint32_t(before), uint32_t(shapes.indices.size() - before), int32_t(scene.vertices.size())};
+    }
+    const VkDeviceSize sceneVertexBytes = scene.vertices.size() * sizeof(Vertex);
+    const VkDeviceSize sceneIndexBytes = scene.indices.size() * sizeof(uint32_t);
+    const VkDeviceSize vertexBytes = sceneVertexBytes + shapes.vertices.size() * sizeof(Vertex);
+    const VkDeviceSize indexBytes = sceneIndexBytes + shapes.indices.size() * sizeof(uint32_t);
 
     if (!createBuffer(vertexBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, &vertices_) ||
@@ -383,8 +428,11 @@ bool Renderer::uploadScene(const SceneMesh& scene) {
             return false;
         void* mapped = nullptr;
         VK_TRY(vkMapMemory(gpu_.device, staging.memory, 0, VK_WHOLE_SIZE, 0, &mapped));
-        std::memcpy(mapped, scene.vertices.data(), size_t(vertexBytes));
-        std::memcpy(static_cast<char*>(mapped) + vertexBytes, scene.indices.data(), size_t(indexBytes));
+        char* to = static_cast<char*>(mapped);
+        std::memcpy(to, scene.vertices.data(), size_t(sceneVertexBytes));
+        std::memcpy(to + sceneVertexBytes, shapes.vertices.data(), size_t(vertexBytes - sceneVertexBytes));
+        std::memcpy(to + vertexBytes, scene.indices.data(), size_t(sceneIndexBytes));
+        std::memcpy(to + vertexBytes + sceneIndexBytes, shapes.indices.data(), size_t(indexBytes - sceneIndexBytes));
         vkUnmapMemory(gpu_.device, staging.memory);
 
         // Borrow the first frame's command buffer; nothing is in flight yet.
@@ -430,7 +478,7 @@ bool Renderer::init(const GraphicsDevice& gpu, VkFormat colorFormat, VkExtent2D 
     return ok;
 }
 
-bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSeconds) {
+bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSeconds, const DrawList& objects) {
     Frame& f = frames_[frameIndex_];
     frameIndex_ = (frameIndex_ + 1) % kFramesInFlight;
     VK_TRY(vkWaitForFences(gpu_.device, 1, &f.fence, VK_TRUE, UINT64_MAX));
@@ -445,6 +493,18 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
     const Vec3 sun = sunDirection();
     u.sunAndTime[0] = sun.x; u.sunAndTime[1] = sun.y; u.sunAndTime[2] = sun.z; u.sunAndTime[3] = timeSeconds;
     std::memcpy(f.mapped, &u, sizeof(u));
+
+    uint32_t firstInstance[size_t(Shape::Count)], instanceCount[size_t(Shape::Count)], used = 0;
+    Instance* instances = static_cast<Instance*>(f.movingMapped);
+    for (size_t i = 0; i < size_t(Shape::Count); ++i) {
+        const std::vector<Instance>& list = objects.shapes[i];
+        firstInstance[i] = used;
+        instanceCount[i] = uint32_t(std::min(list.size(), DrawList::kMaxInstances - used));
+        if (instanceCount[i]) std::memcpy(instances + used, list.data(), instanceCount[i] * sizeof(Instance));
+        used += instanceCount[i];
+    }
+    const uint32_t shadowCount = uint32_t(std::min(objects.shadows.size(), DrawList::kMaxShadows));
+    if (shadowCount) std::memcpy(static_cast<char*>(f.movingMapped) + kInstanceBytes, objects.shadows.data(), shadowCount * sizeof(ContactShadow));
 
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -467,14 +527,30 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
     vkCmdSetScissor(f.commands, 0, 1, &scissor);
     vkCmdBindDescriptorSets(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &f.descriptors, 0, nullptr);
 
-    vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, worldPipeline_);
-    const VkDeviceSize offset = 0;
-    vkCmdBindVertexBuffers(f.commands, 0, 1, &vertices_.handle, &offset);
+    const VkBuffer buffers[2] = {vertices_.handle, f.moving.handle};
+    const VkDeviceSize offsets[2] = {0, 0};
+    vkCmdBindVertexBuffers(f.commands, 0, 2, buffers, offsets);
     vkCmdBindIndexBuffer(f.commands, indices_.handle, 0, VK_INDEX_TYPE_UINT32);
+
+    // Nearest things first, so hands and body hide the map behind them cheaply.
+    vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, objectPipeline_);
+    for (size_t i = 0; i < size_t(Shape::Count); ++i) {
+        if (instanceCount[i])
+            vkCmdDrawIndexed(f.commands, shapes_[i].indexCount, instanceCount[i], shapes_[i].firstIndex,
+                             shapes_[i].firstVertex, firstInstance[i]);
+    }
+
+    vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, worldPipeline_);
     vkCmdDrawIndexed(f.commands, indexCount_, 1, 0, 0, 0);
 
     vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
     vkCmdDraw(f.commands, 3, 1, 0, 0);
+
+    if (shadowCount) {
+        vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
+        vkCmdBindVertexBuffers(f.commands, 0, 1, &f.moving.handle, &kInstanceBytes);
+        vkCmdDraw(f.commands, 4, shadowCount, 0, 0);
+    }
 
     vkCmdEndRenderPass(f.commands);
     VK_TRY(vkEndCommandBuffer(f.commands));
@@ -498,10 +574,13 @@ void Renderer::shutdown() {
     for (Frame& f : frames_) {
         vkDestroyFence(d, f.fence, nullptr);
         destroyBuffer(&f.uniforms);
+        destroyBuffer(&f.moving);
         f = {};
     }
     vkDestroyPipeline(d, worldPipeline_, nullptr);
     vkDestroyPipeline(d, skyPipeline_, nullptr);
+    vkDestroyPipeline(d, objectPipeline_, nullptr);
+    vkDestroyPipeline(d, shadowPipeline_, nullptr);
     vkDestroyPipelineLayout(d, pipelineLayout_, nullptr);
     vkDestroyDescriptorPool(d, descriptorPool_, nullptr);
     vkDestroyDescriptorSetLayout(d, setLayout_, nullptr);

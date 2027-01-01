@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../core/math.h"
+#include "draw_list.h"
 #include "../world/scene.h"
 
 namespace vern {
@@ -27,7 +28,7 @@ struct ShaderCode {
 };
 
 struct ShaderSet {
-    ShaderCode worldVert, worldFrag, skyVert, skyFrag;
+    ShaderCode worldVert, worldFrag, skyVert, skyFrag, objectVert, objectFrag, shadowVert, shadowFrag;
 };
 
 // The shaders compiled into the app by CMake.
@@ -40,7 +41,7 @@ public:
               const std::vector<VkImage>& targets, const ShaderSet& shaders, const SceneMesh& scene);
 
     // Records and submits one stereo frame into targets[targetIndex].
-    bool render(uint32_t targetIndex, const EyeView eyes[2], float timeSeconds);
+    bool render(uint32_t targetIndex, const EyeView eyes[2], float timeSeconds, const DrawList& objects);
 
     // Safe to call at any time, including after a failed init().
     void shutdown();
@@ -66,7 +67,14 @@ private:
         Buffer uniforms;
         void* mapped = nullptr;
         VkDescriptorSet descriptors = VK_NULL_HANDLE;
+        Buffer moving;  // this frame's instances, then its contact shadows
+        void* movingMapped = nullptr;
     };
+    struct ShapeRange {
+        uint32_t firstIndex = 0, indexCount = 0;
+        int32_t firstVertex = 0;
+    };
+    enum class Layout { None, World, Object, Shadow };
 
     bool findMemory(uint32_t typeBits, VkMemoryPropertyFlags wanted, uint32_t* index) const;
     bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, Buffer* out);
@@ -77,7 +85,7 @@ private:
     bool createFramebuffers(VkFormat colorFormat, const std::vector<VkImage>& targets);
     bool createFrames();
     bool createPipelines(const ShaderSet& shaders);
-    bool createPipeline(const ShaderCode& vert, const ShaderCode& frag, bool hasVertices, VkPipeline* out);
+    bool createPipeline(const ShaderCode& vert, const ShaderCode& frag, Layout layout, VkPipeline* out);
     bool uploadScene(const SceneMesh& scene);
 
     GraphicsDevice gpu_;
@@ -93,6 +101,9 @@ private:
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline worldPipeline_ = VK_NULL_HANDLE;
     VkPipeline skyPipeline_ = VK_NULL_HANDLE;
+    VkPipeline objectPipeline_ = VK_NULL_HANDLE;
+    VkPipeline shadowPipeline_ = VK_NULL_HANDLE;
+    ShapeRange shapes_[size_t(Shape::Count)];
     Buffer vertices_, indices_;
     uint32_t indexCount_ = 0;
     Frame frames_[kFramesInFlight];

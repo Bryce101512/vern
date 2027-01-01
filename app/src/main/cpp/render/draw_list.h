@@ -1,0 +1,85 @@
+// Everything that moves is drawn as stretched copies of a few simple shapes.
+// Game code fills a DrawList each frame; the renderer turns it into a handful
+// of GPU calls. No Vulkan here, so game code stays testable off-headset.
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
+#include "../core/math.h"
+#include "../world/scene.h"
+
+namespace vern {
+
+// All shapes fill the cube from -1 to 1 before stretching.
+enum class Shape : uint8_t { Cube, RoundedBox, Sphere, Cylinder, Count };
+
+// 56 bytes, read directly by shaders/object.vert.
+struct Instance {
+    float rows[3][4];
+    uint8_t color[4];
+    uint8_t surface[4];  // sun visibility, ambient, material, taper (width at +Y end / width at -Y end)
+};
+static_assert(sizeof(Instance) == 56);
+
+// Soft dark patch that ties an object to the ground. 32 bytes.
+struct ContactShadow {
+    float center[3];
+    float radiusX;
+    float axis[2];   // direction of the X radius on the ground (x, z)
+    float radiusZ;
+    float strength;
+};
+static_assert(sizeof(ContactShadow) == 32);
+
+struct Paint {
+    float r = 0.5f, g = 0.5f, b = 0.5f;  // linear
+    Material material = Material::Plain;
+};
+
+struct DrawList {
+    static constexpr size_t kMaxInstances = 1024;
+    static constexpr size_t kMaxShadows = 128;
+
+    std::vector<Instance> shapes[size_t(Shape::Count)];
+    std::vector<ContactShadow> shadows;
+    float sun = 1.0f;      // light applied to whatever is added next
+    float ambient = 0.9f;
+
+    void clear() {
+        for (auto& s : shapes) s.clear();
+        shadows.clear();
+    }
+
+    // x, y and z are the half-size axes of the stretched shape, in world space.
+    void add(Shape shape, Vec3 center, Vec3 x, Vec3 y, Vec3 z, Paint p, float taper = 1.0f) {
+        const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
+        Instance i{{{x.x, y.x, z.x, center.x}, {x.y, y.y, z.y, center.y}, {x.z, y.z, z.z, center.z}},
+                   {byte(p.r), byte(p.g), byte(p.b), 255},
+                   {byte(sun), byte(ambient), uint8_t(p.material), byte(taper)}};
+        shapes[size_t(shape)].push_back(i);
+    }
+    void add(Shape shape, Pose pose, Vec3 half, Paint p, float taper = 1.0f) {
+        add(shape, pose.position, rotate(pose.rotation, {half.x, 0, 0}), rotate(pose.rotation, {0, half.y, 0}),
+            rotate(pose.rotation, {0, 0, half.z}), p, taper);
+    }
+    void ball(Vec3 c, float r, Paint p) { add(Shape::Sphere, c, {r, 0, 0}, {0, r, 0}, {0, 0, r}, p); }
+
+    // Tapered limb from a (radius ra) to b (radius rb), with round ends.
+    void limb(Vec3 a, Vec3 b, float ra, float rb, Paint p, bool roundA = true, bool roundB = true) {
+        if (roundA) ball(a, ra, p);
+        if (roundB) ball(b, rb, p);
+        if (rb > ra) { std::swap(a, b); std::swap(ra, rb); }
+        const Vec3 half = (b - a) * 0.5f;
+        if (length(half) < 1e-4f) return;
+        const Vec3 up = normalize(half);
+        const Vec3 x = normalize(cross(std::fabs(up.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0}, up));
+        add(Shape::Cylinder, (a + b) * 0.5f, x * ra, half, cross(x, up) * ra, p, rb / ra);
+    }
+    void shadow(Vec3 ground, float rx, float rz, Vec3 axis, float strength) {
+        if (strength > 0.01f) shadows.push_back({{ground.x, ground.y, ground.z}, rx, {axis.x, axis.z}, rz, strength});
+    }
+};
+
+}  // namespace vern

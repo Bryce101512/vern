@@ -36,6 +36,50 @@ inline Vec3 rotate(Quat q, Vec3 v) {
     return v + t * q.w + cross(u, t);
 }
 
+inline Quat operator*(Quat a, Quat b) {
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+inline Quat conjugate(Quat q) { return {-q.x, -q.y, -q.z, q.w}; }
+inline Quat normalize(Quat q) {
+    const float len = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
+    return len > 1e-8f ? Quat{q.x / len, q.y / len, q.z / len, q.w / len} : Quat{};
+}
+// Turn about the vertical axis. Positive turns left, like OpenXR.
+inline Quat yawRotation(float radians) { return {0, std::sin(radians * 0.5f), 0, std::cos(radians * 0.5f)}; }
+// Which way a rotation faces, ignoring pitch and roll. Inverse of yawRotation.
+inline float yawOf(Quat q) {
+    const Vec3 f = rotate(q, {0, 0, -1});
+    const Vec3 u = rotate(q, {0, 1, 0});
+    // Looking almost straight up or down, "forward" is unusable: use the top of the head.
+    const Vec3 d = std::fabs(f.y) < 0.9f ? f : (f.y < 0 ? u : u * -1.0f);
+    return std::atan2(-d.x, -d.z);
+}
+// Smallest signed difference between two angles.
+inline float angleDelta(float from, float to) {
+    float d = std::fmod(to - from, 6.2831853f);
+    if (d > 3.14159265f) d -= 6.2831853f;
+    if (d < -3.14159265f) d += 6.2831853f;
+    return d;
+}
+inline float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+inline float mixf(float a, float b, float t) { return a + (b - a) * t; }
+inline Vec3 mix(Vec3 a, Vec3 b, float t) { return a + (b - a) * t; }
+inline float smooth01(float t) { t = clampf(t, 0, 1); return t * t * (3 - 2 * t); }
+// Share of the distance to close this frame so that smoothing feels the same at any frame rate.
+inline float easing(float ratePerSecond, float dt) { return 1.0f - std::exp(-ratePerSecond * dt); }
+inline Vec3 flat(Vec3 v) { return {v.x, 0, v.z}; }
+
+struct Pose {
+    Vec3 position;
+    Quat rotation;
+};
+inline Pose operator*(Pose a, Pose b) { return {a.position + rotate(a.rotation, b.position), normalize(a.rotation * b.rotation)}; }
+inline Pose inverse(Pose p) {
+    const Quat q = conjugate(p.rotation);
+    return {rotate(q, p.position * -1.0f), q};
+}
+
 struct Mat4 {
     float m[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 };

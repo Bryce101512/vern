@@ -123,7 +123,7 @@ public:
 
     // Axis-aligned box without its (never visible) bottom face.
     void box(Vec3 lo, Vec3 hi, Color side, Material sideMat, Color top, Material topMat,
-             float cell = 1.5f, bool occlude = true) {
+             float cell = 1.5f, bool occlude = true, bool solid = true) {
         const Vec3 d = hi - lo;
         quad({lo.x, lo.y, hi.z}, {d.x, 0, 0}, {0, d.y, 0}, side, sideMat, cell);   // +Z
         quad({hi.x, lo.y, lo.z}, {-d.x, 0, 0}, {0, d.y, 0}, side, sideMat, cell);  // -Z
@@ -133,6 +133,7 @@ public:
         if (lo.y > 0.05f)  // raised boxes are visible from below
             quad({lo.x, lo.y, lo.z}, {d.x, 0, 0}, {0, 0, d.z}, side, sideMat, cell);
         if (occlude) occluders.push_back({lo, hi, false});
+        if (solid) mesh.solids.push_back({lo, hi, false});
     }
 
     void box(Vec3 lo, Vec3 hi, Color c, Material m, float cell = 1.5f) { box(lo, hi, c, m, c, m, cell); }
@@ -177,6 +178,8 @@ public:
         // Only near-vertical cylinders make a believable box shadow.
         if (std::fabs(axis.y) > 0.9f) {
             const Vec3 in{r * 0.8f, 0, r * 0.8f};
+            mesh.solids.push_back({Vec3{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)} - in,
+                                   Vec3{std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)} + in, false});
             occluders.push_back({Vec3{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)} - in,
                                  Vec3{std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)} + in, false});
         } else {
@@ -254,7 +257,7 @@ void Builder::bakeLight() {
         const Material m = Material(vert.surface[2]);
         const Vec3 p{vert.position[0], vert.position[1], vert.position[2]};
         if (m == Material::Emissive || std::fabs(p.x) > kBakeRange || std::fabs(p.z) > kBakeRange) continue;
-        const Vec3 n = normalize({vert.normal[0] / 127.0f, vert.normal[1] / 127.0f, vert.normal[2] / 127.0f});
+        const Vec3 n = normalize(Vec3{vert.normal[0] / 127.0f, vert.normal[1] / 127.0f, vert.normal[2] / 127.0f});
         const Vec3 origin = p + n * 0.03f;
 
         if (dot(n, sun) > 0.0f) {
@@ -425,14 +428,24 @@ void addBarrier(Builder& b, float x, float z, bool alongX) {
     part(0.11f, 0.42f, 0.95f);
 }
 
-void addCrate(Builder& b, Vec3 lo, float s, Color c) {
-    b.box(lo, lo + Vec3{s, s, s}, c, Material::Plain, 0.4f);
-    const Color rim{c.r * 0.6f, c.g * 0.6f, c.b * 0.6f};
-    constexpr float e = 0.025f;
-    for (int i = 0; i < 2; ++i) {
-        const float y = lo.y + (i ? s - 0.10f : 0.0f);
-        b.box({lo.x - e, y, lo.z - e}, {lo.x + s + e, y + 0.10f, lo.z + s + e}, rim, Material::Plain,
-              rim, Material::Plain, 0.4f, false);
+// A wall ladder that leads to a roof. `z` is the wall's face; rungs stick out toward +Z.
+void addLadder(Builder& b, float x, float z, float top) {
+    constexpr float kOut = 0.16f, kHalf = 0.24f;
+    for (int s = -1; s <= 1; s += 2)
+        b.box({x + s * kHalf - 0.02f, 0.0f, z + kOut - 0.03f}, {x + s * kHalf + 0.02f, top, z + kOut + 0.03f},
+              kSteel, Material::Metal, kSteel, Material::Metal, 1.5f, true, false);
+    for (float y = 0.3f; y < top - 0.05f; y += 0.3f)
+        b.box({x - kHalf, y - 0.014f, z + kOut - 0.014f}, {x + kHalf, y + 0.014f, z + kOut + 0.014f},
+              {0.30f, 0.30f, 0.29f}, Material::Metal, {0.30f, 0.30f, 0.29f}, Material::Metal, 1.0f, false, false);
+    b.mesh.solids.push_back({{x - kHalf, 0.0f, z}, {x + kHalf, top, z + kOut + 0.03f}, true});
+}
+
+// Folding table that holds the loose objects near the starting point.
+void addTable(Builder& b, Vec3 lo, Vec3 hi) {
+    b.box({lo.x, hi.y - 0.045f, lo.z}, hi, {0.20f, 0.155f, 0.10f}, Material::Plain, 0.3f);
+    for (int i = 0; i < 4; ++i) {
+        const float x = i & 1 ? hi.x - 0.06f : lo.x + 0.06f, z = i & 2 ? hi.z - 0.06f : lo.z + 0.06f;
+        b.cylinder({x, lo.y, z}, {x, hi.y - 0.045f, z}, 0.018f, 0.018f, 8, kSteel, Material::Metal, false);
     }
 }
 
@@ -472,15 +485,13 @@ void addCheckpoint(Builder& b) {
     // Guard mast with a slowly blinking warning lamp.
     b.cylinder({-4.3f, 0, -16.0f}, {-4.3f, 3.0f, -16.0f}, 0.05f, 0.05f, 8, kSteel, Material::Metal);
     b.box({-4.38f, 3.0f, -16.08f}, {-4.22f, 3.2f, -15.92f}, {1.0f, 0.16f, 0.03f}, Material::Emissive);
-    const Color wood{0.21f, 0.145f, 0.075f}, green{0.07f, 0.085f, 0.045f};
-    addCrate(b, {-3.4f, 0, -6.5f}, 0.9f, wood);
-    addCrate(b, {-2.45f, 0, -6.9f}, 0.8f, green);
-    addCrate(b, {-3.3f, 0.9f, -6.45f}, 0.65f, green);
+    addTable(b, kTableLo, kTableHi);
+    addLadder(b, -9.6f, -31.0f + 6 * kBayWidth, 4 * kStorey + 0.9f);  // up the red building
 }
 
 }  // namespace
 
-Vec3 sunDirection() { return normalize({0.52f, 0.60f, 0.42f}); }
+Vec3 sunDirection() { return normalize(Vec3{0.52f, 0.60f, 0.42f}); }
 
 SceneMesh buildRavenCityBlock() {
     Builder b;

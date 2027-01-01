@@ -11,8 +11,8 @@ android {
         applicationId = "com.vern.game"
         minSdk = 32
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         ndk { abiFilters += "arm64-v8a" }  // the only CPU type Quest 3 uses
         externalNativeBuild {
             cmake { arguments += "-DANDROID_STL=c++_static" }

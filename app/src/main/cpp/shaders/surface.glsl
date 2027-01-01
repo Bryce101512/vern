@@ -61,7 +61,9 @@ vec3 cameraResponse(vec3 c) {
     return clamp(c * vec3(0.985, 1.0, 1.01) + 0.004, 0.0, 1.0);
 }
 
-vec3 shadeSurface(vec3 world, vec3 n, vec3 albedo, float sunVis, float ao, int material,
+// `pattern` is where surface detail is looked up: the world position for the map,
+// or a position fixed to the object for things that move.
+vec3 shadeSurface(vec3 world, vec3 pattern, vec3 n, vec3 albedo, float sunVis, float ao, int material,
                   float gridStart, vec3 eye, vec3 sun, float time) {
     vec3 toEye = eye - world;
     float dist = length(toEye);
@@ -76,20 +78,20 @@ vec3 shadeSurface(vec3 world, vec3 n, vec3 albedo, float sunVis, float ao, int m
     float gloss = 0.0;       // 0 = matte
     float mirror = 0.0;      // share of sky reflection
     // Wall coordinates: metres along the wall, metres up.
-    vec2 wall = abs(n.x) > abs(n.z) ? vec2(world.z, world.y) : vec2(world.x, world.y);
+    vec2 wall = abs(n.x) > abs(n.z) ? vec2(pattern.z, pattern.y) : vec2(pattern.x, pattern.y);
     float px = clamp(dist * 0.0011, 0.002, 0.5);  // about one pixel, in metres
 
     if (material == MAT_ASPHALT) {
         float near = 1.0 - smoothstep(4.0, 22.0, dist);
-        float grain = mix(0.5, hash21(floor(world.xz * 90.0)), near);
-        float patches = valueNoise(world.xz * 0.35) * 0.6 + valueNoise(world.xz * 1.9) * 0.4;
+        float grain = mix(0.5, hash21(floor(pattern.xz * 90.0)), near);
+        float patches = valueNoise(pattern.xz * 0.35) * 0.6 + valueNoise(pattern.xz * 1.9) * 0.4;
         albedo *= (0.72 + 0.56 * patches) * (0.80 + 0.40 * grain);
         gloss = 0.12;
     } else if (material == MAT_CONCRETE) {
-        vec2 q = abs(n.y) > 0.5 ? world.xz : wall;
+        vec2 q = abs(n.y) > 0.5 ? pattern.xz : wall;
         albedo *= 0.78 + 0.30 * valueNoise(q * 1.3) + 0.14 * valueNoise(q * 7.0);
         if (n.y > 0.5) {  // paving joints
-            vec2 j = abs(fract(world.xz / 1.2) - 0.5) * 1.2;
+            vec2 j = abs(fract(pattern.xz / 1.2) - 0.5) * 1.2;
             float line = max(smoothstep(0.588 - px, 0.588 + px, j.x), smoothstep(0.588 - px, 0.588 + px, j.y));
             albedo *= 1.0 - 0.45 * line * (1.0 - smoothstep(0.03, 0.15, px));
         }
@@ -118,16 +120,16 @@ vec3 shadeSurface(vec3 world, vec3 n, vec3 albedo, float sunVis, float ao, int m
         gloss = glass;
     } else if (material == MAT_GRASS) {
         float near = 1.0 - smoothstep(6.0, 30.0, dist);
-        float blades = mix(0.5, valueNoise(world.xz * vec2(38.0, 31.0)), near);
-        albedo *= (0.55 + 0.9 * valueNoise(world.xz * 0.22)) * (0.65 + 0.7 * blades);
-        albedo = mix(albedo, albedo * vec3(1.7, 1.25, 0.9), smoothstep(0.5, 0.85, valueNoise(world.xz * 0.09 + 4.0)));
+        float blades = mix(0.5, valueNoise(pattern.xz * vec2(38.0, 31.0)), near);
+        albedo *= (0.55 + 0.9 * valueNoise(pattern.xz * 0.22)) * (0.65 + 0.7 * blades);
+        albedo = mix(albedo, albedo * vec3(1.7, 1.25, 0.9), smoothstep(0.5, 0.85, valueNoise(pattern.xz * 0.09 + 4.0)));
     } else if (material == MAT_FOLIAGE) {
         vec3 a = abs(n);
-        vec2 q = a.y > max(a.x, a.z) ? world.xz : (a.x > a.z ? world.zy : world.xy);
+        vec2 q = a.y > max(a.x, a.z) ? pattern.xz : (a.x > a.z ? pattern.zy : pattern.xy);
         float leaf = mix(0.5, valueNoise(q * 11.0), 1.0 - smoothstep(10.0, 45.0, dist));
         albedo *= 0.35 + 1.3 * leaf;
     } else if (material == MAT_METAL) {
-        albedo *= 0.88 + 0.20 * valueNoise(wall * 2.5 + world.z);
+        albedo *= 0.88 + 0.20 * valueNoise(wall * 2.5 + pattern.z);
         gloss = 0.35;
         mirror = 0.12;
     }

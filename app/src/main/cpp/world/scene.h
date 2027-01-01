@@ -39,10 +39,21 @@ static_assert(sizeof(Vertex) == 24);
 // Width of one window bay on a Facade wall. Mirrored in shaders/surface.glsl.
 inline constexpr float kBayWidth = 2.8f;
 
+// A solid axis-aligned box that bodies collide with.
+struct Solid {
+    Vec3 lo, hi;
+    bool ladder = false;  // can be climbed anywhere, not only at its top edge
+};
+
 struct SceneMesh {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
+    std::vector<Solid> solids;  // the ground itself (y = 0) is not listed
 };
+
+// The table near the starting point. Loose objects are placed on it by the game.
+inline constexpr Vec3 kTableLo{-2.35f, 0.0f, -2.55f};
+inline constexpr Vec3 kTableHi{-0.95f, 0.80f, -1.95f};
 
 // Direction FROM the ground TOWARD the sun.
 Vec3 sunDirection();

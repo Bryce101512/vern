@@ -17,7 +17,7 @@ set(SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 file(MAKE_DIRECTORY "${SHADER_OUT}")
 set(SHADER_INCLUDES "${SHADER_DIR}/frame.glsl" "${SHADER_DIR}/surface.glsl")
 set(SHADER_OUTPUTS "")
-foreach(name world.vert world.frag sky.vert sky.frag)
+foreach(name world.vert world.frag sky.vert sky.frag object.vert object.frag shadow.vert shadow.frag)
     add_custom_command(
         OUTPUT "${SHADER_OUT}/${name}.inc"
         COMMAND "${GLSLC}" --target-env=vulkan1.1 -O -mfmt=num -I "${SHADER_DIR}"
@@ -37,16 +37,25 @@ target_include_directories(native_app_glue PUBLIC
 # --- OpenXR loader (from Maven, see app/build.gradle.kts) ---
 find_package(OpenXR REQUIRED CONFIG)
 
+# --- Physics ---
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cmake/jolt.cmake")
+
 # --- The game ---
 add_library(vern SHARED
+    game/game.cpp
+    physics/physics_world.cpp
     platform/main_android.cpp
+    player/avatar.cpp
+    player/player.cpp
     render/renderer.cpp
     render/shaders_builtin.cpp
+    render/shapes.cpp
     world/scene.cpp
     xr/xr_app.cpp
+    xr/xr_input.cpp
     ${SHADER_OUTPUTS})
 target_include_directories(vern PRIVATE "${SHADER_OUT}")
 target_compile_options(vern PRIVATE -Wall -Wextra -Wno-missing-field-initializers -fno-exceptions -fno-rtti)
-target_link_libraries(vern PRIVATE native_app_glue OpenXR::openxr_loader vulkan android log)
+target_link_libraries(vern PRIVATE native_app_glue OpenXR::openxr_loader Jolt vulkan android log)
 # Keep the entry point Android looks up by name.
 target_link_options(vern PRIVATE -Wl,-u,ANativeActivity_onCreate)

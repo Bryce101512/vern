@@ -2,26 +2,43 @@
 
 Native VR combat game for Meta Quest 3. C++20, OpenXR and Vulkan. No game engine.
 
-**Current stage: Phase 1, native VR foundation.** You stand in the first street
-block of Raven City and look around with full head tracking. There are no hands,
-movement, vehicles, weapons, sound or multiplayer yet.
+**Current stage: Phase 2, VR player.** You have gloved hands, a full body, walking,
+jumping, crouching, lying down, climbing, and objects to pick up and throw in the
+first street block of Raven City. There are no weapons, drivable vehicles, sound or
+multiplayer yet.
 
 ![Computer preview of the starting view](docs/preview.png)
 
-*Rendered on a computer from the game's own world data and shaders. It is not a headset capture.*
+*Rendered on a computer by the game's own renderer. It is not a headset capture.*
+
+## Controls (Touch controllers)
+
+| Control | Action |
+|---|---|
+| Left stick | Walk in the direction you look |
+| Left stick click | Sprint on or off |
+| Right stick left / right | Turn 30 degrees |
+| A | Jump |
+| B, tap | Crouch / stand. Crouching for real works too |
+| B, hold | Lie down / get up |
+| Grip | Grab an object, a ladder or a ledge. Let go while moving your hand to throw |
+| Grip with both hands | Carry one object together |
+| Trigger | Closes the index finger (used for more in later phases) |
+
+To climb over a wall or barrier, grab its top edge and pull down. Things to try: the
+table in front of you, the crates, the barrier, and the ladder to the red building's roof.
+
+Bare-hand tracking is not supported yet; controllers are required.
 
 ## What has and has not been tested
 
 | Check | Result |
 |---|---|
-| Matrix, world and shadow tests (`tests/`) | Pass |
-| Shader code, compiled as WebGL and rendered | Works |
-| VR session and Vulkan renderer, run on a simulated headset with a software GPU | 1,000 frames, no leaks; also pause/resume, lost tracking, no floor data, unsupported headset |
-| Compiled with the real Android NDK into a signed APK (GitHub) | Pass |
-| Run on a real Quest 3, and its frame rate | **Not done yet** |
-
-The simulated run used hand-written copies of the OpenXR and Vulkan headers and
-simplified shaders. The GitHub build uses the real ones.
+| Matrix, world and shadow tests (`tests/test_core.cpp`) | Pass |
+| Scripted play: walking, kerbs, walls, turning, jumping, stances, throwing, two-handed carry, ladder to the roof, vaulting (`tests/test_game.cpp`) | Pass |
+| The whole app on a simulated headset and software GPU, with memory checking | 1,500 frames, no leaks; also pause/resume, lost tracking, no floor data, unsupported headset |
+| Built into a signed APK by GitHub | See the Actions tab |
+| Hand position and comfort, and frame rate, on a real Quest 3 | Only a person wearing one can judge these |
 
 ## Build it
 
@@ -75,13 +92,15 @@ Developer Mode is still required. Download the APK in the Quest browser, then op
 it with a file manager app that can install APKs. Meta has removed at least one
 such app from its store, so the `adb` route above is the dependable one.
 
-## Phase 1 pass checklist
+## Phase 2 pass checklist
 
-- [ ] VERN opens in full VR, not as a flat window
-- [ ] The road is at your real floor height
-- [ ] Leaning and crouching move your view; buildings stay still
-- [ ] Both eyes look right, with believable depth
-- [ ] Taking the headset off and putting it back on resumes the game
+- [ ] The gloves line up with your real hands, and palms face the right way
+- [ ] Fingers close when you squeeze grip and trigger
+- [ ] Looking down shows your chest, legs and boots
+- [ ] Walking, turning, jumping and crouching work and feel comfortable
+- [ ] You cannot walk or lean through walls
+- [ ] You can pick up, throw and stack objects
+- [ ] You can climb the ladder onto the red building's roof
 - [ ] The log shows a steady `90.0 FPS` (72 is the minimum)
 
 ## If something goes wrong

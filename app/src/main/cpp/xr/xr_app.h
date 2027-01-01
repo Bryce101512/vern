@@ -2,21 +2,13 @@
 // the renderer once per displayed frame.
 #pragma once
 
-#include <jni.h>
-#include <vulkan/vulkan.h>
-
-#ifndef XR_USE_PLATFORM_ANDROID
-#define XR_USE_PLATFORM_ANDROID
-#endif
-#ifndef XR_USE_GRAPHICS_API_VULKAN
-#define XR_USE_GRAPHICS_API_VULKAN
-#endif
-#include <openxr/openxr.h>
-#include <openxr/openxr_platform.h>
-
+#include <memory>
 #include <vector>
 
+#include "../game/game.h"
 #include "../render/renderer.h"
+#include "xr_common.h"
+#include "xr_input.h"
 
 namespace vern {
 
@@ -56,6 +48,8 @@ private:
     VkInstance vkInstance_ = VK_NULL_HANDLE;
     GraphicsDevice gpu_;
     Renderer renderer_;
+    XrInput input_;
+    std::unique_ptr<Game> game_;
 
     bool hasRefreshRate_ = false;
     bool hasPerfSettings_ = false;
@@ -63,6 +57,7 @@ private:
     bool quit_ = false;
 
     XrTime firstTime_ = 0;
+    XrTime lastUpdate_ = 0;
     XrTime statsStart_ = 0;
     int statsFrames_ = 0;
 };

@@ -13,7 +13,7 @@ layout(location = 4) flat in int inMaterial;
 layout(location = 0) out vec4 outColor;
 
 void main() {
-    vec3 c = shadeSurface(inWorld, normalize(inNormal), inColor, inLight.x, inLight.y, inMaterial, inLight.z,
+    vec3 c = shadeSurface(inWorld, inWorld, normalize(inNormal), inColor, inLight.x, inLight.y, inMaterial, inLight.z,
                           frame.eye[gl_ViewIndex].xyz, frame.sunAndTime.xyz, frame.sunAndTime.w);
     outColor = vec4(c, 1.0);
 }

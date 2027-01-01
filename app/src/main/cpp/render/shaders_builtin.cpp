@@ -15,10 +15,24 @@ const uint32_t kSkyVert[] = {
 const uint32_t kSkyFrag[] = {
 #include "sky.frag.inc"
 };
+const uint32_t kObjectVert[] = {
+#include "object.vert.inc"
+};
+const uint32_t kObjectFrag[] = {
+#include "object.frag.inc"
+};
+const uint32_t kShadowVert[] = {
+#include "shadow.vert.inc"
+};
+const uint32_t kShadowFrag[] = {
+#include "shadow.frag.inc"
+};
 }  // namespace
 
 ShaderSet builtinShaders() {
     return {{kWorldVert, sizeof(kWorldVert)}, {kWorldFrag, sizeof(kWorldFrag)},
-            {kSkyVert, sizeof(kSkyVert)}, {kSkyFrag, sizeof(kSkyFrag)}};
+            {kSkyVert, sizeof(kSkyVert)}, {kSkyFrag, sizeof(kSkyFrag)},
+            {kObjectVert, sizeof(kObjectVert)}, {kObjectFrag, sizeof(kObjectFrag)},
+            {kShadowVert, sizeof(kShadowVert)}, {kShadowFrag, sizeof(kShadowFrag)}};
 }
 }  // namespace vern

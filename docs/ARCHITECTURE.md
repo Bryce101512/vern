@@ -4,8 +4,8 @@
 
 VERN is one native library (`libvern.so`) started by Android's built-in
 `NativeActivity`, so there is no Java code. OpenXR owns timing, tracking and the
-display. Vulkan draws. Game rules will live in code that knows nothing about
-either, so the same rules can run on the headset and on a dedicated server.
+display. Vulkan draws. Game rules live in code that knows nothing about either,
+so the same rules can run on the headset, in tests, and later on a dedicated server.
 
 ## Folders
 
@@ -17,9 +17,12 @@ VERN/
   app/src/main/cpp/
     CMakeLists.txt                C++ and shader build
     core/                         maths, logging              (no dependencies)
-    world/                        map geometry, baked light   (uses core)
-    render/                       Vulkan renderer             (uses core, world)
-    xr/                           OpenXR session, head pose   (uses all of the above)
+    world/                        map geometry, baked light, solid boxes
+    physics/                      rigid bodies and the walking capsule (Jolt)
+    player/                       movement, hands, climbing, visible body
+    game/                         ties the above together, owns loose objects
+    render/                       Vulkan renderer, and the list of things to draw
+    xr/                           OpenXR session, head pose, controllers
     platform/                     Android entry point
     shaders/                      GLSL, compiled to SPIR-V during the build
   tests/                          tests that run on any computer
@@ -28,15 +31,31 @@ VERN/
   .github/workflows/              cloud APK build
 ```
 
-Folders to add when their phase starts: `player/`, `physics/`, `audio/`,
-`net/`, `game/`, `assets/` and a top-level `server/`.
+`core`, `world`, `physics`, `player` and `game` never include Vulkan or OpenXR. That
+is what makes `tests/test_game.cpp` possible: it plays the game with scripted hands.
+
+Folders to add when their phase starts: `audio/`, `net/`, `assets/` and a top-level
+`server/`. `cmake/jolt.cmake` downloads Jolt Physics 5.7.0 (MIT licence) at build time.
 
 ## One frame
 
 1. `xrWaitFrame` sleeps until the headset wants a frame and gives the exact time it will be seen.
 2. `xrLocateViews` predicts where each eye will be at that time. This prediction keeps latency low.
-3. The renderer draws both eyes in one pass and submits to the GPU.
-4. `xrEndFrame` hands the image over. The headset makes a final correction for the newest head pose.
+3. Controllers are read for the same moment. The game moves the player, steps physics
+   and fills a list of shapes to draw.
+4. The renderer draws both eyes in one pass and submits to the GPU.
+5. `xrEndFrame` hands the image over. The headset makes a final correction for the newest head pose.
+
+## How movement works
+
+The headset reports positions relative to your real floor. The **rig** is the pose that
+places that floor in Raven City. Sticks, snap turns and climbing all move the rig. A
+collision capsule follows your real head; if something blocks it, your head may lean up
+to 45 cm past it (so you can peek over cover) but never into a wall.
+
+The body is estimated from three tracked points: head and two hands. Arms and legs are
+solved as two-part limbs, and feet stay planted until a step is needed. It is drawn from
+about 200 stretched copies of four simple shapes, in four GPU calls.
 
 ## Choices already made for Quest 3
 
@@ -58,7 +77,7 @@ the real map in Phase 3, when there is something to measure.
 
 | Need | Choice | Phase |
 |---|---|---|
-| Physics, vehicles, ragdolls | Jolt Physics | 2 to 4 |
+| Physics, vehicles, ragdolls | Jolt Physics (**in use**) | 2 to 4 |
 | Models, textures | glTF via cgltf; KTX2 with ASTC compression | 3 |
 | Level of detail | meshoptimizer | 3 |
 | Network transport | ENet first, behind our own interface, so an encrypted transport can replace it | networking |
@@ -84,8 +103,8 @@ distortion should stay out of the headset view because it causes motion sickness
 
 ## Roadmap
 
-1. **Foundation (this stage)**
-2. Player: hands, body, movement, grabbing
+1. Foundation (done)
+2. **Player: hands, body, movement, grabbing (this stage)**
 3. *Recommended insert: two-player networking prototype*
 4. Raven City map, streaming, level of detail, foveation
 5. Jeep, then other ground vehicles

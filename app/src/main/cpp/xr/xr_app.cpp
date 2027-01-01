@@ -3,32 +3,12 @@
 #include <cmath>
 #include <cstring>
 
-#include "../core/log.h"
-
-// Logs the failing call and returns false from the enclosing function.
-#define XR_TRY(call)                                                        \
-    do {                                                                    \
-        const XrResult xrTryResult = (call);                                \
-        if (XR_FAILED(xrTryResult)) {                                       \
-            VLOGE("OpenXR error %d at %s:%d: %s", int(xrTryResult), __FILE__, __LINE__, #call); \
-            return false;                                                   \
-        }                                                                   \
-    } while (0)
-
 namespace vern {
 namespace {
 
 constexpr XrViewConfigurationType kStereo = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 constexpr float kPreferredRefreshRate = 90.0f;  // falls back to the headset's default
 constexpr float kStandingEyeHeight = 1.65f;     // used only if the floor is unknown
-
-// Every OpenXR struct must carry its type tag.
-template <typename T>
-T xrStruct(XrStructureType type) {
-    T s{};
-    s.type = type;
-    return s;
-}
 
 }  // namespace
 
@@ -47,7 +27,8 @@ bool XrApp::hasExtension(const char* name) const {
 // ---------------------------------------------------------------- start-up
 
 bool XrApp::init(JavaVM* vm, jobject activity) {
-    return createInstance(vm, activity) && createVulkanDevice() && createSession() && createSwapchain();
+    return createInstance(vm, activity) && createVulkanDevice() && createSession() && createSwapchain() &&
+           input_.init(instance_, session_);
 }
 
 bool XrApp::createInstance(JavaVM* vm, jobject activity) {
@@ -244,8 +225,10 @@ bool XrApp::createSwapchain() {
     std::vector<VkImage> targets;
     for (const auto& image : images_) targets.push_back(image.image);
 
-    return renderer_.init(gpu_, VkFormat(colorFormat_), {info.width, info.height}, targets, builtinShaders(),
-                          buildRavenCityBlock());
+    const SceneMesh scene = buildRavenCityBlock();
+    game_ = std::make_unique<Game>();
+    game_->start(scene);
+    return renderer_.init(gpu_, VkFormat(colorFormat_), {info.width, info.height}, targets, builtinShaders(), scene);
 }
 
 void XrApp::chooseRefreshRate() {
@@ -362,16 +345,29 @@ bool XrApp::renderFrame() {
             wait.timeout = XR_INFINITE_DURATION;
             XR_TRY(xrWaitSwapchainImage(swapchain_, &wait));
 
+            const Pose tracked[2] = {fromXr(views[0].pose), fromXr(views[1].pose)};
+            PlayerInput input;
+            input.head = {(tracked[0].position + tracked[1].position) * 0.5f, tracked[0].rotation};
+            if (!input_.read(session_, worldSpace_, state.predictedDisplayTime, &input)) return false;
+            // After a pause the clock jumps; never simulate more than a twentieth of a second at once.
+            const double passed = lastUpdate_ ? double(state.predictedDisplayTime - lastUpdate_) * 1e-9 : 1.0 / 90.0;
+            lastUpdate_ = state.predictedDisplayTime;
+            game_->update(input, clampf(float(passed), 0.002f, 0.05f));
+            for (int i = 0; i < 2; ++i)
+                if (game_->player().hand(i).buzz > 0) input_.buzz(session_, i, game_->player().hand(i).buzz);
+
+            // The headset composites in real-world space, so it gets the tracked
+            // poses. Our cameras are those same poses carried into the game world.
             EyeView eyes[2];
             for (int i = 0; i < 2; ++i) {
-                const XrPosef& p = views[i].pose;
                 const XrFovf& f = views[i].fov;
-                eyes[i].position = {p.position.x, p.position.y, p.position.z};
-                eyes[i].orientation = {p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w};
+                const Pose eye = game_->player().rig() * tracked[i];
+                eyes[i].position = eye.position;
+                eyes[i].orientation = eye.rotation;
                 eyes[i].fov = {std::tan(f.angleLeft), std::tan(f.angleRight), std::tan(f.angleUp), std::tan(f.angleDown)};
 
                 layerViews[i] = xrStruct<XrCompositionLayerProjectionView>(XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW);
-                layerViews[i].pose = p;
+                layerViews[i].pose = views[i].pose;
                 layerViews[i].fov = f;
                 layerViews[i].subImage.swapchain = swapchain_;
                 layerViews[i].subImage.imageRect = {{0, 0}, eyeSize_};
@@ -379,7 +375,7 @@ bool XrApp::renderFrame() {
             }
             if (firstTime_ == 0) firstTime_ = state.predictedDisplayTime;
             const float seconds = float(double(state.predictedDisplayTime - firstTime_) * 1e-9);
-            if (!renderer_.render(index, eyes, seconds)) return false;
+            if (!renderer_.render(index, eyes, seconds, game_->drawList())) return false;
 
             auto release = xrStruct<XrSwapchainImageReleaseInfo>(XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO);
             XR_TRY(xrReleaseSwapchainImage(swapchain_, &release));
@@ -421,6 +417,8 @@ void XrApp::countFrame(XrTime displayTime) {
 
 void XrApp::shutdown() {
     renderer_.shutdown();
+    game_.reset();
+    input_.shutdown();
     if (swapchain_ != XR_NULL_HANDLE) xrDestroySwapchain(swapchain_);
     if (worldSpace_ != XR_NULL_HANDLE) xrDestroySpace(worldSpace_);
     if (session_ != XR_NULL_HANDLE) xrDestroySession(session_);
