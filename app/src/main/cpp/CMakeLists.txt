@@ -1,0 +1,52 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(vern LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# --- Shaders: GLSL -> SPIR-V at build time, using the compiler in the NDK ---
+find_program(GLSLC glslc
+    HINTS "${ANDROID_NDK}/shader-tools/${ANDROID_HOST_TAG}"
+          "${ANDROID_NDK}/shader-tools/windows-x86_64"
+          "${ANDROID_NDK}/shader-tools/linux-x86_64"
+          "${ANDROID_NDK}/shader-tools/darwin-x86_64"
+    NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+set(SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+file(MAKE_DIRECTORY "${SHADER_OUT}")
+set(SHADER_INCLUDES "${SHADER_DIR}/frame.glsl" "${SHADER_DIR}/surface.glsl")
+set(SHADER_OUTPUTS "")
+foreach(name world.vert world.frag sky.vert sky.frag)
+    add_custom_command(
+        OUTPUT "${SHADER_OUT}/${name}.inc"
+        COMMAND "${GLSLC}" --target-env=vulkan1.1 -O -mfmt=num -I "${SHADER_DIR}"
+                "${SHADER_DIR}/${name}" -o "${SHADER_OUT}/${name}.inc"
+        DEPENDS "${SHADER_DIR}/${name}" ${SHADER_INCLUDES}
+        COMMENT "Compiling shader ${name}"
+        VERBATIM)
+    list(APPEND SHADER_OUTPUTS "${SHADER_OUT}/${name}.inc")
+endforeach()
+
+# --- Android's native entry point helper (source ships with the NDK) ---
+add_library(native_app_glue STATIC
+    "${ANDROID_NDK}/sources/android/native_app_glue/android_native_app_glue.c")
+target_include_directories(native_app_glue PUBLIC
+    "${ANDROID_NDK}/sources/android/native_app_glue")
+
+# --- OpenXR loader (from Maven, see app/build.gradle.kts) ---
+find_package(OpenXR REQUIRED CONFIG)
+
+# --- The game ---
+add_library(vern SHARED
+    platform/main_android.cpp
+    render/renderer.cpp
+    render/shaders_builtin.cpp
+    world/scene.cpp
+    xr/xr_app.cpp
+    ${SHADER_OUTPUTS})
+target_include_directories(vern PRIVATE "${SHADER_OUT}")
+target_compile_options(vern PRIVATE -Wall -Wextra -Wno-missing-field-initializers -fno-exceptions -fno-rtti)
+target_link_libraries(vern PRIVATE native_app_glue OpenXR::openxr_loader vulkan android log)
+# Keep the entry point Android looks up by name.
+target_link_options(vern PRIVATE -Wl,-u,ANativeActivity_onCreate)

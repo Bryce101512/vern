@@ -1,9 +1,13 @@
+# Builds the APK on GitHub's computers and publishes it at a fixed address:
+#   https://github.com/Bryce101512/vern/releases/download/dev/VERN.apk
 name: Build APK
 on:
   push:
   workflow_dispatch:
+
 permissions:
-  contents: write
+  contents: write  # needed to publish the release
+
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -14,20 +18,42 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-      - name: Unpack VERN
-        run: unzip -q ./VERN*.zip -d src
+
+      - name: Host tests
+        run: |
+          cmake -S tests -B build-tests
+          cmake --build build-tests
+          ctest --test-dir build-tests --output-on-failure
+
       - name: Install Android packages
         run: |
           SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKM" --licenses > /dev/null || true
           "$SDKM" "platforms;android-34" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+
       - name: Build
-        working-directory: src/VERN
         run: bash ./gradlew :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Check the APK contents
+        run: |
+          APK=app/build/outputs/apk/release/app-release.apk
+          unzip -l "$APK" | grep "lib/arm64-v8a/libvern.so"
+          unzip -l "$APK" | grep "lib/arm64-v8a/libopenxr_loader.so"
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          cp "$APK" VERN.apk
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: VERN-apk
+          path: VERN.apk
+          if-no-files-found: error
+
       - name: Publish the download link
+        if: github.ref_name == github.event.repository.default_branch
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp src/VERN/app/build/outputs/apk/release/app-release.apk VERN.apk
           gh release delete dev --cleanup-tag --yes || true
-          gh release create dev VERN.apk --target "$GITHUB_SHA" --title "VERN development build" --notes "Quest 3 APK"
+          gh release create dev VERN.apk --target "$GITHUB_SHA" \
+            --title "VERN development build" \
+            --notes "Quest 3 APK built from commit $GITHUB_SHA. Requires developer mode."

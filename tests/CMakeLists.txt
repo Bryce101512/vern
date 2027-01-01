@@ -1,0 +1,15 @@
+# Host tests. No Android tools needed:
+#   cmake -S tests -B build-tests && cmake --build build-tests && ctest --test-dir build-tests --output-on-failure
+cmake_minimum_required(VERSION 3.16)
+project(vern_tests CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+add_executable(vern_tests test_core.cpp ../app/src/main/cpp/world/scene.cpp)
+if(NOT MSVC)
+    target_compile_options(vern_tests PRIVATE -Wall -Wextra)
+endif()
+enable_testing()
+add_test(NAME core COMMAND vern_tests)
