@@ -172,7 +172,8 @@ void ServerWorld::botWalks(int id, float dt) {
         if (!prop.car) continue;
         const Vec3 away = flat(s.feet - physics_.pose(prop.body).position);
         const float d = length(away);
-        if (d < 2.8f && d > 0.01f) want = want + away * ((2.8f - d) * 3.0f / d);
+        const float room = &prop == &props_[kTank] ? 4.6f : 2.8f;
+        if (d < room && d > 0.01f) want = want + away * ((room - d) * 3.0f / d);
     }
     for (int i = 0; i < kMaxPlayers; ++i) {
         if (i == id || !there(players_[i]) || players_[i].state.seat) continue;

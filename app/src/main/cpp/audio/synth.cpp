@@ -272,6 +272,33 @@ SoundBank::SoundBank() {
         for (float& v : w) v = std::tanh(v * 1.3f);
         add(Sound::Blast, w, 0.93f);
     }
+    for (int i = 0; i < 2; ++i) {  // the tank's gun: sharper than an explosion, and over sooner
+        Wave w = silence(2.6f);
+        const Wave& shot = get(Sound::ShotHeavy, i % variants(Sound::ShotHeavy));
+        const float slow = n.range(0.42f, 0.50f);
+        for (size_t k = 0; k < w.size(); ++k) {
+            const float at = float(k) * slow;
+            if (at + 1 >= float(shot.size())) break;
+            const size_t j = size_t(at);
+            w[k] += (shot[j] + (shot[j + 1] - shot[j]) * (at - float(j))) * 1.5f;
+        }
+        ring(w, 0.001f, 46, 0.16f, 1.9f, 1.8f);
+        hiss(w, n, 0.0005f, 0.0005f, 0.030f, 3400, 0.6f, 1.6f, true);
+        hiss(w, n, 0.006f, 0.010f, 0.26f, 260, 0.7f, 1.7f, true);
+        hiss(w, n, 0.040f, 0.060f, 0.60f, 110, 0.7f, 1.3f, true);
+        for (float& v : w) v = std::tanh(v * 1.5f);
+        add(Sound::Cannon, w, 0.93f);
+        w = struck(n, 0.9f, {187, 291, 463, 812, 1490}, 0.075f, 1400, 1.2f, 0.018f);  // the shell slides in, the block slams up
+        hiss(w, n, 0.001f, 0.08f, 0.05f, 1700, 0.9f, 0.6f);
+        ring(w, 0.19f, 143, 0.060f, 1.4f);
+        ring(w, 0.19f, 610, 0.070f, 0.6f);
+        hiss(w, n, 0.19f, 0.001f, 0.020f, 1900, 0.8f, 1.5f);
+        add(Sound::Breech, w, 0.75f);
+        w = struck(n, 1.5f, {58, 97, 151, 226, 371}, 0.16f, 600, 1.9f, 0.10f);        // a car folding up
+        for (int k = 0; k < 7; ++k) { const float at = n.range(0.02f, 0.9f); ring(w, at, n.range(180, 900), 0.05f, n.range(0.2f, 0.7f), 0.3f); hiss(w, n, at, 0.01f, 0.05f, n.range(700, 2600), 1.2f, 0.7f); }
+        grit(w, n, 0.05f, 1.1f, 110, 3000, 0.9f);
+        add(Sound::Crunch, w, 0.92f);
+    }
     for (int i = 0; i < 2; ++i) {  // out of the tube with a bang, then tearing away
         Wave w = silence(1.7f);
         hiss(w, n, 0.001f, 0.001f, 0.045f, 1500, 0.6f, 2.2f, true);

@@ -19,6 +19,7 @@
 #include "../player/player.h"
 #include "jeep.h"
 #include "props.h"
+#include "seats.h"
 
 namespace vern {
 
@@ -60,6 +61,12 @@ public:
     VehicleNet jeep() const;
     void setHeli(const HeliNet& v) { ourHeli_ = v; }
     HeliNet heli() const;
+    // The tank is shared between two people: what the driver reports, and what the gunner does.
+    void setTracks(const float speed[2], const float lever[2], float rpm);
+    void setAim(float yaw, float pitch) { ourTank_.yaw = yaw; ourTank_.pitch = pitch; }
+    void setLoaded(bool loaded);              // seen at once, and confirmed by the server a moment later
+    TankNet tank() const;
+    Pose seatSpace(Seat seat) const { return seat == Seat::None ? Pose{} : propPose(vehicleOf(seat)) * seatFrame(seat, tank().yaw); }
     // Combat. Alone, nobody can be hurt.
     void fire(const ShotNet& s) { if (joined_ && shots_.size() < 24) shots_.push_back(s); }
     void hit(const HitNet& h) { if (joined_ && hits_.size() < kMaxHits) hits_.push_back(h); }
@@ -69,8 +76,8 @@ public:
     int health() const { return joined_ && !history_.empty() ? history_.back().yourHealth : 100; }
     int score() const { return joined_ && !history_.empty() ? history_.back().yourScore : 0; }
     int hurtBy() const { return joined_ && !history_.empty() ? history_.back().hurtBy : kNobody; }
-    float wear(bool heli) const { return joined_ && !history_.empty() ? history_.back().wear[heli] / 255.0f : wear_[heli]; }
-    void wearAlone(bool heli, float by) { if (!joined_) wear_[heli] = clampf(wear_[heli] + by, 0, 1); }
+    float wear(int motor) const { return joined_ && !history_.empty() ? history_.back().wear[motor] / 255.0f : wear_[motor]; }  // see motorOf
+    void wearAlone(int motor, float by) { if (!joined_) wear_[motor] = clampf(wear_[motor] + by, 0, 1); }
     uint8_t state(size_t index) const;                // guns: what is loaded
     void setState(size_t index, uint8_t state) { props_[index].state = state; }
     void wear(std::vector<BodyId> bodies) { worn_ = std::move(bodies); }  // put away on our body: still ours
@@ -80,7 +87,7 @@ public:
 
     // From the menu. The next message tells the server, and carries where we are by then.
     void cameHome() { ask_ |= kRespawnMe; }
-    void ask(uint8_t what) { ask_ |= what; }
+    void ask(uint16_t what) { ask_ |= what; }
     void spawnAt(int choice) { spawnAt_ = uint8_t(choice); }
     // The match, as the server tells it. Alone there is none.
     MatchNet match() const { return joined_ && !history_.empty() ? history_.back().match : MatchNet{}; }
@@ -89,6 +96,7 @@ public:
     int life() const { return joined_ && !history_.empty() ? history_.back().yourLife : -1; }
     int gift(int slot) const { return joined_ && !history_.empty() ? history_.back().gifts[slot] : kNoGift; }
     void newHelicopter();
+    void newTank();
     void mendCar(size_t index, float amount) { repair_ += amount; repairing_ = uint8_t(index); }
     bool takeSeatLost() { return std::exchange(seatLost_, false); }  // someone else sat there first
     const std::vector<std::unique_ptr<Remote>>& others() const { return others_; }
@@ -103,6 +111,7 @@ private:
         Vec3 offset;                 // hides the jump when control changes hands
         Pose shown;
         bool car = false;
+        uint32_t seenShape = 0;      // as it was a frame ago
         uint32_t sentShape = 0;      // version of the bodywork the server has
         float sinceShape = 0;
         bool grenade = false;
@@ -136,12 +145,16 @@ private:
     float sinceSent_ = 0;
     VehicleNet ourJeep_;
     HeliNet ourHeli_;
+    TankNet ourTank_;
+    bool aiming_ = false;      // we are the gunner
+    float loadedFor_ = 0;      // seconds our own word on the gun counts
     uint8_t sentSeat_ = 0;
     uint32_t seatSince_ = 0;  // message number that first mentioned the seat we are in
     bool seatLost_ = false;
     float repair_ = 0;
     uint8_t repairing_ = 0;
-    uint8_t ask_ = 0, spawnAt_ = 0;
+    uint16_t ask_ = 0;
+    uint8_t spawnAt_ = 0;
     std::deque<std::pair<double, CarShape>> shapes_;  // bent cars, waiting for the picture to catch up
     std::vector<WorldSound> outbox_, due_;
     std::deque<std::pair<double, WorldSound>> early_;  // waiting for the picture to catch up
@@ -152,7 +165,7 @@ private:
     std::vector<BlastNet> ourBlasts_, felt_;
     std::deque<std::pair<double, BlastNet>> earlyBlasts_;
     std::vector<BodyId> worn_;
-    float wear_[2] = {};
+    float wear_[kMotors] = {};
     // Which two snapshots to draw between, worked out once per frame.
     size_t before_ = 0, after_ = 0;
     float between_ = 0, beyond_ = 0;

@@ -110,7 +110,7 @@ private:
     VkPipeline skyPipeline_ = VK_NULL_HANDLE;
     VkPipeline objectPipeline_ = VK_NULL_HANDLE;
     VkPipeline carPipeline_ = VK_NULL_HANDLE;  // the same, but both sides of the metal show
-    uint32_t carFirstIndex_[3] = {};
+    uint32_t carFirstIndex_[4] = {};
     VkPipeline shadowPipeline_ = VK_NULL_HANDLE;
     VkPipeline puffPipeline_ = VK_NULL_HANDLE;
     std::vector<Chunk> chunks_;

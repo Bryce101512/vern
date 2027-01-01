@@ -28,6 +28,8 @@ constexpr GunSpec kGuns[] = {
      {0, -0.055f, 0.040f}, {0, -0.050f, -0.190f}, {0, 0.030f, -0.560f}, {}, {0, 0.030f, -0.500f}, {0, 0.030f, 0.480f}},
     // The helicopter's pair
     {"MINIGUNS", 63, 25, true, false, 4, 800, 0.0070f, 5, 0, 0, 20, {0.05f, 0.05f, 0.45f}, {}, {}, {}, {}, {0, 0, -0.50f}, {0.05f, 0, 0}},
+    // The tank's gun: see game/tank.cpp
+    {"CANNON", 1, 0.5f, false, false, 1, 230, 0, 0, 0, 0, 900, {0.1f, 0.1f, 1.8f}, {}, {}, {}, {}, {}, {}},
 };
 
 }  // namespace

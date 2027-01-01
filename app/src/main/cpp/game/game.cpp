@@ -19,6 +19,7 @@ void Game::start(const SceneMesh& scene, Link* link, unsigned spawn) {
         bodies.push_back(props_.back().body);
         if (isCar(spec.kind)) { cars_.emplace_back(); cars_.back().prop = props_.size() - 1; }
         if (spec.kind == PropKind::Helicopter) heliCar_ = cars_.size() - 1;
+        if (spec.kind == PropKind::Tank) tankCar_ = cars_.size() - 1;
         if (isGun(spec.kind)) { guns_.emplace_back(); guns_.back().prop = props_.size() - 1; guns_.back().kind = gunOf(spec.kind); }
     }
     player_.isGun = [this](BodyId body) {
@@ -45,7 +46,7 @@ static WorldSoundKind knockOf(PropKind kind) {
         case PropKind::Can: return WorldSoundKind::HitCan;
         case PropKind::Bottle: return WorldSoundKind::HitBottle;
         case PropKind::Ball: return WorldSoundKind::HitBall;
-        case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: return WorldSoundKind::Crash;
+        case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: case PropKind::Tank: return WorldSoundKind::Crash;
         case PropKind::Wrench: return WorldSoundKind::HitCan;
         case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: case PropKind::Launcher: return WorldSoundKind::HitAmmoBox;
         case PropKind::Frag: case PropKind::SmokeGrenade: return WorldSoundKind::HitCan;
@@ -60,6 +61,7 @@ void Game::playSounds(const PlayerInput& input, float dt) {
     const auto show = [&](const WorldSound& s) {
         sound_.worldSound(s);
         if (s.kind == WorldSoundKind::Crash) effects_.crash(s.position, s.strength, physics_);
+        if (s.kind == WorldSoundKind::Crunch) effects_.crash(s.position, s.strength * 0.5f, physics_);
         if (s.kind == WorldSoundKind::Repair) effects_.sparks(s.position, {0, 1, 0}, 3);
     };
     const auto ours = [&](const WorldSound& s) { show(s); online_.send(s); };
@@ -132,9 +134,12 @@ void Game::update(const PlayerInput& wanted, float dt) {
     getIn(input, dt);
     useJeep(input, dt);
     useHeli(input, dt);
+    useTank(input, dt);
     physics_.step(dt);
+    crushCars(dt);
     rideVehicle(input);
     useGuns(input, dt);
+    useCannon(dt);
     useGrenades(dt);
     useNoseGuns(dt);
     coolGuns(dt);
@@ -147,11 +152,12 @@ void Game::update(const PlayerInput& wanted, float dt) {
                 physics_.teleport(p.body, p.home);
                 if (isCar(p.kind)) physics_.setMetal(p.body, {});
                 if (p.kind == PropKind::Helicopter) online_.setHeli({});
+                if (p.kind == PropKind::Tank) online_.newTank();
             }
 
     AvatarInput body;
     const bool seated = player_.seat() != 0;
-    const Pose space = seated ? online_.propPose(vehicleOf(Seat(player_.seat()))) : Pose{}, local = inverse(space);
+    const Pose space = online_.seatSpace(Seat(player_.seat())), local = inverse(space);
     body.head = local * player_.head();
     for (int i = 0; i < 2; ++i) {
         const HandState& h = player_.hand(i);
@@ -161,7 +167,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
         body.trigger[i] = h.trigger;
         handSun_[i] = mixf(handSun_[i], sunAt(h.pose.position), easing(12.0f, dt));
     }
-    body.groundY = seated ? kCarFloor : player_.feet().y;
+    body.groundY = seated ? seatFloor(Seat(player_.seat())) : player_.feet().y;
     body.seated = seated;
     if (seated) body.cushion = seatCushion(Seat(player_.seat()));
     body.driving = atControls(Seat(player_.seat()));
@@ -188,6 +194,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     useWrench(dt);
 
     draw_.clear();
+    draw_.eye = player_.head().position;
     const Vec3 chest = player_.head().position + Vec3{0, -0.35f, 0};
     bodySun_ = mixf(bodySun_, sunAt(chest), easing(12.0f, dt));
     draw_.sun = bodySun_;
@@ -208,6 +215,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     drawJeep(dt);
     drawSedans(dt);
     drawHeli(dt);
+    drawTank(dt);
     drawOthers(dt);
     drawBoard();
     drawMatch();
@@ -324,12 +332,16 @@ void Game::useMenu(const PlayerInput& input, float dt) {
     if (choice == MenuChoice::RespawnHelicopter && !(player_.seat() && Seat(player_.seat()) == Seat::Pilot))
         for (const auto& o : online_.others())
             if (Seat(o->state.seat) == Seat::Pilot) { menu_.say("SOMEONE IS FLYING IT"); return; }
+    if (choice == MenuChoice::RespawnTank && Seat(player_.seat()) != Seat::TankDriver)
+        for (const auto& o : online_.others())
+            if (inTank(Seat(o->state.seat))) { menu_.say("SOMEONE IS IN IT"); return; }
     if (choice >= MenuChoice::SpawnBase) { spawnChoice_ = int(choice) - int(MenuChoice::SpawnBase); return; }
     chosen_ = choice;  // carried out at the start of the next frame
     const char* said = "";
     switch (choice) {
         case MenuChoice::RespawnMe: said = online_.match().phase == MatchPhase::Off ? "YOU ARE BACK AT THE START" : "YOU ARE BACK AT YOUR BASE"; break;
         case MenuChoice::RespawnHelicopter: said = "NEW HELICOPTER ON THE PAD"; break;
+        case MenuChoice::RespawnTank: said = online_.match().phase == MatchPhase::Off ? "NEW TANK BEHIND THE START" : "NEW TANK AT BRAVO"; break;
         case MenuChoice::StartMatch: said = "MATCH STARTED"; break;
         case MenuChoice::EndMatch: said = "MATCH ENDED"; break;
         case MenuChoice::SwitchTeam: said = "CHANGING SIDES"; break;
@@ -368,6 +380,9 @@ void Game::respawnNow(const PlayerInput& input) {
         online_.ask(kBotsOn);
     } else if (choice == MenuChoice::BotsOff) {
         online_.ask(kBotsOff);
+    } else if (choice == MenuChoice::RespawnTank) {
+        online_.newTank();
+        tank_.letGo();
     } else if (choice == MenuChoice::RespawnHelicopter) {
         online_.newHelicopter();
         flight_ = {};
@@ -403,7 +418,7 @@ void Game::drawBoard() {
     line("ROOM " + roomText(link_ ? link_->room() : 0), 0.28f, 0.105f, white);
     line("FRIENDS TYPE THIS CODE ON THE KEYPAD", 0.155f, 0.036f, dim);
     line("MENU BUTTON ON YOUR LEFT CONTROLLER - MATCHES AND RESPAWNING", 0.105f, 0.024f, amber);
-    line(online_.score() ? "KNOCKOUTS " + std::to_string(online_.score()) : "GUNS ON YOUR LEFT - GRENADES ON YOUR CHEST - HELICOPTER BEHIND YOU", -0.318f, online_.score() ? 0.040f : 0.026f, amber);
+    line(online_.score() ? "KNOCKOUTS " + std::to_string(online_.score()) : "GUNS ON YOUR LEFT - GRENADES ON YOUR CHEST - TANK AND HELICOPTER BEHIND YOU", -0.318f, online_.score() ? 0.040f : 0.026f, amber);
     if (voice_) {
         switch (voice_->mic()) {
             case MicState::Unavailable: line("MIC NOT ALLOWED", -0.365f, 0.045f, dim); break;
@@ -438,7 +453,7 @@ static Paint paintOf(PropKind kind) {
         case PropKind::Can: return {0.36f, 0.055f, 0.045f};
         case PropKind::Bottle: return {0.035f, 0.105f, 0.060f};
         case PropKind::Ball: return {0.55f, 0.42f, 0.06f};
-        case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: break;  // see jeep.cpp
+        case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: case PropKind::Tank: break;  // see jeep.cpp
         case PropKind::Wrench: return {0.42f, 0.43f, 0.45f, Material::Metal};
         case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: case PropKind::Launcher: break;  // see gun_spec.cpp
         case PropKind::Frag: case PropKind::SmokeGrenade: break;  // see game_blasts.cpp
@@ -483,7 +498,7 @@ void Game::drawProp(size_t index) {
         case PropKind::Ball:
             draw_.add(Shape::Sphere, pose, half, paint);
             break;
-        case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: break;
+        case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: case PropKind::Tank: break;
         case PropKind::Wrench:
             draw_.add(Shape::RoundedBox, pose, {0.095f, 0.007f, 0.014f}, paint);
             for (float end : {-1.0f, 1.0f})

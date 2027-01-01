@@ -36,6 +36,8 @@ Recipe recipeFor(WorldSoundKind kind) {
         case WorldSoundKind::Pin: return {Sound::Pin, 0.7f, 0.04f};
         case WorldSoundKind::Lever: return {Sound::Lever, 0.9f, 0.05f};
         case WorldSoundKind::RocketIn: return {Sound::RocketIn, 0.8f, 0.03f};
+        case WorldSoundKind::Breech: return {Sound::Breech, 1.1f, 0.03f};
+        case WorldSoundKind::Crunch: return {Sound::Crunch, 3.4f, 0.10f};
         case WorldSoundKind::DryFire: return {Sound::DryFire, 0.5f, 0.03f};
         case WorldSoundKind::Glass: return {Sound::Glass, 1.6f, 0.10f};
         case WorldSoundKind::Door: return {Sound::Door, 0.9f, 0.05f};
@@ -140,7 +142,7 @@ void Soundscape::play(Sound sound, Vec3 at, float gain, float pitchSpread, float
     o.pitch = 1.0f + (random() * 2 - 1) * pitchSpread;
     o.blocked = blocked(at);
     if (sound == Sound::ShotPistol || sound == Sound::ShotRifle || sound == Sound::ShotShotgun || sound == Sound::RocketLaunch) o.echo = 2.6f;
-    if (sound == Sound::Blast) { o.echo = 3.2f; o.blocked *= 0.6f; }  // it comes round corners
+    if (sound == Sound::Blast || sound == Sound::Cannon) { o.echo = 3.2f; o.blocked *= 0.6f; }  // it comes round corners
     mixer_->play(sound, o);
 }
 
@@ -163,6 +165,12 @@ void Soundscape::minigun(MinigunSound m) {
     if (!mixer_) return;
     m.blocked = m.spin > 0.01f ? blocked(m.position) : 0;
     mixer_->setMinigun(m);
+}
+
+void Soundscape::tank(TankSound t) {
+    if (!mixer_) return;
+    t.blocked = t.rpm > 0 || t.tracks > 0.1f ? blocked(t.position) : 0;
+    mixer_->setTank(t);
 }
 
 void Soundscape::rotor(RotorSound r) {

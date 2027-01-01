@@ -46,6 +46,7 @@ void Online::take(Prop& p, Claim claim) {
         const bool held = claim == Claim::Hold && !p.car;  // driving is not carrying
         if (!history_.empty() && &p == &props_[kJeep]) ourJeep_ = history_.back().jeep;  // carry on with it as it is
         if (!history_.empty() && &p == &props_[kHeli]) ourHeli_ = history_.back().heli;
+        if (!history_.empty() && &p == &props_[kTank]) for (int k = 0; k < 2; ++k) { ourTank_.speed[k] = history_.back().tank.speed[k]; ourTank_.lever[k] = history_.back().tank.lever[k]; }
         physics_->setMotion(p.body, held, !held);
         if (p.car) { physics_->setCrumple(p.body, true); p.sentShape = physics_->metal(p.body).version(); }
     }
@@ -81,6 +82,37 @@ void Online::newHelicopter() {
     p.offset = {};
     ourHeli_ = {};
     wear_[1] = 0;
+}
+
+void Online::newTank() {
+    ask_ |= kRespawnTank;
+    if (joined_ && !isOurs(kTank)) return;
+    Prop& p = props_[kTank];
+    physics_->teleport(p.body, tankPlace(match().phase != MatchPhase::Off));
+    physics_->setVelocity(p.body, {}, {});
+    p.offset = {};
+    ourTank_ = {};
+    wear_[2] = 0;
+}
+
+void Online::setTracks(const float speed[2], const float lever[2], float rpm) {
+    for (int k = 0; k < 2; ++k) { ourTank_.speed[k] = speed[k]; ourTank_.lever[k] = lever[k]; }
+    ourTank_.rpm = rpm;
+}
+
+void Online::setLoaded(bool loaded) {
+    ourTank_.loaded = loaded;
+    loadedFor_ = 0.6f;
+    if (loaded) ask_ |= kShellIn;
+}
+
+TankNet Online::tank() const {
+    if (history_.empty()) return ourTank_;
+    TankNet t = blend(history_[before_].tank, history_[after_].tank, between_);
+    if (props_[kTank].ours) { for (int k = 0; k < 2; ++k) { t.speed[k] = ourTank_.speed[k]; t.lever[k] = ourTank_.lever[k]; } t.rpm = ourTank_.rpm; }
+    if (aiming_) { t.yaw = ourTank_.yaw; t.pitch = ourTank_.pitch; }
+    if (loadedFor_ > 0) t.loaded = ourTank_.loaded;
+    return t;
 }
 
 bool Online::hasOther(size_t i) const {
@@ -140,6 +172,7 @@ void Online::leftServer() {
     if (!history_.empty()) for (size_t i = 0; i < props_.size(); ++i) if (!props_[i].ours) props_[i].state = history_.back().props[i].state;
     if (!history_.empty() && !props_[kJeep].ours) ourJeep_ = history_.back().jeep;
     if (!history_.empty() && !props_[kHeli].ours) ourHeli_ = history_.back().heli;
+    if (!history_.empty()) ourTank_ = tank();
     history_.clear();
     times_.clear();
     for (auto& o : others_) if (o->outline != kNoBody) physics_->removeBody(o->outline);
@@ -189,6 +222,13 @@ bool Online::fillIn(Snapshot* s) const {
 
 void Online::begin(float dt, Player& player) {
     clock_ += dt;
+    loadedFor_ -= dt;
+    if (const bool now = Seat(player.seat()) == Seat::Gunner; now != aiming_) {  // take over the aim as it is
+        const TankNet t = tank();
+        ourTank_.yaw = t.yaw;
+        ourTank_.pitch = t.pitch;
+        aiming_ = now;
+    }
     if (!link_) return;
     if (joined_ && link_->status() != LinkStatus::Online) leftServer();
 
@@ -323,7 +363,7 @@ AvatarInput Online::bodyOf(const Remote& o) {
         in.grip[h] = o.state.hands[h].grip;
         in.trigger[h] = o.state.hands[h].trigger;
     }
-    in.groundY = o.state.seat ? kCarFloor : o.state.feet.y;
+    in.groundY = o.state.seat ? seatFloor(Seat(o.state.seat)) : o.state.feet.y;
     in.velocity = o.state.velocity;
     in.onGround = o.state.onGround;
     in.seated = o.state.seat != 0;
@@ -363,7 +403,7 @@ void Online::updateOthers(float dt) {
         o.state.feet = o.state.feet + drift;
         o.state.head.position = o.state.head.position + drift;
         for (HandNet& h : o.state.hands) h.pose.position = h.pose.position + drift;
-        o.space = o.state.seat ? propPose(vehicleOf(Seat(o.state.seat))) : Pose{};
+        o.space = seatSpace(Seat(o.state.seat));
         if (o.state.seat) {  // the car does the bumping into things
             if (o.outline != kNoBody) physics_->removeBody(o.outline);
             o.outline = kNoBody;
@@ -386,7 +426,8 @@ void Online::sendShapes(float dt, Prop* only) {
         if (!p.car || !p.ours || (only && only != &p)) continue;
         p.sinceShape += only ? 1 : dt;
         const SoftBody& metal = physics_->metal(p.body);
-        if (metal.version() == p.sentShape || (metal.awake() && p.sinceShape < 0.12f)) continue;
+        const bool still = metal.version() == std::exchange(p.seenShape, metal.version()) && !metal.awake();
+        if (metal.version() == p.sentShape || (!still && p.sinceShape < 0.12f)) continue;
         p.sentShape = metal.version();
         p.sinceShape = 0;
         CarShape s;
@@ -399,11 +440,12 @@ void Online::sendShapes(float dt, Prop* only) {
 
 void Online::finish(float dt, const Player& player) {
     if (!joined_ || history_.empty()) return;
-    for (auto& o : others_) if (o->state.seat) o->space = propPose(vehicleOf(Seat(o->state.seat)));  // it may just have moved
+    for (auto& o : others_) if (o->state.seat) o->space = seatSpace(Seat(o->state.seat));  // it may just have moved
 
     // What did we take hold of, let go of, or bump into this frame?
     for (Prop& p : props_) {
-        const bool held = &p == &props_[kJeep] ? Seat(player.seat()) == Seat::Driver : &p == &props_[kHeli] ? Seat(player.seat()) == Seat::Pilot : player.hand(0).held == p.body || player.hand(1).held == p.body || std::find(worn_.begin(), worn_.end(), p.body) != worn_.end();
+        const Seat runs = driverOf(size_t(&p - props_.data()));
+        const bool held = runs != Seat::None ? Seat(player.seat()) == runs : player.hand(0).held == p.body || player.hand(1).held == p.body || std::find(worn_.begin(), worn_.end(), p.body) != worn_.end();
         if (held) { if (!p.ours || p.letGo || p.claim != Claim::Hold) take(p, Claim::Hold); }
         else if (p.ours && p.claim == Claim::Hold) p.claim = Claim::Touch;  // thrown or dropped
     }
@@ -421,6 +463,7 @@ void Online::finish(float dt, const Player& player) {
             if (k == i || !props_[k].car || !props_[k].ours || props_[k].letGo) continue;
             const Vec3 v = physics_->velocity(props_[k].body), d = physics_->pose(props_[i].body).position - physics_->pose(props_[k].body).position;
             const float speed = length(v);
+            if (k == kTank && speed + length(physics_->spin(props_[k].body)) > 0.2f && length(flat(d)) < 5.5f) return true;  // it will go over it
             if (speed > 1.5f && length(d) < 4.5f + speed * 0.35f && dot(d, v) > 0) return true;
         }
         return false;
@@ -443,16 +486,17 @@ void Online::finish(float dt, const Player& player) {
     ClientState s;
     s.sequence = ++sequence_;
     s.timeMs = uint32_t(uint64_t(clock_ * 1000.0));
-    const Pose local = player.seat() ? inverse(propPose(vehicleOf(Seat(player.seat())))) : Pose{};  // in the car, everything is relative to it
+    const Pose local = inverse(seatSpace(Seat(player.seat())));  // in the car, everything is relative to it
     s.me.seat = player.seat();
     if (s.me.seat != sentSeat_) seatSince_ = s.sequence;
     sentSeat_ = s.me.seat;
     s.jeep = ourJeep_;
     s.heli = ourHeli_;
+    s.tank = ourTank_;
     s.repair = std::min(repair_, 1.0f);
     s.repairing = repairing_;
     repair_ = 0;
-    s.ask = std::exchange(ask_, uint8_t(0));
+    s.ask = std::exchange(ask_, uint16_t(0));
     s.spawnAt = spawnAt_;
     s.me.head = local * player.head();
     s.me.feet = player.seat() ? Vec3{} : player.feet();

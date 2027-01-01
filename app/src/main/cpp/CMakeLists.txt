@@ -59,6 +59,8 @@ add_library(vern SHARED
     game/effects_blast.cpp
     game/blast.cpp
     game/game_blasts.cpp
+    game/tank.cpp
+    game/game_tank.cpp
     game/game.cpp
     game/game_jeep.cpp
     game/jeep.cpp

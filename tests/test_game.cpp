@@ -513,7 +513,7 @@ static void kerbsDoNotDent() {
     s.walkToJeep();
     s.getIn(Seat::Driver);
     auto& physics = const_cast<PhysicsWorld&>(s.game.physics());
-    physics.teleport(s.jeep(), {{0, 0.03f, 16}, yawRotation(1.0f)});
+    physics.teleport(s.jeep(), {{0, 0.03f, 26}, yawRotation(1.0f)});
     s.in.hands[1].trigger = 0.45f;
     for (int i = 0; i < 400 && s.car().position.x > -5.6f; ++i) s.run(kDt);
     const SoftBody& metal = physics.metal(s.jeep());
@@ -808,7 +808,8 @@ static void smokeScreen() {
     EXPECT(s.stateOf(2) == kSmoking);
     s.run(5);
     const Vec3 at = s.game.propPose(s.mine(2)).position;
-    EXPECT(s.game.drawList().puffs.size() >= 17);
+    s.stand({at.x, 0, at.z + 9});
+    EXPECT(s.game.drawList().puffs.size() >= 12 && s.game.drawList().smoke == 0);
     EXPECT(cloudHides(at + Vec3{-12, 1.6f, 0}, at + Vec3{12, 1.6f, 0}, at, 1) && !cloudHides(at + Vec3{-12, 1.6f, 7}, at + Vec3{12, 1.6f, 7}, at, 1));
     const float outside = s.game.drawList().smoke;
     s.stand({at.x, 0, at.z}); s.run(0.3f);
@@ -858,6 +859,105 @@ static void rocketLauncher() {
         std::printf("  helicopter after %d: %.0f%% worn\n", shot + 1, s.game.online().wear(true) * 100);
     }
     EXPECT(s.game.online().wear(true) > 0.99f);
+}
+
+struct Tanker : Sim {
+    BodyId body() const { return game.propBody(kTank); }
+    PhysicsWorld& physics() { return const_cast<PhysicsWorld&>(game.physics()); }
+    Pose pose() const { return game.propPose(kTank); }
+    Seat seat() const { return Seat(game.player().seat()); }
+    void getIn(Seat s) {
+        physics().setWalkerFeet((pose() * Pose{seatExit(s), {}}).position);
+        run(0.3f);
+        moveHand(1, (pose() * Pose{seatHandle(s), {}}).position, 0.3f);
+        in.hands[1].grip = 1; run(0.1f);
+        in.hands[1].grip = 0; run(0.2f);
+    }
+    Pose space() { return game.online().seatSpace(seat()); }
+    Vec3 inSeat(Vec3 v) { return (space() * Pose{v, {}}).position; }
+    void reach(int h, Vec3 v, float seconds = 0.3f) {  // a place in the seat's own space, which tracking space is fixed to
+        const int n = std::max(1, int(seconds / kDt));
+        const Vec3 from = in.hands[h].pose.position;
+        for (int i = 1; i <= n; ++i) { in.hands[h].pose.position = mix(from, (inverse(game.player().rig()) * Pose{inSeat(v), {}}).position, float(i) / n); game.update(in, kDt); }
+    }
+    void press() { in.stance = true; run(0.05f); in.stance = false; run(0.2f); }
+};
+// Two levers, a car in the way, and everything the gunner does.
+static void drivingTheTank() {
+    Tanker s;
+    s.getIn(Seat::TankDriver);
+    EXPECT(s.seat() == Seat::TankDriver && length(s.head() - s.inSeat(seatEyes(Seat::TankDriver))) < 0.05f);
+    for (int h = 0; h < 2; ++h) { s.reach(h, Tank::leverPose(h, 0).position); s.in.hands[h].grip = 1; }
+    s.run(0.1f);
+    EXPECT(s.game.tank().holding(0) && s.game.tank().holding(1));
+    const Vec3 start = s.pose().position;
+    const size_t car = 20;  // the sedan parked ahead of it
+    const auto tallest = [&] { float t = 0; const SoftBody& m = s.physics().metal(s.game.propBody(car)); const Pose at = s.game.propPose(car), tank = inverse(s.pose()); for (size_t i = 0; i < m.cage().nodes.size(); ++i) { const Vec3 p = (at * Pose{m.node(i), {}}).position; (void)tank; if (std::fabs(p.x - s.pose().position.x) < 1.2f) t = std::max(t, p.y); } return t; };
+    const float before = tallest();
+    for (int h = 0; h < 2; ++h) s.slideHand(h, {0, 0, -0.24f}, 0.15f);
+    float highest = 0, fastest = 0, slowest = 99, worst = 0;
+    while (s.pose().position.z < 37 && worst < 8) { s.run(kDt); worst += kDt; highest = std::max(highest, s.pose().position.y); const float v = length(s.physics().velocity(s.body())); fastest = std::max(fastest, v); if (s.pose().position.z > 26) slowest = std::min(slowest, v); }
+    std::printf("  drove %.0f m in %.1f s, up to %.1f m/s; over a car: %.2f m high before, %.2f after, slowed to %.1f m/s, rose %.2f m\n", s.pose().position.z - start.z, worst, fastest, before, tallest(), slowest, highest);
+    EXPECT(fastest > 7 && slowest > 2.5f && before > 1.2f && tallest() < 0.75f && highest < 0.9f);
+    EXPECT(length(s.head() - s.inSeat(seatEyes(Seat::TankDriver))) < 0.05f);
+    // One lever back, one forward: round on the spot.
+    for (int h = 0; h < 2; ++h) s.slideHand(h, {0, 0, 0.24f}, 0.15f);
+    s.run(2.5f);
+    EXPECT(length(s.physics().velocity(s.body())) < 0.1f);
+    const float yaw = yawOf(s.pose().rotation);
+    const Vec3 here = s.pose().position;
+    s.slideHand(0, {0, 0, -0.24f}, 0.15f); s.slideHand(1, {0, 0, 0.24f}, 0.15f);
+    s.run(1.2f);
+    std::printf("  turned %.0f degrees on the spot, moving %.2f m\n", angleDelta(yaw, yawOf(s.pose().rotation)) * 57.3f, length(s.pose().position - here));
+    EXPECT(angleDelta(yaw, yawOf(s.pose().rotation)) < -0.5f && length(s.pose().position - here) < 0.8f);
+    for (HandInput& h : s.in.hands) h.grip = 0;
+    s.run(2);
+    EXPECT(length(s.physics().velocity(s.body())) < 0.1f);
+    s.in.moveY = 1; s.run(1.5f); EXPECT(length(s.physics().velocity(s.body())) > 3); s.in.moveY = 0; s.run(2.5f);  // or with the thumbstick
+
+    // Over to the gunner's place.
+    s.press();
+    EXPECT(s.seat() == Seat::Gunner && length(s.head() - s.inSeat(seatEyes(Seat::Gunner))) < 0.05f);
+    s.reach(1, Tank::handlePose(0, 0).position); s.in.hands[1].grip = 1; s.run(0.1f);
+    EXPECT(s.game.tank().holding(1));
+    s.slideHand(1, {0.12f, 0, 0}, 0.1f); s.run(1.5f);
+    const float aimed = s.game.tankLook().yaw;
+    EXPECT(aimed < -0.7f && length(s.head() - s.inSeat(seatEyes(Seat::Gunner))) < 0.05f);  // you turn with it
+    s.slideHand(1, {-0.12f, 0.12f, 0}, 0.1f); s.run(0.5f);
+    EXPECT(s.game.tankLook().pitch > 0.06f);
+    s.slideHand(1, {0, -0.24f, 0}, 0.1f); s.run(3); s.slideHand(1, {0, 0.12f, 0}, 0.1f);
+    EXPECT(std::fabs(s.game.tankLook().pitch - tank::kLowest) < 0.01f);
+    // Fire, and it rocks back.
+    EXPECT(s.game.tankLook().loaded);
+    s.in.hands[1].trigger = 1; s.run(0.05f); s.in.hands[1].trigger = 0;
+    EXPECT(!s.game.tankLook().loaded && length(s.physics().velocity(s.body())) > 0.15f);
+    for (int i = 0; i < 600 && !s.game.rockets().empty(); ++i) s.run(kDt);
+    EXPECT(s.game.rockets().empty() && s.game.drawList().puffs.size() > 40);
+    s.run(1);
+    s.in.hands[1].trigger = 1; s.run(0.05f); s.in.hands[1].trigger = 0; s.run(0.3f);
+    EXPECT(s.game.rockets().empty());  // empty: a click
+    s.in.hands[1].grip = 0; s.run(0.8f);
+    // A shell from the rack into the breech.
+    s.reach(0, {-0.80f, 0.55f, 0.41f}, 0.4f); s.in.hands[0].grip = 1; s.run(0.1f);
+    EXPECT(s.game.carrying(0) == int(GunKind::Cannon));
+    s.reach(0, {-0.1f, 0.80f, 0.15f}, 0.4f); s.reach(0, {0, 0.70f, 0.0f}, 0.2f); s.run(0.1f);
+    EXPECT(s.game.carrying(0) < 0 && s.game.tankLook().loaded);
+    s.in.hands[0].grip = 0; s.run(0.2f);
+    s.press();
+    EXPECT(s.seat() == Seat::Loader);
+    s.in.jump = true; s.run(0.1f); s.in.jump = false; s.run(0.5f);
+    EXPECT(s.seat() == Seat::None && s.feet().y < 0.5f && std::fabs((inverse(s.pose()) * Pose{s.feet(), {}}).position.x) > 1.5f);
+}
+// Hard in front, soft behind.
+static void tankArmour() {
+    const Pose at{{5, 0, 7}, yawRotation(0.7f)};
+    const auto hit = [&](Vec3 where, BlastKind kind) { BlastNet b; b.kind = kind; b.position = (at * Pose{where, {}}).position; return tankWear(at, b, true); };
+    const float front = hit({0.3f, 0.9f, -2.6f}, BlastKind::Rocket), side = hit({1.5f, 0.8f, 0.4f}, BlastKind::Rocket), back = hit({0, 0.8f, 2.75f}, BlastKind::Rocket), turret = hit({0.2f, 1.8f, -0.9f}, BlastKind::Rocket), inside = hit({0.2f, 1.4f, 0.4f}, BlastKind::Grenade);
+    std::printf("  rockets to knock it out: front %.0f, side %.0f, back %.0f, turret front %.0f; a grenade dropped in costs %.0f%%\n", std::ceil(1 / front), std::ceil(1 / side), std::ceil(1 / back), std::ceil(1 / turret), inside * 100);
+    EXPECT(front * 8 < 1 && std::ceil(1 / side) == 3 && std::ceil(1 / back) == 2 && turret < side && inside < 0.2f);
+    EXPECT(insideTurret(at, (at * Pose{{0.3f, 1.5f, 0.5f}, {}}).position) && !insideTurret(at, (at * Pose{{1.4f, 1.5f, 0.5f}, {}}).position));
+    BlastNet near; near.kind = BlastKind::Grenade; near.position = (at * Pose{{2.5f, 0, 0}, {}}).position;
+    EXPECT(tankWear(at, near, false) == 0);
 }
 
 struct Flyer : Sim {
@@ -1001,7 +1101,7 @@ static void quickMenu() {
             for (int i = 0; i < 25; ++i) { s.in.hands[hand].pose.position = s.in.hands[hand].pose.position + (goal - tip()) * 0.2f; s.game.update(s.in, kDt); }
     };
     openMenu();
-    EXPECT(s.game.menu().open() && s.game.menu().count() == 2);
+    EXPECT(s.game.menu().open() && s.game.menu().count() == 3);
     EXPECT(length(s.game.menu().centerOf(0) - s.in.head.position) < 0.6f);  // within reach
     openMenu();
     EXPECT(!s.game.menu().open());
@@ -1127,7 +1227,7 @@ static void heliCrash() {
     for (int i = 0; i < 200 && !s.game.heliLook().rotorGone; ++i) s.run(kDt);
     EXPECT(s.game.heliLook().rotorGone);
     s.run(11);
-    const CarDamage d = s.game.carDamage(s.game.carCount() - 1);
+    const CarDamage d = s.game.carDamage(s.game.carCount() - 2);
     std::printf("  rotor against a wall at 10 m/s, then a 7 m fall: engine %.0f%%, worst %.2f m, tail %.2f m, ends at %.1f m\n", d.engine * 100, d.worst, d.tail, s.game.flight().height);
     EXPECT(d.worst > 0.1f && s.game.flight().height < 2.5f && true);
     if (s.game.physics().metal(s.heli()).awake()) { const Vec3 v = s.game.physics().velocity(s.heli()), w = s.game.physics().spin(s.heli()); std::printf("  still bending: v %.2f %.2f %.2f spin %.2f %.2f %.2f up %.2f\n", v.x, v.y, v.z, w.x, w.y, w.z, s.up()); }
@@ -1196,7 +1296,7 @@ int main() {
         {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"room keypad", keypad}, {"getting in and out of the jeep", getInAndOut},
         {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"crashing and mending", crashing}, {"kerbs do not dent", kerbsDoNotDent},
         {"leaning on things", leaning}, {"car into car", carIntoCar}, {"parked cars", parkedCars},
-        {"rifle", rifle}, {"shotgun", shotgun}, {"pistol", pistol}, {"grenades", grenades}, {"what a blast moves", blastForces}, {"smoke", smokeScreen}, {"rocket launcher", rocketLauncher}, {"helicopter guns", noseGuns}, {"fire and smoke", muzzleFire}, {"menu and respawning", quickMenu},
+        {"rifle", rifle}, {"shotgun", shotgun}, {"pistol", pistol}, {"grenades", grenades}, {"what a blast moves", blastForces}, {"smoke", smokeScreen}, {"rocket launcher", rocketLauncher}, {"driving and firing the tank", drivingTheTank}, {"tank armour", tankArmour}, {"helicopter guns", noseGuns}, {"fire and smoke", muzzleFire}, {"menu and respawning", quickMenu},
         {"fly the easy way", flyEasily}, {"fly by hand", flyByHand}, {"loops and rolls", stunts}, {"caught in the downwash", downwash}, {"helicopter crash", heliCrash}, {"landing without an engine", deadEngine},
         {"into a building and up to its roof", insideBuilding}, {"draw list", tooMuch}};
     for (const auto& t : tests) {

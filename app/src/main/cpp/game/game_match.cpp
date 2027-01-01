@@ -80,7 +80,7 @@ std::vector<MenuItem> Game::menuItems() const {
             if (m.points[k].owner == team + 1) items.push_back({MenuChoice(int(MenuChoice::Spawn1) + k), kStrongpoints[k].name, blue, spawnChoice_ == k + 1});
         return items;
     }
-    std::vector<MenuItem> items{{MenuChoice::RespawnMe, "RESPAWN ME", green}, {MenuChoice::RespawnHelicopter, "RESPAWN HELICOPTER", blue}};
+    std::vector<MenuItem> items{{MenuChoice::RespawnMe, "RESPAWN ME", green}, {MenuChoice::RespawnHelicopter, "RESPAWN HELICOPTER", blue}, {MenuChoice::RespawnTank, "RESPAWN TANK", blue}};
     if (!online_.joined()) return items;
     if (m.phase == MatchPhase::Off) items.push_back({MenuChoice::StartMatch, "START MATCH", sand});
     else items.push_back({MenuChoice::EndMatch, "END MATCH", red});

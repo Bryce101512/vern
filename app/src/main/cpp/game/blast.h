@@ -36,7 +36,7 @@ inline constexpr float kCloudRadius = 4.2f;  // once it has spread
 inline int grenadeOwner(size_t prop) { return int((prop - kFirstGrenade) / size_t(kGrenadesEach)); }
 inline size_t grenadeOf(int player, int which) { return kFirstGrenade + size_t(player * kGrenadesEach + which); }
 
-enum class BlastKind : uint8_t { Grenade, Rocket, Count };
+enum class BlastKind : uint8_t { Grenade, Rocket, Shell, Count };
 struct BlastSpec {
     float deadly;    // metres within which it does all its harm
     float reach;     // and beyond which it does none
@@ -47,6 +47,7 @@ struct BlastSpec {
     float wear;      // to the engine of a vehicle hit squarely, 1 is ruined
 };
 const BlastSpec& blastSpec(BlastKind kind);
+inline constexpr float kShellSpeed = 230.0f;
 inline constexpr float kRocketSpeed = 105.0f, kRocketSeconds = 6.0f;
 
 // Share of the harm done at this distance.
@@ -56,6 +57,11 @@ float blastShare(const BlastSpec& spec, float distance);
 bool blastProp(PhysicsWorld& physics, BodyId body, PropKind kind, const BlastNet& blast);
 // What it does to the engine of the jeep or the helicopter.
 float blastWear(const PhysicsWorld& physics, BodyId body, const BlastNet& blast, bool struck);
+
+// The same for the tank, by where it was hit: the front shrugs off almost anything, the back does not.
+float tankWear(Pose tank, const BlastNet& blast, bool struck);
+// Did it go off inside the open turret?
+bool insideTurret(Pose tank, Vec3 at);
 
 // How dense smoke is around a point, 0 to 1, for a cloud of this age with this long to go.
 float cloudStrength(float age, float left);

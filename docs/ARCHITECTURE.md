@@ -181,6 +181,19 @@ someone else. Inside one, the shaders hide the view by distance.
   find their way on a grid made from the map (`net/nav_grid.cpp`), see only what is in front of them, need about a second to react, and miss a lot.
   Seven of them cost the server about 0.02 ms a step. `kTestBots = false` removes them.
 
+## How the tank works
+
+The hull is one more car model, with armour instead of metal that bends. Jolt's tracked-vehicle controller moves it;
+`PhysicsWorld::driveTracks` limits how sharply it turns. It weighs 6.5 tonnes in physics, because solvers
+dislike very heavy things beside very light ones.
+
+Two people share it. The driver's headset runs the hull, as with the jeep. The gunner's headset says where
+the turret points, and the server puts both halves into one `TankNet`. Everyone in the turret is positioned in
+the turret's own space (`seatFrame` in `game/seats.h`), so they turn with it exactly.
+
+Empty cars do not collide with a moving tank. `PhysicsWorld::flatten` presses their metal down under the
+tracks instead, and gives the tank a jolt. That is cheaper than a crash and never leaves it stuck on a roof.
+
 ## How the helicopter works
 
 - **Flight** (`physics/helicopter.cpp`) is plain arithmetic on speeds: lift along the mast, drag in three directions,

@@ -27,9 +27,9 @@ Quat about(Vec3 axis, float angle) {
     return {axis.x * s, axis.y * s, axis.z * s, std::cos(angle * 0.5f)};
 }
 
-Sound shotSound(GunKind k) { return k == GunKind::Pistol ? Sound::ShotPistol : k == GunKind::Rifle ? Sound::ShotRifle : k == GunKind::Launcher ? Sound::RocketLaunch : Sound::ShotShotgun; }
+Sound shotSound(GunKind k) { return k == GunKind::Pistol ? Sound::ShotPistol : k == GunKind::Rifle ? Sound::ShotRifle : k == GunKind::Launcher ? Sound::RocketLaunch : k == GunKind::Cannon ? Sound::Cannon : Sound::ShotShotgun; }
 WorldSoundKind rackSound(GunKind k) { return k == GunKind::Pistol ? WorldSoundKind::Rack : k == GunKind::Rifle ? WorldSoundKind::RifleRack : WorldSoundKind::Pump; }
-float shotGain(GunKind k) { return k == GunKind::Pistol ? 3.2f : k == GunKind::Shotgun ? 4.6f : k == GunKind::Launcher ? 7.0f : 4.0f; }
+float shotGain(GunKind k) { return k == GunKind::Pistol ? 3.2f : k == GunKind::Shotgun ? 4.6f : k == GunKind::Launcher ? 7.0f : k == GunKind::Cannon ? 13.0f : 4.0f; }
 
 }  // namespace
 
@@ -37,7 +37,7 @@ float shotGain(GunKind k) { return k == GunKind::Pistol ? 3.2f : k == GunKind::S
 // chest; in a seat it is fixed to the seat.
 Pose Game::beltPose(float dt) {
     if (const Seat seat = Seat(player_.seat()); seat != Seat::None) {
-        const Pose car = online_.propPose(vehicleOf(seat));
+        const Pose car = online_.seatSpace(seat);
         return car * Pose{seatCushion(seat) + Vec3{0, 0.12f, 0.02f}, {}};
     }
     const Pose head = player_.head();
@@ -283,7 +283,8 @@ void Game::useGuns(const PlayerInput& input, float dt) {
         if (carrying_[i] < 0) continue;
         if (squeezed[i]) { busy(i); continue; }
         const Pose& at = player_.hand(i).pose;
-        effects_.loosePart(at.position, at.rotation, {0.012f, 0.012f, 0.04f}, {0.022f, 0.023f, 0.022f}, physics_);
+        if (carrying_[i] == int(GunKind::Cannon)) effects_.emptyShell(at.position, {}, at.position.y - physics_.raycast(at.position, {0, -1, 0}, 4) + 0.01f);
+        else effects_.loosePart(at.position, at.rotation, {0.012f, 0.012f, 0.04f}, {0.022f, 0.023f, 0.022f}, physics_);
         carrying_[i] = -1;
     }
     std::vector<BodyId> worn;
@@ -339,6 +340,7 @@ void Game::useNoseGuns(float dt) {
 // Fire and smoke from the muzzle, and the gun that did it gets hotter.
 void Game::flash(const ShotNet& s) {
     const GunKind kind = GunKind(s.gun);
+    if (kind == GunKind::Cannon) return cannonBlast(s);
     if (kind == GunKind::Launcher) { effects_.backblast(s.from - s.direction * 0.98f, s.direction); return; }
     if (kind == GunKind::Shotgun) effects_.muzzle(s.from, s.direction, 1.7f, 2.0f);
     else if (kind == GunKind::Pistol) effects_.muzzle(s.from, s.direction, 0.75f, 0.8f);
@@ -378,7 +380,7 @@ void Game::noseFlash(const ShotNet& s) {
 
 // The scatter comes from the seed, so everybody sees the same pellets.
 void Game::spawnBullets(const ShotNet& s, int shooter) {
-    if (GunKind(s.gun) == GunKind::Launcher) return launchRocket(s, shooter);
+    if (GunKind(s.gun) == GunKind::Launcher || GunKind(s.gun) == GunKind::Cannon) return launchRocket(s, shooter);
     const GunSpec& spec = gunSpec(GunKind(s.gun));
     uint32_t dice = 77u + s.seed * 7919u;
     const auto random = [&] { dice = dice * 1664525u + 1013904223u; return float(dice >> 8) / 16777216.0f; };
@@ -459,7 +461,7 @@ void Game::flyBullets(float dt) {
                 nearest = s; what = Person; victim = o->id; part = which; stopped = true;
             }
         if (b.shooter >= 0 && !down_) {
-            const Pose space = player_.seat() ? online_.propPose(vehicleOf(Seat(player_.seat()))) : Pose{};
+            const Pose space = online_.seatSpace(Seat(player_.seat()));
             if (meets(from, to, space, inverse(space) * player_.head(), avatar_, player_.seat() != 0, &s, &which) && s < nearest) { nearest = s; what = Person; victim = -1; stopped = true; }
             // Too close for comfort.
             const Vec3 way = to - from;
@@ -577,6 +579,11 @@ void Game::drawGuns() {
     for (int i = 0; i < 2; ++i) {
         if (carrying_[i] < 0) continue;
         const Pose& hand = player_.hand(i).pose;
+        if (carrying_[i] == int(GunKind::Cannon)) {  // held round the middle, pointing the way your fist does
+            const Quat along = hand.rotation * handToGun() * about({1, 0, 0}, -1.5707963f);
+            drawShell(draw_, {hand.position - rotate(along, {0, 0.26f, 0}), along}, false);
+            continue;
+        }
         drawMagazine(draw_, GunKind(carrying_[i]), {hand.position + rotate(hand.rotation, {0, 0, -0.055f}), hand.rotation * handToGun()});
     }
     const Vec3 eye = player_.head().position;

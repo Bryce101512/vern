@@ -428,8 +428,8 @@ bool Renderer::uploadScene(const SceneMesh& scene) {
         appendShape(Shape(i), shapes);
         shapes_[i] = {indexCount_ + uint32_t(before), uint32_t(shapes.indices.size() - before), int32_t(scene.vertices.size())};
     }
-    const CarModel* models[3] = {&jeepModel(), &sedanModel(), &heliModel()};
-    for (size_t i = 0; i < 3; ++i) {
+    const CarModel* models[4] = {&jeepModel(), &sedanModel(), &heliModel(), &tankModel()};
+    for (size_t i = 0; i < 4; ++i) {
         if (models[i]->skin.size() > DrawList::kCarVertices) { VLOGE("Car %zu has too many vertices", i); return false; }
         carFirstIndex_[i] = indexCount_ + uint32_t(shapes.indices.size());
         shapes.indices.insert(shapes.indices.end(), models[i]->triangles.begin(), models[i]->triangles.end());

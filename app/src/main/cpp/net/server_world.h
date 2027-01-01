@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "../game/props.h"
+#include "../game/seats.h"
 #include "../physics/helicopter.h"
 #include "../physics/physics_world.h"
 #include "bots.h"
@@ -55,9 +56,9 @@ private:
         int spawnAt = 0;          // 0 the base, or the point they would like
         uint8_t gifts[2] = {kNoGift, kNoGift};
         std::vector<ShotNet> toWatch;
-        float shotsLeft[size_t(GunKind::Count)] = {2, 2, 2, 1, 2}, pelletsLeft[size_t(GunKind::Count)] = {};  // nobody fires faster than the gun can
+        float shotsLeft[size_t(GunKind::Count)] = {2, 2, 2, 1, 2, 1}, pelletsLeft[size_t(GunKind::Count)] = {};  // nobody fires faster than the gun can
         std::vector<BlastNet> toFeel;
-        struct Rocket { Vec3 from, along; double at; };
+        struct Rocket { Vec3 from, along; double at; bool shell; };
         std::vector<Rocket> rockets;  // fired, and still in the air
         std::vector<uint8_t> toSee;  // cars whose new shape it has not been sent
     };
@@ -88,7 +89,9 @@ private:
     void applyOwner(Prop& prop, PropNet s, double now, float late);
     void release(Prop& prop);
     void newHelicopter(double now);
-    void respawn(int id, uint8_t what, double now);
+    void newTank(double now);
+    void stepTank(float dt, double now);   // server_tank.cpp
+    void respawn(int id, uint16_t what, double now);
     void receiveSeated(int id, const PlayerNet& state, double now);
 
     PhysicsWorld physics_;
@@ -99,7 +102,9 @@ private:
     VehicleNet jeep_;  // as last reported by its driver
     HeliNet heli_;
     HeliFlight autopilot_;  // lands it if the pilot is cut off in the air
-    float wear_[2] = {};    // bullet damage to the jeep and the helicopter, 1 is ruined
+    TankNet tank_;
+    double tankFiredAt_ = -10;
+    float wear_[kMotors] = {};    // damage to the jeep, the helicopter and the tank, 1 is ruined
     void shoot(int id, const ClientState& in, double now);
     // Grenades, rockets and explosions, in server_blasts.cpp.
     void stow(Prop& prop, bool ready, double now);
@@ -134,6 +139,7 @@ private:
     void botPose(int id);
     bool canSee(Vec3 from, const PlayerNet& who) const;
     Pose seatSpace(const PlayerNet& p) const;
+    float tankAlone_ = 0;   // the same for the tank
     float wreckAlone_ = 0;  // seconds the helicopter has lain broken with nobody near
 };
 

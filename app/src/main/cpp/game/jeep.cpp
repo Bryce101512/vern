@@ -138,12 +138,18 @@ void drawSedan(DrawList& out, uint8_t slot, Pose pose, const SoftBody& metal, co
 
     const Pose outer = out.space;
     out.space = pose;
-    out.add(Shape::Cube, {{0, 0.62f, 0.15f}, {}}, {0.62f, 0.20f, 0.85f}, {0.035f, 0.035f, 0.038f});  // seats and trim, seen once the glass has gone
+    const float crushed = clampf(0.62f + movedAt(metal, model.bind({0, 1.3f, 0.15f})).y * 0.55f, 0.16f, 0.62f);
+    out.add(Shape::Cube, {{0, crushed, 0.15f}, {}}, {0.62f, std::min(0.20f, crushed * 0.6f), 0.85f}, {0.035f, 0.035f, 0.038f});  // seats and trim, seen once the glass has gone
     for (int i = 0; i < 4; ++i) {
         const float side = i & 1 ? 1.0f : -1.0f;
-        const Vec3 rest = model.wheels[i], c = rest + movedAt(metal, model.bind(rest)) * 0.6f;
+        const Vec3 rest = model.wheels[i];
+        Vec3 c = rest + movedAt(metal, model.bind(rest)) * 0.6f;
         Vec3 axle{side, 0, 0};
         if (d.flat[i]) axle = normalize(Vec3{side, 0.22f, i < 2 ? 0.25f : -0.1f});
+        if (const float r = model.wheelRadius(metal, rest); r < rest.y - 0.02f) {  // something heavy has been over it
+            c.y = r;
+            axle = normalize(Vec3{side, 1.7f * (1 - r / rest.y), 0.1f});
+        }
         const Vec3 u = normalize(cross(axle, {0, 0, 1})), v = cross(axle, u);
         out.add(Shape::Cylinder, c, u * 0.315f, axle * 0.095f, v * -0.315f, kTyre);
         out.add(Shape::Cylinder, c + axle * 0.085f, u * 0.19f, axle * 0.016f, v * -0.19f, {0.27f, 0.28f, 0.29f, Material::Metal});

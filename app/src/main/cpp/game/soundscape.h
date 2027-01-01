@@ -23,6 +23,7 @@ public:
     void speaker(int id, Vec3 at);
     void engine(EngineSound e);
     void rotor(RotorSound r);
+    void tank(TankSound t);
     void minigun(MinigunSound m);
 
     const Surroundings& around() const { return around_; }

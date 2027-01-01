@@ -9,7 +9,7 @@
 
 namespace vern {
 
-enum class MenuChoice : uint8_t { None, RespawnMe, RespawnHelicopter, StartMatch, EndMatch, SwitchTeam, BotsOn, BotsOff, SpawnBase, Spawn1, Spawn2, Spawn3 };
+enum class MenuChoice : uint8_t { None, RespawnMe, RespawnHelicopter, RespawnTank, StartMatch, EndMatch, SwitchTeam, BotsOn, BotsOff, SpawnBase, Spawn1, Spawn2, Spawn3 };
 
 struct MenuItem {
     MenuChoice choice = MenuChoice::None;

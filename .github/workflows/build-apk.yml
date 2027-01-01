@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write  # needed to publish the release
 
+# Two pushes in a row: only the newest may publish, or an older one could finish last.
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-24.04

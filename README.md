@@ -108,6 +108,20 @@ your seat. Nobody else can take it away while you are flying.
 
 Bare-hand tracking is not supported yet; controllers are required.
 
+### The tank
+
+![The tank from the side and from above, the driver's view and the gunner's view](docs/tank.png)
+
+It stands behind the start. In a match it waits on the side street at BRAVO, for whoever gets there first.
+Grab a yellow rail on its side to get in: the front left one is the driver's, the one behind it the gunner's, the one on the right the loader's. **B** takes you to the next free place, so one person can run it alone.
+
+- **Driver:** one lever for each track. Push both to go, pull both to back up, push one to turn, one each way to spin on the spot. The left thumbstick works too.
+- **Gunner:** grip the handle and move your hand to turn the turret and raise the gun. The trigger fires. The green mark shows where the shell will land.
+- **Loading:** take a shell from the racks inside the turret and push it into the back of the gun. Either person in the turret can do it.
+- Empty cars are flattened. People in the way are knocked out.
+- **Armour:** it takes about ten rockets in the front, three in the side, two in the back. The turret is open above, so a grenade dropped in hurts the crew badly.
+- The menu has **RESPAWN TANK**, and a wrench mends it.
+
 ## Guns
 
 ![Aiming a rifle and a shotgun](docs/guns.png)
@@ -220,6 +234,7 @@ It redeploys on every push, which drops players for a moment; they reconnect by 
 | Sound: direction, distance, walls, echoes, loudness, voice quality under an uneven network (`tests/test_sound.cpp`) | Pass, measured by computer, not by ear |
 | Matches: taking flags, score and clock, getting up armed, changing sides, and bots fighting for two minutes and making way for a friend (`tests/test_online.cpp`) | Pass |
 | Grenades, smoke and rockets: throwing, fuses, damage by distance, cover, bent cars, both players seeing the same blast, and refusing made-up ones (`tests/test_game.cpp`, `tests/test_online.cpp`) | Pass |
+| The tank: levers, turning on the spot, flattening a car, aiming, loading, firing, armour, and a driver and a gunner seeing the same thing (`tests/test_game.cpp`, `tests/test_online.cpp`) | Pass |
 | Encrypted connection with the headset's own network code, including refusing fake servers | Pass |
 | The whole app on a simulated headset and software GPU, with memory checking | 1,500 frames, no leaks; also pause/resume, lost tracking, no floor data, unsupported headset |
 | Built into a signed APK by GitHub | See the Actions tab |

@@ -116,6 +116,48 @@ void Effects::backblast(Vec3 back, Vec3 along) {
     }
 }
 
+void Effects::cannon(Vec3 at, Vec3 along, Surface below, const PhysicsWorld& physics) {
+    const float high = physics.raycast(at, {0, -1, 0}, 6.0f, true);
+    const bool loose = below == Surface::Dirt || below == Surface::Grass;
+    for (int i = 0; i < 12; ++i) {  // rolls away from under it
+        const float a = 0.5236f * float(i) + range(-0.2f, 0.2f);
+        const Vec3 way{std::cos(a), 0, std::sin(a)};
+        Particle p{};
+        p.position = at - Vec3{0, high - 0.3f, 0} + way * 0.6f;
+        p.velocity = way * range(4, 9) + along * 2.5f + Vec3{0, 0.4f, 0};
+        p.size = range(0.35f, 0.55f);
+        p.grow = range(0.8f, 1.4f);
+        p.life = range(1.0f, 2.0f);
+        p.rise = 0.1f;
+        p.drag = 2.8f;
+        if (loose) { p.r = 0.27f; p.g = 0.21f; p.b = 0.135f; } else { p.r = 0.38f; p.g = 0.36f; p.b = 0.33f; }
+        p.density = 0.55f;
+        p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
+        p.soft = 0.05f;
+        add(p);
+    }
+    for (int i = 0; i < 8; ++i) {
+        Particle p{};
+        const float k = float(i) / 8;
+        p.position = at + along * (0.3f + 2.2f * k);
+        p.velocity = along * (4 + 14 * k) + scatter(1.5f);
+        p.size = 0.22f + 0.25f * k;
+        p.grow = range(0.7f, 1.3f);
+        p.life = range(1.2f, 2.4f);
+        p.rise = 0.35f;
+        p.drag = 3.5f;
+        p.r = 0.42f; p.g = 0.41f; p.b = 0.40f;
+        p.density = 0.65f;
+        p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
+        p.soft = 0.04f;
+        add(p);
+    }
+}
+
+void Effects::emptyShell(Vec3 at, Vec3 velocity, float floor) {
+    flying(at, velocity, {0.048f, 0.048f, 0.20f}, floor + 0.05f, 6, {0.55f, 0.36f, 0.09f, Material::Metal});
+}
+
 // Left hanging in the air along the stretch a rocket has just flown.
 void Effects::rocketTrail(Vec3 from, Vec3 to, float* since) {
     const Vec3 way = to - from;
@@ -144,16 +186,17 @@ void Effects::cloud(Vec3 at, float strength, float age) {
 
 // A smoke grenade's cloud is not made of particles: every headset draws the same one,
 // so that nobody sees through it. Large soft balls that turn slowly and breathe.
-void Effects::addClouds(std::vector<Particle>* out) const {
+void Effects::addClouds(std::vector<Particle>* out, Vec3 eye) const {
     for (const Cloud& c : clouds_) {
-        constexpr int kBalls = 17;
+        if (c.strength > 0.9f && length(eye - c.at - Vec3{0, 1.2f, 0}) < 2.3f) continue;  // deep inside, the shaders hide everything anyway
+        constexpr int kBalls = 12;  // large ones: many small ones cost the headset more
         for (int i = 0; i < kBalls; ++i) {
             const float k = (float(i) + 0.5f) / kBalls, a = float(i) * 2.39996f + c.age * 0.05f * (i & 1 ? 1.0f : -1.0f);
             const float up = 0.15f + 0.85f * k, round = std::sqrt(std::max(0.0f, 1 - up * up * 0.75f));
             const float r = (i % 3 == 0 ? 1.1f : 2.7f) * c.strength;
             Particle p{};
             p.position = c.at + Vec3{std::cos(a) * r * round, 0.35f + up * 2.9f * c.strength + 0.12f * std::sin(c.age * 0.7f + float(i)), std::sin(a) * r * round};
-            p.size = (1.25f + 0.55f * float((i * 7) % 5) / 4) * (0.35f + 0.65f * c.strength);
+            p.size = (1.45f + 0.60f * float((i * 7) % 5) / 4) * (0.35f + 0.65f * c.strength);
             p.life = 1;
             p.age = 0.001f;  // neither appearing nor fading
             p.soft = 1e-6f;

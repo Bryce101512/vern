@@ -39,6 +39,7 @@ struct Rocket {
     float age = 0, trail = 0;
     int shooter = -1;         // -1 is us
     size_t ignore = size_t(-1);
+    bool shell = false;       // from the tank: faster, without a motor
     bool ended = false;       // it hit something here, and we wait to hear where
 };
 

@@ -52,6 +52,15 @@ struct RotorSound {
     float blocked = 0;
 };
 
+struct TankSound {
+    Vec3 position;            // the engine
+    float rpm = 0;            // share of the most; 0 is off
+    float load = 0;
+    float tracks = 0;         // metres per second
+    float turret = 0;         // its motor, 0 to 1
+    float blocked = 0;
+};
+
 // The helicopter's miniguns: a roar, not single shots. Close by it drowns out
 // everything else, voices included.
 struct MinigunSound {
@@ -71,6 +80,7 @@ public:
     void setSurroundings(const Surroundings& s);
     void play(Sound sound, const PlayOptions& options);
     void setEngine(const EngineSound& e);
+    void setTank(const TankSound& t);
     void setRotor(const RotorSound& r);
     void setMinigun(const MinigunSound& m);
     void deafen(float amount);  // 0 to 1: muffled, with a ringing that fades

@@ -15,7 +15,7 @@ namespace vern {
 
 // Raise this whenever the format or the prop list changes. The server turns
 // away headsets with a different number and they show "UPDATE NEEDED".
-inline constexpr uint16_t kProtocolVersion = 12;
+inline constexpr uint16_t kProtocolVersion = 13;
 
 inline constexpr int kMaxPlayers = 8;
 inline constexpr uint8_t kNobody = 0xff;
@@ -64,6 +64,15 @@ struct HeliNet {
     bool rotorGone = false, tailGone = false;  // the blades have hit something
 };
 
+// And for the tank. The driver says how it moves, the gunner where it aims.
+struct TankNet {
+    float speed[2] = {};       // of the left and right track, metres per second
+    float lever[2] = {};       // -1 to 1
+    float rpm = 0;             // share of the most; 0 when switched off
+    float yaw = 0, pitch = 0;  // of the turret and the gun
+    bool loaded = true;
+};
+
 struct PropNet {
     uint8_t id = 0;
     Claim claim = Claim::None;
@@ -74,8 +83,8 @@ struct PropNet {
 };
 
 // Short sounds caused by a player, heard by everyone.
-enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door, Repair, Glass, MagazineOut, MagazineIn, Rack, DryFire, RifleOut, RifleIn, RifleRack, ShellIn, Pump, Pin, Lever, RocketIn };
-inline constexpr uint8_t kWorldSoundKinds = 26;
+enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door, Repair, Glass, MagazineOut, MagazineIn, Rack, DryFire, RifleOut, RifleIn, RifleRack, ShellIn, Pump, Pin, Lever, RocketIn, Breech, Crunch };
+inline constexpr uint8_t kWorldSoundKinds = 28;
 struct WorldSound {
     WorldSoundKind kind = WorldSoundKind::Grab;
     Vec3 position;
@@ -120,7 +129,8 @@ enum class RejectReason : uint8_t {
 struct Reject { RejectReason reason = RejectReason::Full; };
 
 // Asked for with the menu, as bits of ClientState::ask.
-inline constexpr uint8_t kRespawnMe = 1, kRespawnHeli = 2, kStartMatch = 4, kEndMatch = 8, kSwitchTeam = 16, kBotsOn = 32, kBotsOff = 64;
+inline constexpr uint16_t kRespawnMe = 1, kRespawnHeli = 2, kStartMatch = 4, kEndMatch = 8, kSwitchTeam = 16, kBotsOn = 32, kBotsOff = 64, kRespawnTank = 128,
+    kShellIn = 256;  // not from the menu: a shell has just gone into the tank's gun
 
 struct ClientState {
     uint32_t sequence = 0;
@@ -130,9 +140,10 @@ struct ClientState {
     std::vector<WorldSound> sounds;
     VehicleNet jeep;     // read only from whoever drives it
     HeliNet heli;
+    TankNet tank;        // the driver's half or the gunner's half counts
     float repair = 0;    // share of a car's damage this player has just mended
     uint8_t repairing = 0;  // which car
-    uint8_t ask = 0;         // from the menu, see above
+    uint16_t ask = 0;        // from the menu, see above
     uint8_t spawnAt = 0;     // where to get up in a match: 0 the base, 1 to 3 a point we hold
     std::vector<ShotNet> shots;
     std::vector<HitNet> hits;
@@ -166,11 +177,12 @@ struct Snapshot {
     uint8_t yourHealth = 100;
     uint8_t yourScore = 0;     // people you have knocked out
     uint8_t hurtBy = kNobody;  // who hit you last
-    uint8_t wear[2] = {};      // bullet damage to the jeep and the helicopter, 255 is ruined
+    uint8_t wear[3] = {};      // damage to the jeep, the helicopter and the tank, 255 is ruined
     std::vector<ShotNet> shots;
     std::vector<BlastNet> blasts;
     VehicleNet jeep;
     HeliNet heli;
+    TankNet tank;
     uint8_t yourTeam = 0;
     uint8_t yourLife = 0;      // goes up whenever the server wants you back at your spawn
     uint8_t gifts[2] = {kNoGift, kNoGift};  // guns to put on, when you get up in a match
@@ -213,6 +225,7 @@ bool decode(const Bytes&, VoicePacket*);
 bool decode(const Bytes&, CarShape*);
 
 VehicleNet blend(const VehicleNet& a, const VehicleNet& b, float t);
+TankNet blend(const TankNet& a, const TankNet& b, float t);
 HeliNet blend(const HeliNet& a, const HeliNet& b, float t);
 PlayerNet blend(const PlayerNet& a, const PlayerNet& b, float t);
 Pose blend(const Pose& a, const Pose& b, float t);

@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "../game/blast.h"
+#include "../game/seats.h"
 
 namespace vern {
 namespace {
@@ -58,6 +59,13 @@ public:
         unit(v.lift); unit(v.rotor * 0.8f);
         u8(uint8_t((v.rotorGone ? 1 : 0) | (v.tailGone ? 2 : 0)));
     }
+    void tank(const TankNet& v) {
+        for (float x : v.speed) u8(uint8_t(int8_t(clampf(x * 9, -127, 127))));
+        for (float x : v.lever) u8(uint8_t(int8_t(clampf(x, -1, 1) * 127)));
+        unit(v.rpm);
+        for (float x : {v.yaw, v.pitch}) u16(uint16_t(int16_t(clampf(x, -3.1416f, 3.1416f) * 10000.0f)));
+        u8(v.loaded);
+    }
     void sounds(const std::vector<WorldSound>& list) {
         u8(uint8_t(list.size()));
         for (const WorldSound& s : list) { u8(uint8_t(s.kind)); vec(s.position); unit(s.strength); }
@@ -99,7 +107,7 @@ public:
         p.bot = flags & 16;
         p.seat = u8();
         p.health = u8();
-        if (p.seat > 8) ok_ = false;
+        if (p.seat > kSeats) ok_ = false;
         p.feet = vec(); p.velocity = vec(); p.head = pose();
         for (int i = 0; i < 2; ++i) {
             p.hands[i].tracked = flags & (2 << i);
@@ -167,6 +175,15 @@ public:
         v.tailGone = flags & 2;
         return v;
     }
+    TankNet tank() {
+        TankNet v;
+        for (float& x : v.speed) x = float(int8_t(u8())) / 9.0f;
+        for (float& x : v.lever) x = clampf(float(int8_t(u8())) / 127.0f, -1, 1);
+        v.rpm = unit();
+        for (float* x : {&v.yaw, &v.pitch}) *x = clampf(float(int16_t(u16())) / 10000.0f, -3.1416f, 3.1416f);
+        v.loaded = u8() & 1;
+        return v;
+    }
     void sounds(std::vector<WorldSound>* list) {
         list->clear();
         const int n = u8();
@@ -214,9 +231,10 @@ Bytes encode(const ClientState& m) {
     w.sounds(m.sounds);
     w.car(m.jeep);
     w.heli(m.heli);
+    w.tank(m.tank);
     w.unit(m.repair);
     w.u8(m.repairing);
-    w.u8(m.ask); w.u8(m.spawnAt);
+    w.u16(m.ask); w.u8(m.spawnAt);
     w.shots(m.shots);
     w.u8(uint8_t(m.hits.size()));
     for (const HitNet& h : m.hits) { w.u8(h.target); w.u8(h.gun); w.u8(h.part); }
@@ -233,11 +251,12 @@ Bytes encode(const Snapshot& m) {
     for (const PropNet& p : m.props) w.prop(p);
     w.sounds(m.sounds);
     w.u8(m.yourSeat);
-    w.u8(m.yourHealth); w.u8(m.yourScore); w.u8(m.hurtBy); w.u8(m.wear[0]); w.u8(m.wear[1]);
+    w.u8(m.yourHealth); w.u8(m.yourScore); w.u8(m.hurtBy); for (uint8_t v : m.wear) w.u8(v);
     w.shots(m.shots);
     w.blasts(m.blasts);
     w.car(m.jeep);
     w.heli(m.heli);
+    w.tank(m.tank);
     w.u8(m.yourTeam); w.u8(m.yourLife); w.u8(m.gifts[0]); w.u8(m.gifts[1]); w.u8(uint8_t(m.bots));
     w.u8(uint8_t(m.match.phase));
     if (m.match.phase != MatchPhase::Off) {
@@ -302,11 +321,12 @@ bool decode(const Bytes& b, ClientState* m) {
     r.sounds(&m->sounds);
     m->jeep = r.car();
     m->heli = r.heli();
+    m->tank = r.tank();
     m->repair = r.unit();
     m->repairing = r.u8();
-    m->ask = r.u8();
+    m->ask = r.u16();
     m->spawnAt = r.u8();
-    if (m->ask > 127 || m->spawnAt > 3) r.fail();
+    if (m->ask > 511 || m->spawnAt > 3) r.fail();
     r.shots(&m->shots);
     m->hits.clear();
     const size_t hits = r.u8();
@@ -336,11 +356,12 @@ bool decode(const Bytes& b, Snapshot* m) {
     for (int i = 0; i < props && r.ok(); ++i) m->props.push_back(r.prop());
     r.sounds(&m->sounds);
     m->yourSeat = r.u8();
-    m->yourHealth = r.u8(); m->yourScore = r.u8(); m->hurtBy = r.u8(); m->wear[0] = r.u8(); m->wear[1] = r.u8();
+    m->yourHealth = r.u8(); m->yourScore = r.u8(); m->hurtBy = r.u8(); for (uint8_t& v : m->wear) v = r.u8();
     r.shots(&m->shots);
     r.blasts(&m->blasts);
     m->jeep = r.car();
     m->heli = r.heli();
+    m->tank = r.tank();
     m->yourTeam = r.u8(); m->yourLife = r.u8(); m->gifts[0] = r.u8(); m->gifts[1] = r.u8();
     const uint8_t bots = r.u8(), phase = r.u8();
     if (m->yourTeam > 1 || bots > 2 || phase > 2) r.fail();
@@ -392,6 +413,15 @@ HeliNet blend(const HeliNet& a, const HeliNet& b, float t) {
     r.turn = mixf(a.turn, b.turn, t);
     r.lift = mixf(a.lift, b.lift, t);
     r.rotor = mixf(a.rotor, b.rotor, t);
+    return r;
+}
+
+TankNet blend(const TankNet& a, const TankNet& b, float t) {
+    TankNet r = t < 0.5f ? a : b;
+    for (int i = 0; i < 2; ++i) { r.speed[i] = mixf(a.speed[i], b.speed[i], t); r.lever[i] = mixf(a.lever[i], b.lever[i], t); }
+    r.rpm = mixf(a.rpm, b.rpm, t);
+    r.yaw = a.yaw + angleDelta(a.yaw, b.yaw) * t;
+    r.pitch = mixf(a.pitch, b.pitch, t);
     return r;
 }
 

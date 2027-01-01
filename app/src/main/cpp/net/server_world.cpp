@@ -139,6 +139,12 @@ void ServerWorld::release(Prop& prop) {
         parked.wheel = jeep_.wheel;
         jeep_ = std::move(parked);
     }
+    if (&prop == &props_[kTank]) {
+        physics_.driveTracks(prop.body, 0, 0, 1);
+        for (float& v : tank_.speed) v = 0;
+        for (float& v : tank_.lever) v = 0;
+        tank_.rpm = 0;
+    }
     physics_.setMotion(prop.body, false, true);  // also wakes it, so the change is sent
 }
 
@@ -155,7 +161,7 @@ void ServerWorld::newHelicopter(double now) {
 }
 
 // Asked for with the menu.
-void ServerWorld::respawn(int id, uint8_t what, double now) {
+void ServerWorld::respawn(int id, uint16_t what, double now) {
     Player& p = players_[id];
     if (what & kRespawnMe) {
         p.state.seat = 0;
@@ -188,17 +194,25 @@ void ServerWorld::respawn(int id, uint8_t what, double now) {
         newHelicopter(now);
         heli.heardAt = now;
     }
+    Prop& tank = props_[kTank];
+    if ((what & kRespawnTank) && now - p.renewedAt > 1 && !(tank.owner != kNobody && tank.owner != id && tank.claim == Claim::Hold)) {
+        p.renewedAt = now;
+        if (tank.owner != kNobody && tank.owner != id) release(tank);
+        newTank(now);
+        tank.heardAt = now;
+        tank.moved = true;
+    }
 }
 
 bool ServerWorld::mayClaim(int id, const Prop& prop, const PropNet& wanted) const {
     const PlayerNet& me = players_[id].state;
     if (isGrenade(prop.kind) && isStowed(prop.state)) return mayTakeGrenade(id, prop, wanted);
     const Vec3 at = physics_.pose(prop.body).position;
-    if (length(wanted.pose.position - at) > 4.0f || (prop.car && wanted.claim == Claim::Hold && &prop != &props_[kJeep] && &prop != &props_[kHeli])) return false;
-    if (prop.car && wanted.claim == Claim::Hold) return me.seat == uint8_t(&prop == &props_[kJeep] ? Seat::Driver : Seat::Pilot);
+    if (length(wanted.pose.position - at) > 4.0f || (prop.car && wanted.claim == Claim::Hold && driverOf(size_t(&prop - props_.data())) == Seat::None)) return false;
+    if (prop.car && wanted.claim == Claim::Hold) return me.seat == uint8_t(driverOf(size_t(&prop - props_.data())));
     if (wanted.claim == Claim::Hold) {
         if (prop.owner != kNobody && prop.claim == Claim::Hold) return false;  // already in someone's hand
-        const Pose car = me.seat ? physics_.pose(props_[vehicleOf(Seat(me.seat))].body) : Pose{};
+        const Pose car = seatSpace(me);
         const float reach = me.seat ? 6.0f : 1.2f;  // the car may have moved on since
         for (const HandNet& h : me.hands)
             if (h.tracked && length((car * h.pose).position - wanted.pose.position) < reach) return true;
@@ -312,8 +326,8 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
             physics_.mendMetal(car.body, std::min(in.repair, 0.10f));
             if (in.repairing == kHeli && !physics_.metal(car.body).isDented()) heli_.rotorGone = heli_.tailGone = false;  // new blades
             car.mended = true;
-            if (in.repairing == kJeep || in.repairing == kHeli) {
-                float& wear = wear_[in.repairing == kHeli];
+            if (const int motor = motorOf(in.repairing); motor >= 0) {
+                float& wear = wear_[motor];
                 wear = std::max(0.0f, wear - std::min(in.repair, 0.10f) * 1.5f);
             }
         }
@@ -333,6 +347,10 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
         applyOwner(prop, n, now, late);
         if (n.id == kJeep) jeep_ = in.jeep;
         if (n.id == kHeli) heli_ = in.heli;
+        if (n.id == kTank) {
+            for (int k = 0; k < 2; ++k) { tank_.speed[k] = in.tank.speed[k]; tank_.lever[k] = in.tank.lever[k]; }
+            tank_.rpm = in.tank.rpm;
+        }
         if (n.claim == Claim::None) { prop.releasedAt = now; release(prop); }
     }
     for (size_t i = 0; i < props_.size(); ++i)
@@ -342,7 +360,7 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
 
 // ---------------------------------------------------------------- shooting
 
-Pose ServerWorld::seatSpace(const PlayerNet& p) const { return p.seat ? physics_.pose(props_[vehicleOf(Seat(p.seat))].body) : Pose{}; }
+Pose ServerWorld::seatSpace(const PlayerNet& p) const { return p.seat ? physics_.pose(props_[vehicleOf(Seat(p.seat))].body) * seatFrame(Seat(p.seat), tank_.yaw) : Pose{}; }
 
 // Is any part of them in plain view? Generous, because they have moved a little since.
 bool ServerWorld::canSee(Vec3 from, const PlayerNet& who) const {
@@ -360,7 +378,13 @@ void ServerWorld::shoot(int id, const ClientState& in, double now) {
     Player& p = players_[id];
     if (p.health <= 0) return;
     const Vec3 eyes = (seatSpace(p.state) * p.state.head).position;
+    if (Seat(p.state.seat) == Seat::Gunner && wear_[2] < 1) {
+        tank_.yaw = in.tank.yaw;
+        tank_.pitch = clampf(in.tank.pitch, tank::kLowest, tank::kHighest);
+    }
+    if (in.ask & kShellIn && inTurret(Seat(p.state.seat)) && now - tankFiredAt_ > 0.8) tank_.loaded = true;
     const auto armed = [&](uint8_t gun) {
+        if (GunKind(gun) == GunKind::Cannon) return Seat(p.state.seat) == Seat::Gunner && tank_.loaded && wear_[2] < 1;
         if (GunKind(gun) == GunKind::Nose) return Seat(p.state.seat) == Seat::Pilot && props_[kHeli].owner == id;
         for (const Prop& prop : props_) if (prop.owner == id && isGun(prop.kind) && uint8_t(gunOf(prop.kind)) == gun) return true;
         return false;
@@ -371,13 +395,18 @@ void ServerWorld::shoot(int id, const ClientState& in, double now) {
         p.shotsLeft[s.gun] -= 1;
         p.pelletsLeft[s.gun] = std::min(p.pelletsLeft[s.gun] + float(gun.pellets), 60.0f);
         s.shooter = uint8_t(id);
-        if (GunKind(s.gun) == GunKind::Launcher) p.rockets.push_back({s.from, normalize(s.direction), now});
+        if (GunKind(s.gun) == GunKind::Launcher) p.rockets.push_back({s.from, normalize(s.direction), now, false});
+        if (GunKind(s.gun) == GunKind::Cannon) {
+            p.rockets.push_back({s.from, normalize(s.direction), now, true});
+            tank_.loaded = false;
+            tankFiredAt_ = now;
+        }
         for (int i = 0; i < kMaxPlayers; ++i)
             if (i != id && players_[i].connected && players_[i].toWatch.size() < kMaxShots) players_[i].toWatch.push_back(s);
     }
     for (const HitNet& h : in.hits) {
         const GunSpec& gun = gunSpec(GunKind(h.gun));
-        if (p.pelletsLeft[h.gun] < 1 || GunKind(h.gun) == GunKind::Launcher) continue;  // rockets: see server_blasts.cpp
+        if (p.pelletsLeft[h.gun] < 1 || GunKind(h.gun) == GunKind::Launcher || GunKind(h.gun) == GunKind::Cannon) continue;  // rockets: see server_blasts.cpp
         p.pelletsLeft[h.gun] -= 1;
         if (h.target == kHitJeep || h.target == kHitHeli) {
             const bool heli = h.target == kHitHeli;
@@ -459,6 +488,7 @@ void ServerWorld::sendHome(int id, double now) {
 
 void ServerWorld::startMatch(double now) {
     match_.start();
+    if (props_[kTank].owner == kNobody) newTank(now);
     for (Player& p : players_) p.score = 0;
     for (int i = 0; i < kMaxPlayers; ++i) if (there(players_[i])) sendHome(i, now);
 }
@@ -466,6 +496,7 @@ void ServerWorld::startMatch(double now) {
 void ServerWorld::endMatch(double now) {
     match_.stop();
     removeBots();
+    if (props_[kTank].owner == kNobody) newTank(now);
     for (int i = 0; i < kMaxPlayers; ++i) if (players_[i].connected) { players_[i].score = 0; sendHome(i, now); }
 }
 
@@ -478,6 +509,7 @@ void ServerWorld::step(float dt, double now) {
         if (match_.step(dt, up)) startMatch(now);
     }
     stepGrenades(dt, now);
+    stepTank(dt, now);
     if (kTestBots) stepBots(dt, now);
     for (int id = 0; id < kMaxPlayers; ++id) {
         Player& p = players_[id];
@@ -518,6 +550,7 @@ void ServerWorld::step(float dt, double now) {
             if (prop.car) { physics_.setMetal(prop.body, {}); showShape(size_t(&prop - props_.data()), -1); }  // a fresh one
             if (&prop == &props_[kHeli]) { heli_ = {}; wear_[1] = 0; }
             if (&prop == &props_[kJeep]) wear_[0] = 0;
+            if (&prop == &props_[kTank]) newTank(now);
             if (isGun(prop.kind)) prop.state = GunState::full(gunOf(prop.kind)).packed();
         }
 
@@ -570,7 +603,8 @@ void ServerWorld::step(float dt, double now) {
         }
         match_.stop();
         wantBots_ = false;
-        wear_[0] = wear_[1] = 0;
+        for (float& w : wear_) w = 0;
+        tank_ = {};
         jeep_ = {};
         heli_ = {};
         tidy_ = true;
@@ -596,13 +630,14 @@ Snapshot ServerWorld::snapshotFor(int id, double now, bool everything) {
     s.bots = !kTestBots || playerCount() > 1 ? BotState::Unavailable : wantBots_ ? BotState::On : BotState::Off;
     s.match = match_.net();
     s.hurtBy = players_[id].hurtBy;
-    for (int k = 0; k < 2; ++k) s.wear[k] = uint8_t(wear_[k] * 255.0f + 0.5f);
+    for (int k = 0; k < kMotors; ++k) s.wear[k] = uint8_t(wear_[k] * 255.0f + 0.5f);
     s.shots = std::exchange(players_[id].toWatch, {});
     s.blasts = std::exchange(players_[id].toFeel, {});
     s.sounds = std::exchange(players_[id].toHear, {});
     s.yourSeat = players_[id].state.seat;
     s.jeep = jeep_;
     s.heli = heli_;
+    s.tank = tank_;
     if (props_[kJeep].owner == kNobody) {
         const PhysicsWorld::VehicleState car = physics_.vehicle(props_[kJeep].body);
         std::copy(std::begin(car.spring), std::end(car.spring), std::begin(s.jeep.spring));

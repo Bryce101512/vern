@@ -326,7 +326,7 @@ static void soundsTravel() {
     size_t quiet = 0;
     for (int i = 0; i < 90; ++i) { w.tick(); quiet = std::max(quiet, encode(w.server.snapshotFor(w.people[1].id, w.now, false)).size()); }
     std::printf("  a quiet moment costs %zu bytes per snapshot\n", quiet);
-    EXPECT(quiet < 140);
+    EXPECT(quiet < 155);
 }
 
 static void badNetwork() {
@@ -865,6 +865,88 @@ static void rocketAtJeep() {
     EXPECT(total(0) > 0.3f && std::fabs(total(0) - total(1)) < 0.02f && a.game.online().wear(false) > 0.5f && w.disagreement(kJeep) < 0.05f);
     EXPECT(a.game.scorches() == b.game.scorches() && b.game.rockets().empty());
 }
+// One drives, one aims: each does their half, and both see the same tank.
+static void tankTogether() {
+    World w;
+    Person &a = w.people[0], &b = w.people[1];
+    const auto walk = [&](int i, std::initializer_list<Vec3> way) { for (Vec3 p : way) { Vec3 at = w.people[i].game.player().feet(); for (float gone = 0, far = length(flat(p - at)); gone < far; ) { gone = std::min(far, gone + 0.9f); const_cast<PhysicsWorld&>(w.people[i].game.physics()).setWalkerFeet(at + flat(p - at) * (gone / far)); w.run(0.1f); } } };
+    const auto tankOf = [&](int i) { return w.people[i].game.propPose(kTank); };
+    const auto getIn = [&](int i, Seat s) {
+        const Vec3 out = (tankOf(i) * Pose{seatExit(s), {}}).position;
+        walk(i, {{out.x > -2.6f ? 0.3f : -4.7f, 0, 8}, {out.x, 0, out.z}});
+        w.reach(i, 1, (tankOf(i) * Pose{seatHandle(s), {}}).position, 0.4f);
+        w.people[i].in.hands[1].grip = 1; w.run(0.15f); w.people[i].in.hands[1].grip = 0; w.run(0.4f);
+    };
+    getIn(0, Seat::TankDriver); getIn(1, Seat::Gunner);
+    EXPECT(w.seat(0) == int(Seat::TankDriver) && w.seat(1) == int(Seat::Gunner) && a.game.online().isOurs(kTank));
+    a.in.moveY = 1; b.in.turn = 1;
+    float roughest = 0, apart = 0;
+    Vec3 last = (inverse(tankOf(1)) * Pose{b.head(), {}}).position;
+    for (int i = 0; i < 130; ++i) { w.tick(); (void)last; if (i > 40) { const Vec3 seen = a.game.online().others()[0]->headInWorld(), is = (a.game.propPose(kTank) * tank::turretPose(a.game.tankLook().yaw) * Pose{seatEyes(Seat::Gunner), {}}).position; apart = std::max(apart, length(seen - is)); roughest = std::max(roughest, std::fabs(a.game.tankLook().yaw - b.game.tankLook().yaw)); } }
+    a.in.moveY = 0; b.in.turn = 0; w.run(2.5f);
+    std::printf("  drove %.1f m, turret at %.2f for the gunner and %.2f for the driver; the gunner is seen %.3f m from the seat, the tank %.3f m apart, moving %.2f\n", tankOf(1).position.z - 16, b.game.tankLook().yaw, a.game.tankLook().yaw, apart, w.disagreement(kTank), length(a.game.physics().velocity(a.game.propBody(kTank))));
+    EXPECT(tankOf(1).position.z > 20 && b.game.tankLook().yaw < -0.5f && std::fabs(b.game.tankLook().yaw - a.game.tankLook().yaw) < 0.01f && apart < 0.15f && w.disagreement(kTank) < 0.03f);
+    // It fires for both.
+    const size_t marks = a.game.scorches();
+    b.in.hands[1].trigger = 1; w.run(0.1f); b.in.hands[1].trigger = 0; w.run(0.4f);
+    EXPECT(!a.game.tankLook().loaded && !b.game.tankLook().loaded);
+    w.run(4);
+    EXPECT(a.game.scorches() == marks + 1 || a.game.scorches() == b.game.scorches());
+    // Nobody can fire an empty gun, or one they are not sitting at.
+    ClientState cheat; cheat.sequence = 1000000; cheat.me.seat = uint8_t(Seat::TankDriver); cheat.me.head.position = seatEyes(Seat::TankDriver);
+    cheat.shots.push_back({0, uint8_t(GunKind::Cannon), 1, a.head(), {0, 0, 1}});
+    cheat.blasts.push_back({BlastKind::Shell, 0, 0xff, a.head() + Vec3{0, 0, 9}});
+    w.run(5);
+    const size_t was = b.game.scorches();
+    w.server.receive(a.id, cheat, w.now); w.run(0.4f);
+    EXPECT(b.game.scorches() == was && a.game.online().health() == 100);
+    // The gunner gets out and is run over by a careless friend.
+    b.in.jump = true; w.run(0.1f); b.in.jump = false; w.run(0.5f);
+    EXPECT(w.seat(1) == 0);
+    const Vec3 ahead = (tankOf(0) * Pose{{0, 0, -6.5f}, {}}).position;
+    walk(1, {{ahead.x, 0, ahead.z}});
+    w.run(1.0f);
+    a.in.moveY = 1; w.run(2.2f); a.in.moveY = 0; w.run(0.3f);
+    EXPECT(b.game.knockedOut());
+}
+// Two rockets in the back finish it; the menu brings a new one; in a match it waits in the middle.
+static void tankWrecked() {
+    Solo s;
+    auto& game = s.game;
+    auto& physics = const_cast<PhysicsWorld&>(s.game.physics());
+    size_t tube = 0;
+    while (ravenCityProps()[tube].kind != PropKind::Launcher) ++tube;
+    const auto onGun = [&](Vec3 v) { return (game.propPose(tube) * Pose{v, {}}).position; };
+    const auto go = [&](Vec3 to) { const Vec3 at = game.player().feet(); for (float gone = 0, far = length(flat(to - at)); gone < far; ) { gone = std::min(far, gone + 0.9f); physics.setWalkerFeet(at + flat(to - at) * (gone / far)); s.run(0.1f); } };
+    const auto reach = [&](int h, Vec3 world) { for (int i = 0; i < 25; ++i) { s.in.hands[h].pose.position = mix(s.in.hands[h].pose.position, (inverse(game.player().rig()) * Pose{world, {}}).position, 0.35f); s.tick(); } };
+    go({-2.6f, 0, 2}); go({-3.1f, 0, 4.1f});
+    reach(1, onGun(gunSpec(GunKind::Launcher).grip));
+    s.in.hands[1].grip = 1; s.run(0.3f);
+    EXPECT(game.player().hand(1).held == game.propBody(tube));
+    go({-2.6f, 0, 2.5f});
+    for (int shot = 0; shot < 2; ++shot) {
+        for (int i = 0; i < 60; ++i) {
+            const Vec3 to = normalize(game.propPose(kTank).position + Vec3{0, 0.85f, 0} - onGun(gunSpec(GunKind::Launcher).muzzle));
+            s.in.hands[1].pose = inverse(game.player().rig()) * Pose{game.player().head().position + Vec3{-0.2f, 0.0f, 0.25f}, yawRotation(std::atan2(-to.x, -to.z)) * Quat{std::sin(std::asin(to.y) * 0.5f), 0, 0, std::cos(std::asin(to.y) * 0.5f)} * conjugate(handToGun())};
+            s.tick();
+        }
+        s.in.hands[1].trigger = 1; s.run(0.05f); s.in.hands[1].trigger = 0; s.run(1.0f);
+        std::printf("  after rocket %d in the back: %.0f%% gone\n", shot + 1, game.online().wear(2) * 100);
+        s.game.online().setState(tube, GunState::full(GunKind::Launcher).packed());  // another one
+        s.run(0.8f);
+    }
+    EXPECT(game.online().wear(2) > 0.99f && length(game.propPose(kTank).position - tankPlace(false).position) < 3);
+    s.in.hands[1].grip = 0; s.run(0.3f);
+    s.choose(MenuChoice::RespawnTank); s.run(1);
+    EXPECT(game.online().wear(2) == 0 && length(game.propPose(kTank).position - tankPlace(false).position) < 0.3f);
+    s.run(3);
+    s.choose(MenuChoice::StartMatch); s.run(2.5f);
+    const Pose at = game.propPose(kTank);
+    std::printf("  in a match it stands %.2f m from its place, upright %.3f\n", length(at.position - tankPlace(true).position), rotate(at.rotation, {0, 1, 0}).y);
+    EXPECT(length(at.position - tankPlace(true).position) < 0.35f && rotate(at.rotation, {0, 1, 0}).y > 0.99f);
+    s.run(2); s.choose(MenuChoice::EndMatch); s.run(1.5f);
+    EXPECT(length(game.propPose(kTank).position - tankPlace(false).position) < 0.35f);
+}
 static void sameSeat() {
     World w;
     w.walkTo(0, -0.4f, -5.0f); w.walkTo(0, -1.3f, -7.0f); w.walkTo(0, -1.3f, -9.5f);
@@ -940,7 +1022,8 @@ static void sharedCrash() {
     constexpr size_t kParked = 20;  // on the left, facing us
     auto& physics = const_cast<PhysicsWorld&>(w.people[0].game.physics());
     const Vec3 stood = w.prop(1, kParked);
-    physics.teleport(w.people[0].game.propBody(kJeep), {stood + Vec3{0.3f, 0.02f, -14}, yawRotation(3.1416f)});
+    physics.teleport(w.people[0].game.propBody(kJeep), {stood + Vec3{0.3f, 0.02f, -8.6f}, yawRotation(3.1416f)});
+    w.run(0.8f);  // until the server believes it
     physics.setVelocity(w.people[0].game.propBody(kJeep), {0, 0, 14}, {});
     w.run(0.4f);
     EXPECT(w.people[0].game.online().isOurs(kParked));  // taken before it is hit
@@ -980,7 +1063,7 @@ int main() {
         {"websocket", webSocket}, {"see each other", seeEachOther}, {"smooth movement", smoothMotion}, {"throw", throwToFriend},
         {"catch", catchBall}, {"grab the same thing, hand it over", fightOverCan}, {"walk into crates", knockOver},
         {"dropout and return", dropout}, {"sounds travel", soundsTravel}, {"bad network", badNetwork}, {"cheating and garbage", cheating},
-        {"match rules", matchRules}, {"a match with bots", matches}, {"ride together", rideTogether}, {"shoot-out", shootOut}, {"grenades and the server", explosives}, {"a rocket into a car", rocketAtJeep}, {"fly together", flyTogether}, {"respawning from the menu", respawning}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
+        {"match rules", matchRules}, {"a match with bots", matches}, {"ride together", rideTogether}, {"shoot-out", shootOut}, {"grenades and the server", explosives}, {"a rocket into a car", rocketAtJeep}, {"a tank crew", tankTogether}, {"a tank knocked out", tankWrecked}, {"fly together", flyTogether}, {"respawning from the menu", respawning}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

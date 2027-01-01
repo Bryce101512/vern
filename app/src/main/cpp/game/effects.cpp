@@ -355,7 +355,7 @@ void Effects::draw(DrawList& out, Vec3 eye) const {
     const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
     std::vector<std::pair<float, const Particle*>> order;
     std::vector<Particle> balls;
-    addClouds(&balls);
+    addClouds(&balls, eye);
     order.reserve(puffs_.size() + balls.size());
     for (const Particle& p : balls) order.push_back({dot(p.position - eye, p.position - eye), &p});
     for (const Particle& p : puffs_) order.push_back({dot(p.position - eye, p.position - eye), &p});

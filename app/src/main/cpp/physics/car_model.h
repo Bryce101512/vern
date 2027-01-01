@@ -48,11 +48,13 @@ struct CarModel {
 
     Binding bind(Vec3 p) const;       // the nodes nearest to a point
     std::vector<HullBox> fittedHull(const SoftBody& metal) const;
+    float wheelRadius(const SoftBody& metal, Vec3 wheel) const;  // less once something has driven over it
 };
 
 const CarModel& jeepModel();
 const CarModel& sedanModel();
 const CarModel& heliModel();
+const CarModel& tankModel();      // armour: nothing bends it
 // The sedan with fewer, larger pieces of metal, for parked cars that are part of the scenery.
 CarModel simpleSedan();
 

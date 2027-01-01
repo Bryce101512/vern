@@ -176,7 +176,8 @@ void Game::soloGrenades(float dt) {
 void Game::launchRocket(const ShotNet& s, int shooter) {
     Rocket r;
     r.position = s.from;
-    r.velocity = s.direction * 34.0f;
+    r.shell = GunKind(s.gun) == GunKind::Cannon;
+    r.velocity = s.direction * (r.shell ? kShellSpeed : 34.0f);
     r.shooter = shooter;
     Seat seat = shooter < 0 ? Seat(player_.seat()) : Seat::None;
     for (const auto& o : online_.others()) if (o->id == shooter) seat = Seat(o->state.seat);
@@ -186,11 +187,11 @@ void Game::launchRocket(const ShotNet& s, int shooter) {
 
 void Game::flyRockets(float dt) {
     for (const BlastNet& b : online_.takeBlasts()) {
-        if (b.kind == BlastKind::Rocket) {  // that one has arrived
+        if (b.kind != BlastKind::Grenade) {  // that one has arrived
             size_t nearest = rockets_.size();
             float least = 1e9f;
             for (size_t i = 0; i < rockets_.size(); ++i)
-                if (const float d = length(rockets_[i].position - b.position); rockets_[i].shooter == b.by && d < least) { least = d; nearest = i; }
+                if (const float d = length(rockets_[i].position - b.position); rockets_[i].shooter == b.by && rockets_[i].shell == (b.kind == BlastKind::Shell) && d < least) { least = d; nearest = i; }
             if (nearest < rockets_.size()) rockets_.erase(rockets_.begin() + long(nearest));
         }
         showBlast(b);
@@ -198,8 +199,8 @@ void Game::flyRockets(float dt) {
     for (Rocket& r : rockets_) {
         if (r.ended) { r.age += dt; continue; }
         r.age += dt;
-        const float speed = std::min(length(r.velocity) + 170.0f * dt, kRocketSpeed);
-        r.velocity = normalize(r.velocity) * speed + Vec3{0, -2.2f * dt, 0};
+        if (r.shell) r.velocity = r.velocity + Vec3{0, -9.81f * dt, 0};
+        else r.velocity = normalize(r.velocity) * std::min(length(r.velocity) + 170.0f * dt, kRocketSpeed) + Vec3{0, -2.2f * dt, 0};
         const Vec3 from = r.position, to = from + r.velocity * dt;
         const PhysicsWorld::Strike wall = physics_.bullet(from, to, r.ignore < props_.size() ? props_[r.ignore].body : kNoBody);
         float nearest = wall.body != kNoBody ? wall.share : 1.0f;
@@ -208,7 +209,7 @@ void Game::flyRockets(float dt) {
         if (hit && !wall.fixed) for (size_t i = 0; i < props_.size(); ++i) if (props_[i].body == wall.body) struck = uint8_t(i);
         // Cabins are open at the sides, but a rocket that gets inside goes no further.
         for (size_t i = 0; i < props_.size(); ++i) {
-            if (!isCar(props_[i].kind) || i == r.ignore) continue;
+            if (!isCar(props_[i].kind) || i == r.ignore || i == kTank) continue;
             const Pose car = online_.propPose(i);
             if (length(car.position - from) > 12) continue;
             const CarModel& model = physics_.carModel(props_[i].body);
@@ -219,15 +220,15 @@ void Game::flyRockets(float dt) {
         for (const auto& o : online_.others())
             if (o->id != r.shooter && o->state.health && meets(from, to, o->space, o->state.head, o->avatar, o->state.seat != 0, &s, &part) && s < nearest) { nearest = s; hit = true; struck = 0xff; }
         const Vec3 at = mix(from, to, nearest);
-        effects_.rocketTrail(from, at, &r.trail);
+        if (!r.shell) effects_.rocketTrail(from, at, &r.trail);
         r.position = at;
         if (!hit && r.age < kRocketSeconds) continue;
         r.ended = true;
         if (r.shooter >= 0) continue;  // whoever fired it says where it went off
-        const BlastNet b{BlastKind::Rocket, uint8_t(online_.myId()), struck, hit && wall.body != kNoBody && nearest == wall.share ? at + wall.normal * 0.10f : at};
+        const BlastNet b{r.shell ? BlastKind::Shell : BlastKind::Rocket, uint8_t(online_.myId()), struck, hit && wall.body != kNoBody && nearest == wall.share ? at + wall.normal * 0.10f : at};
         online_.blast(b);
         showBlast(b);
-        if (struck == kHeli || struck == kJeep) sound_.notice(Sound::Confirm);
+        if (struck == kHeli || struck == kJeep || struck == kTank) sound_.notice(Sound::Confirm);
         r.age = 99;
     }
     rockets_.erase(std::remove_if(rockets_.begin(), rockets_.end(), [](const Rocket& r) { return r.age > (r.ended ? 7.0f : 90.0f) || (r.ended && r.shooter < 0); }), rockets_.end());
@@ -235,12 +236,12 @@ void Game::flyRockets(float dt) {
 
 // Everything an explosion does here: the sight and sound of it, and a push to what we look after.
 void Game::showBlast(const BlastNet& b) {
-    const bool rocket = b.kind == BlastKind::Rocket;
+    const bool rocket = b.kind != BlastKind::Grenade, shell = b.kind == BlastKind::Shell;
     const BlastSpec& spec = blastSpec(b.kind);
     const Vec3 ear = player_.head().position;
     const float far = length(ear - b.position);
-    effects_.explosion(b.position, rocket ? 1.30f : 0.95f, rocket, surfaceAt(b.position), physics_);
-    sound_.play(Sound::Blast, b.position, rocket ? 15.0f : 11.0f, 0.07f, 1200);
+    effects_.explosion(b.position, shell ? 1.75f : rocket ? 1.30f : 0.95f, rocket, surfaceAt(b.position), physics_);
+    sound_.play(Sound::Blast, b.position, shell ? 19.0f : rocket ? 15.0f : 11.0f, 0.07f, 1200);
     if (far < 16) {
         sound_.deafen(0.95f * std::pow(1 - far / 16, 1.3f));
         keyBuzz_[0] = keyBuzz_[1] = 1;
@@ -249,7 +250,7 @@ void Game::showBlast(const BlastNet& b) {
     const float below = physics_.raycast(b.position + Vec3{0, 0.2f, 0}, {0, -1, 0}, 2.0f, true) - 0.2f;
     if (below < 1.2f && surfaceAt(b.position) != Surface::Water) {
         if (scorches_.size() >= 14) scorches_.pop_front();
-        scorches_.push_back({b.position - Vec3{0, below - 0.011f, 0}, (rocket ? 2.3f : 1.5f) * (1 - 0.4f * below)});
+        scorches_.push_back({b.position - Vec3{0, below - 0.011f, 0}, (shell ? 3.2f : rocket ? 2.3f : 1.5f) * (1 - 0.4f * below)});
     }
     for (Target& t : targets_)
         if (length(t.base + Vec3{0, 1, 0} - b.position) < spec.reach * 0.9f) t.down = 2.6f;
@@ -258,8 +259,9 @@ void Game::showBlast(const BlastNet& b) {
         bool carried = false;  // what you hold or wear stays with you
         for (int h = 0; h < 2; ++h) carried |= player_.hand(h).held == props_[i].body;
         for (int w : worn_) carried |= w >= 0 && guns_[size_t(w)].prop == i;
-        if (!carried) blastProp(physics_, props_[i].body, props_[i].kind, b);
-        if (i == kJeep || i == kHeli) online_.wearAlone(i == kHeli, blastWear(physics_, props_[i].body, b, b.struck == i));
+        if (!carried && !(i == kTank && !rocket)) blastProp(physics_, props_[i].body, props_[i].kind, b);
+        if (i == kTank) online_.wearAlone(2, tankWear(physics_.pose(props_[i].body), b, b.struck == i));
+        else if (const int motor = motorOf(i); motor >= 0) online_.wearAlone(motor, blastWear(physics_, props_[i].body, b, b.struck == i));
     }
 }
 
@@ -304,6 +306,11 @@ void Game::drawBlasts(float dt) {
     for (const Rocket& r : rockets_) {
         if (r.ended) continue;
         const Vec3 way = normalize(r.velocity);
+        if (r.shell) {  // a streak
+            const float thick = 0.05f + length(r.position - eye) * 0.0010f;
+            draw_.limb(r.position, r.position - way * std::min(7.0f, r.age * 120), thick, thick * 0.25f, {1.0f, 0.45f, 0.14f, Material::Glow});
+            continue;
+        }
         draw_.limb(r.position - way * 0.05f, r.position - way * 0.45f, 0.034f, 0.026f, kOlive);
         const float flame = 0.5f + 0.25f * std::sin(r.age * 190);
         const float thick = 0.045f + length(r.position - eye) * 0.0008f;

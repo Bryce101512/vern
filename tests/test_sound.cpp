@@ -162,6 +162,22 @@ static void explosion() {
     std::printf("  a knock: %.4f before, %.4f with ringing ears, %.4f twelve seconds later\n", energy(clear, 0, 0, 0.1f), energy(dull, 0, 0, 0.1f), energy(after, 0, 0, 0.1f));
     EXPECT(energy(dull, 0, 0, 0.1f) < 0.5f * energy(clear, 0, 0, 0.1f) && energy(after, 0, 0, 0.1f) > 0.8f * energy(clear, 0, 0, 0.1f));
 }
+// The tank growls when it works, clatters when it rolls, and is silent when switched off.
+static void tankSound() {
+    const auto hear = [](float rpm, float load, float tracks, float far, const char* name) {
+        auto m = stillAir();
+        TankSound t; t.position = {0, 1, -far}; t.rpm = rpm; t.load = load; t.tracks = tracks;
+        m->setTank(t);
+        listen(*m, 1.5f);
+        const Audio a = listen(*m, 2.5f);
+        save(name, a);
+        for (float v : a) EXPECT(std::isfinite(v) && std::fabs(v) <= 1);
+        return energy(a, 0);
+    };
+    const float idle = hear(0.16f, 0, 0, 4, "tank_idle"), drive = hear(0.75f, 1, 9, 4, "tank_driving"), far = hear(0.75f, 1, 9, 120, "tank_far"), off = hear(0, 0, 0, 4, "tank_off");
+    std::printf("  idling %.4f, driving %.4f, 120 m away %.4f, off %.5f\n", idle, drive, far, off);
+    EXPECT(idle > 0.008f && drive > 1.5f * idle && drive < 0.35f && far < 0.3f * drive && far > 0.0005f && off < 0.0005f);
+}
 static void chaos() {
     Mixer m;
     uint32_t r = 5;
@@ -434,7 +450,7 @@ int main(int argc, char** argv) {
     if (argc > 1) folder = argv[1];
     struct { const char* name; void (*run)(); } tests[] = {
         {"sound bank", bank}, {"direction", direction}, {"distance and walls", distanceAndWalls}, {"echoes", echoes}, {"gunshots echo off buildings", gunEcho},
-        {"explosions", explosion}, {"many loud sounds", chaos}, {"wind and footsteps", ambience}, {"voice chat", voice}, {"radio", radio}, {"surfaces", surfaces}, {"engine and tyres", engine}, {"rotor", rotor}, {"minigun", minigun}};
+        {"explosions", explosion}, {"tank engine and tracks", tankSound}, {"many loud sounds", chaos}, {"wind and footsteps", ambience}, {"voice chat", voice}, {"radio", radio}, {"surfaces", surfaces}, {"engine and tyres", engine}, {"rotor", rotor}, {"minigun", minigun}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

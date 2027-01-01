@@ -88,13 +88,14 @@ bool ServerWorld::smokeBetween(Vec3 a, Vec3 b) const {
 void ServerWorld::hearRockets(int id, const ClientState& in, double now) {
     Player& p = players_[id];
     for (BlastNet b : in.blasts) {
-        if (b.kind != BlastKind::Rocket) continue;
+        if (b.kind != BlastKind::Rocket && b.kind != BlastKind::Shell) continue;
         for (size_t k = 0; k < p.rockets.size(); ++k) {
             const Player::Rocket r = p.rockets[k];
+            if (r.shell != (b.kind == BlastKind::Shell)) continue;
             const Vec3 way = b.position - r.from;
-            const float time = float(now - r.at) + 0.5f, along = dot(way, r.along), fall = 3.0f * time * time;
+            const float time = float(now - r.at) + 0.5f, along = dot(way, r.along), fall = (r.shell ? 6.0f : 3.0f) * time * time;
             const Vec3 off = way - r.along * along;
-            if (along < -1 || along > kRocketSpeed * 1.2f * time + 6 || length(flat(off)) > 3 + along * 0.05f + fall || off.y > 3 || off.y < -3 - fall) continue;
+            if (along < -1 || along > (r.shell ? kShellSpeed : kRocketSpeed) * 1.2f * time + 6 || length(flat(off)) > 3 + along * 0.05f + fall || off.y > 3 || off.y < -3 - fall) continue;
             p.rockets.erase(p.rockets.begin() + long(k));
             b.by = uint8_t(id);
             if (b.struck < props_.size() && (!props_[b.struck].car || physics_.metalDistance(props_[b.struck].body, b.position) > 8)) b.struck = 0xff;
@@ -119,13 +120,16 @@ void ServerWorld::blast(const BlastNet& b, int except, double now) {
         const float along = clampf(dot(b.position - head, line) / std::max(dot(line, line), 1e-4f), 0, 1);
         const float share = blastShare(spec, length(head + line * along - b.position));
         if (share < 0.02f || !canSee(from, who.state)) continue;
-        hurt(i, spec.damage * share * (who.state.seat ? 0.5f : 1.0f), b.by, now);
+        // Armour helps those in the tank, unless it lands in their laps.
+        const float cover = !who.state.seat ? 1.0f : !inTank(Seat(who.state.seat)) ? 0.5f : insideTurret(physics_.pose(props_[kTank].body), b.position) ? 1.0f : 0.22f;
+        hurt(i, spec.damage * share * cover, b.by, now);
     }
     for (size_t i = 0; i < kFirstGrenade; ++i) {
         Prop& prop = props_[i];
-        if (i == kJeep || i == kHeli) {
-            float& wear = wear_[i == kHeli];
-            wear = std::min(1.0f, wear + blastWear(physics_, prop.body, b, b.struck == i));
+        if (const int motor = motorOf(i); motor >= 0) {
+            float& wear = wear_[motor];
+            wear = std::min(1.0f, wear + (i == kTank ? tankWear(physics_.pose(prop.body), b, b.struck == i) : blastWear(physics_, prop.body, b, b.struck == i)));
+            if (i == kTank && b.kind == BlastKind::Grenade) continue;  // it does not even notice
         }
         if (prop.owner != kNobody) continue;  // whoever runs it does this
         const uint32_t shape = prop.car ? physics_.metal(prop.body).version() : 0;

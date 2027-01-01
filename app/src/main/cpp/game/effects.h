@@ -32,6 +32,8 @@ public:
     // effects_blast.cpp
     void explosion(Vec3 at, float size, bool fiery, Surface surface, const PhysicsWorld& physics);
     void backblast(Vec3 back, Vec3 along);
+    void cannon(Vec3 at, Vec3 along, Surface below, const PhysicsWorld& physics);  // dust thrown up under the muzzle, smoke ahead
+    void emptyShell(Vec3 at, Vec3 velocity, float floor);
     void rocketTrail(Vec3 from, Vec3 to, float* since);
     void cloud(Vec3 at, float strength, float age);  // call every frame for each
     void clearClouds() { clouds_.clear(); }
@@ -56,7 +58,7 @@ private:
     struct Cloud { Vec3 at; float strength, age; };
     static constexpr float kCloud = 4.2f;
     void add(const Particle& p);
-    void addClouds(std::vector<Particle>* out) const;
+    void addClouds(std::vector<Particle>* out, Vec3 eye) const;
     void flying(Vec3 at, Vec3 velocity, Vec3 half, float ground, float life, Paint paint);
     float random() { dice_ = dice_ * 1664525u + 1013904223u; return float(dice_ >> 8) / 16777216.0f; }
     float range(float lo, float hi) { return lo + (hi - lo) * random(); }

@@ -19,6 +19,7 @@
 #include "online.h"
 #include "props.h"
 #include "soundscape.h"
+#include "tank.h"
 
 namespace vern {
 
@@ -60,6 +61,9 @@ public:
     bool knockedOut() const { return down_; }
     HeliNet heliLook() const { return online_.heli(); }
     FlightState flight() const;
+    const Tank& tank() const { return tank_; }
+    TankNet tankLook() const { return online_.tank(); }
+    int carrying(int hand) const { return carrying_[hand]; }
     bool showOwnHead = false;  // used by tests to picture the body from outside
 
 private:
@@ -96,6 +100,13 @@ private:
     void useHeli(const PlayerInput& input, float dt);
     void bladeStrikes(HeliNet* look, const FlightState& state);
     void drawHeli(float dt);
+    // game_tank.cpp
+    void useTank(const PlayerInput& input, float dt);
+    void useCannon(float dt);
+    void cannonBlast(const ShotNet& shot);
+    void crushCars(float dt);
+    void drawTank(float dt);
+    Vec3 shellLands(Pose gun) const;
     // game_guns.cpp
     PlayerInput feelHealth(const PlayerInput& input, float dt);
     Pose beltPose(float dt);
@@ -117,7 +128,7 @@ private:
     void drawBlasts(float dt);
     bool isGrenadeBody(BodyId body) const;
     bool fingerTaken(int i) const { return player_.isGun(player_.hand(i).held) || isGrenadeBody(player_.hand(i).held); }  // its trigger does something else
-    float engineHealth(bool heli) const;
+    float engineHealth(bool heli) const;  // the jeep or the helicopter
     void getOut(const PlayerInput& input);
     void drawJeep(float dt);
     void followCars();
@@ -142,6 +153,11 @@ private:
     bool ranHeli_ = false, helpWasDown_ = false;
     float heliSun_ = 1, tipped_ = 0;
     size_t heliCar_ = 0;       // its place in cars_
+    Tank tank_;
+    size_t tankCar_ = 0;
+    bool switchWasDown_ = true, cannonPulled_ = true;
+    float cannonCool_ = 0, crunchQuiet_ = 0, tankSun_ = 1, tankHealth_ = 1, turretWas_ = 0;
+    float wheelsOut_[2][tank::kWheels] = {};
     bool exitWasDown_ = false, shiftWasDown_ = false, wasSqueezing_[2] = {};
     float flipped_ = 0;        // seconds the jeep has been lying on its side
     float jeepSun_ = 1, sincePlacard_ = 99;

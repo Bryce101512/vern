@@ -138,7 +138,7 @@ private:
 }  // namespace
 
 struct Mixer::Impl {
-    enum class Kind : uint8_t { Play, Listener, Surroundings, Speaker, Engine, Rotor, Minigun, Deafen };
+    enum class Kind : uint8_t { Play, Listener, Surroundings, Speaker, Engine, Rotor, Minigun, Deafen, Tank };
     struct Command {
         Kind kind;
         Sound sound;
@@ -149,6 +149,7 @@ struct Mixer::Impl {
         EngineSound engine;
         RotorSound rotor;
         MinigunSound minigun;
+        TankSound tank;
     };
     struct Voice {
         const std::vector<float>* wave = nullptr;
@@ -181,6 +182,10 @@ struct Mixer::Impl {
     float fires = 1;
     int lastCylinder = -1;
     void runEngine(float* out, float* echoIn);
+    TankSound tank;
+    Placed diesel, clatter;
+    float tankRpm = 0, tankLoad = 0, tankTracks = 0, tankTurret = 0, tankTurn = 0, tankLow = 0, tankLow2 = 0, tankAir = 0, linkPhase = 0, linkRing[3] = {}, linkHit = 0, tankRoad = 0, motorHum = 0, motorHum2 = 0;
+    void runTank(float* out, float* echoIn);
     RotorSound rotor;
     Placed blades, turbine;
     float rotorTurn = 0, rotorSpeed = 0, rotorLoad = 0, turbineOn = 0, thumpLow = 0, slapLow = 0, slapHigh = 0, whine = 0, whine2 = 0, tailTurn = 0, jetLow = 0;
@@ -238,6 +243,12 @@ void Mixer::play(Sound sound, const PlayOptions& options) {
     c.options = options;
     impl_->commands.push(c);
 }
+void Mixer::setTank(const TankSound& t) {
+    Impl::Command c;
+    c.kind = Impl::Kind::Tank;
+    c.tank = t;
+    impl_->commands.push(c);
+}
 void Mixer::setRotor(const RotorSound& r) {
     Impl::Command c;
     c.kind = Impl::Kind::Rotor;
@@ -282,6 +293,7 @@ void Mixer::Impl::accept(const Command& c) {
         case Kind::Surroundings: around = c.around; break;
         case Kind::Engine: engine = c.engine; break;
         case Kind::Rotor: rotor = c.rotor; break;
+        case Kind::Tank: tank = c.tank; break;
         case Kind::Minigun: minigun = c.minigun; break;
         case Kind::Deafen: stunned = std::max(stunned, c.options.gain); stunWait = int(kRate * 0.12f); break;
         case Kind::Speaker:
@@ -376,6 +388,49 @@ void Mixer::Impl::runEngine(float* out, float* echoIn) {
     motor.add(in, out, echoIn);
     tyres.aim(head, engine.position + Vec3{0, -0.6f, 0}, 0.60f, 0.9f, engine.blocked);
     tyres.add(rubber, out, echoIn);
+}
+
+// Twelve big cylinders, so close together that they blend into a growl, and steel links
+// slapping the road one after the other.
+void Mixer::Impl::runTank(float* out, float* echoIn) {
+    tankRpm += (tank.rpm - tankRpm) * 0.03f;
+    tankLoad += (tank.load - tankLoad) * 0.03f;
+    tankTracks += (tank.tracks - tankTracks) * 0.05f;
+    tankTurret += (tank.turret - tankTurret) * 0.08f;
+    if (tankRpm < 0.01f && tankTracks < 0.05f && tankTurret < 0.01f) return;
+    const float running = clampf(tankRpm / 0.12f, 0, 1), fires = (26.0f + 118.0f * tankRpm) / kRate;
+    const float cut = coefficient(120.0f + 420.0f * tankRpm + 380.0f * tankLoad), air = coefficient(300.0f + 900.0f * tankLoad), road = coefficient(210.0f);
+    const float links = tankTracks / 0.16f / kRate, loud = clampf(tankTracks / 7.0f, 0, 1);
+    constexpr float kRings[3] = {487, 1130, 2210};
+    float in[kBlock], steel[kBlock];
+    for (int i = 0; i < kBlock; ++i) {
+        tankTurn += fires;
+        if (tankTurn >= 6) tankTurn -= 6;
+        const int cylinder = int(tankTurn);
+        const float t = tankTurn - float(cylinder), n = random.next();
+        const float uneven = 0.82f + 0.18f * float((cylinder * 5) % 6) / 5;
+        const float thump = (std::exp(-t * 4.2f) - 0.235f) * uneven;
+        tankLow += cut * (thump - tankLow);
+        tankLow2 += cut * (tankLow - tankLow2);
+        tankAir += air * (n - tankAir);
+        in[i] = running * (std::tanh(tankLow2 * (2.2f + 1.4f * tankLoad)) * 0.85f + tankAir * (0.10f + 0.34f * tankLoad) * (0.6f + thump));
+        linkPhase += links;
+        if (linkPhase >= 1) { linkPhase -= std::floor(linkPhase); linkHit = 0.6f + 0.4f * std::fabs(random.next()); }
+        linkHit *= 0.9975f;
+        tankRoad += road * (n - tankRoad);
+        float clank = 0;
+        for (int k = 0; k < 3; ++k) {
+            linkRing[k] += kRings[k] / kRate; linkRing[k] -= std::floor(linkRing[k]);
+            clank += std::sin(6.2831853f * linkRing[k]) * (0.30f - 0.08f * float(k));
+        }
+        motorHum += 312.0f * tankTurret / kRate; motorHum -= std::floor(motorHum);
+        motorHum2 += 941.0f * tankTurret / kRate; motorHum2 -= std::floor(motorHum2);
+        steel[i] = loud * (linkHit * (clank * 0.30f + n * 0.20f) + tankRoad * 1.5f) + tankTurret * ((2 * motorHum - 1) * 0.07f + std::sin(6.2831853f * motorHum2) * 0.05f);
+    }
+    diesel.aim(head, tank.position, 1.05f, 0.80f, tank.blocked);
+    diesel.add(in, out, echoIn);
+    clatter.aim(head, tank.position + Vec3{0, -0.6f, 0}, 0.85f, 0.85f, tank.blocked);
+    clatter.add(steel, out, echoIn);
 }
 
 // Each blade pushes a slug of air past you: a soft thump, and a slap on top when
@@ -542,6 +597,7 @@ void Mixer::Impl::renderBlock() {
     for (Speaker& s : speakers) speak(s, block, echoIn);
     runEngine(block, echoIn);
     runRotor(block, echoIn);
+    runTank(block, echoIn);
     ambience(block, echoIn);
     for (float& x : block) x *= 1 - 0.97f * deaf;  // everything but the guns
     runMinigun(block, echoIn);

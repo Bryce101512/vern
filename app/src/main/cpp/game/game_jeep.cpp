@@ -24,7 +24,7 @@ Pose Game::soon(size_t prop, float dt) const {
     car.position = car.position + physics_.velocity(body) * dt;
     return car;
 }
-Pose Game::carSoon(float dt) const { return soon(vehicleOf(Seat(player_.seat())), dt); }
+Pose Game::carSoon(float dt) const { const Seat s = Seat(player_.seat()); return soon(vehicleOf(s), dt) * seatFrame(s, online_.tank().yaw); }
 
 void Game::seatsTaken(bool taken[kSeats + 1]) const {
     std::fill(taken, taken + kSeats + 1, false);
@@ -37,15 +37,17 @@ void Game::getOut(const PlayerInput& input) {
     const Pose car = online_.propPose(vehicleOf(seat));
     const Vec3 own = seatExit(seat);
     const Vec3 tries[] = {own, {-own.x, own.y, own.z}, {own.x, own.y, 1.6f}, {-own.x, own.y, 1.6f}, {0, 0.05f, -2.7f}, {inHelicopter(seat) ? 2.6f : 0, 0.05f, 2.7f}, {0, inHelicopter(seat) ? 2.6f : 1.9f, 0}};
+    const Vec3 big[] = {own, {-own.x, own.y, own.z}, {own.x, own.y, 1.8f}, {-own.x, own.y, 1.8f}, {0, 0.05f, -3.4f}, {0, 0.05f, 3.4f}, {0, 2.2f, 1.9f}};  // round the tank, or up on its deck
     const Quat level = yawRotation(yawOf(car.rotation));  // beside it, even if it lies on its side
     Vec3 feet;
-    for (const Vec3& t : tries) {
+    for (const Vec3& t : inTank(seat) ? big : tries) {
         feet = car.position + rotate(level, {t.x, 0, t.z}) + Vec3{0, 1.2f + t.y, 0};
         feet.y -= physics_.raycast(feet, {0, -1, 0}, 6.0f, true) - 0.02f;
         if (physics_.walkerFits(feet, 1.75f)) break;
     }
     jeep_.leaveDriver();
     helicopter_.leavePilot();
+    tank_.letGo();
     for (int i = 0; i < 2; ++i) player_.setBusy(i, false);
     player_.stand(feet, yawOf(car.rotation), input, physics_);
     const WorldSound door{WorldSoundKind::Door, car.position + Vec3{0, 0.8f, 0}, 0.8f};
@@ -68,10 +70,11 @@ void Game::getIn(const PlayerInput& input, float dt) {
                 const Seat s = Seat(k);
                 const size_t vehicle = vehicleOf(s);
                 if (taken[k] || length(online_.propVelocity(vehicle)) > 2.5f) continue;
-                if (length((inverse(soon(vehicle, dt)) * h.pose).position - seatHandle(s)) > 0.17f) continue;
+                if (length((inverse(soon(vehicle, dt)) * h.pose).position - seatHandle(s)) > (inTank(s) ? 0.21f : 0.17f)) continue;
                 const Pose car = online_.propPose(vehicle);
                 player_.sit(uint8_t(k), seatEyes(s), input);
-                player_.ride(car, input);
+                player_.ride(online_.seatSpace(s), input);
+                tank_.letGo();
                 jeep_.leaveDriver();
                 jeep_.setWheelAngle(online_.jeep().wheel);
                 helicopter_.leavePilot();
@@ -194,7 +197,7 @@ void Game::drawSedans(float dt) {
     constexpr Paint kPaints[] = {{0.28f, 0.030f, 0.025f}, {0.38f, 0.39f, 0.40f}, {0.035f, 0.075f, 0.19f}, {0.45f, 0.44f, 0.41f}, {0.10f, 0.15f, 0.11f},
                                  {0.34f, 0.24f, 0.045f}, {0.05f, 0.05f, 0.055f}, {0.30f, 0.33f, 0.36f}, {0.25f, 0.10f, 0.03f}};
     for (size_t k = 1; k < cars_.size(); ++k) {
-        if (k == heliCar_) continue;
+        if (k == heliCar_ || k == tankCar_) continue;
         Car& car = cars_[k];
         const Pose pose = online_.propPose(car.prop);
         if (length(pose.position - player_.head().position) > 260) continue;
@@ -222,17 +225,20 @@ void Game::useWrench(float dt) {
         for (const Car& car : cars_) {
             const BodyId body = props_[car.prop].body;
             HeliNet heli = online_.heli();
+            const int motor = motorOf(car.prop);
+            const bool armour = car.prop == kTank;
             const bool flies = car.prop == kHeli, noBlades = flies && (heli.rotorGone || heli.tailGone);
-            const bool shot = (flies || car.prop == kJeep) && online_.wear(flies) > 0.004f;
+            const bool shot = motor >= 0 && online_.wear(motor) > 0.004f;
             if ((!physics_.metal(body).isDented() && !noBlades && !shot) || physics_.metal(body).awake()) continue;
             if ((car.prop == kJeep && online_.jeep().rpm > 0) || (flies && heli.rotor > 0.05f)) continue;
             const Vec3 at = (inverse(online_.propPose(car.prop)) * h.pose).position;
-            if (distanceToBox(at, {-0.95f, 0.05f, -2.15f}, {0.95f, flies ? 2.4f : 1.40f, flies ? 5.9f : 2.15f}) > 0.22f) continue;
+            if (armour ? distanceToBox(at, {-1.45f, 0.05f, -2.65f}, {1.45f, 2.1f, 2.65f}) > 0.22f
+                       : distanceToBox(at, {-0.95f, 0.05f, -2.15f}, {0.95f, flies ? 2.4f : 1.40f, flies ? 5.9f : 2.15f}) > 0.22f) continue;
             const float amount = std::min(moved * 0.10f, 0.05f);
             if (online_.joined()) online_.mendCar(car.prop, amount);
             else {
                 physics_.mendMetal(body, amount);
-                if (shot) online_.wearAlone(flies, -amount * 1.5f);
+                if (shot) online_.wearAlone(motor, -amount * 1.5f);
                 if (noBlades && !physics_.metal(body).isDented()) { heli.rotorGone = heli.tailGone = false; online_.setHeli(heli); }
             }
             if (clank_ > 0) break;
@@ -250,10 +256,15 @@ void Game::useWrench(float dt) {
 // After physics: fix the player to where the vehicle really went, and keep hands on its controls.
 void Game::rideVehicle(const PlayerInput& input) {
     if (!player_.seat()) return;
-    const bool flies = inHelicopter(Seat(player_.seat()));
-    const Pose car = online_.propPose(flies ? kHeli : kJeep);
+    const Seat seat = Seat(player_.seat());
+    const bool flies = inHelicopter(seat);
+    const Pose car = online_.seatSpace(seat);
     player_.ride(car, input);
     for (int i = 0; i < 2; ++i) {
+        if (inTank(seat)) {
+            if (tank_.holding(i)) player_.showHand(i, car * tank_.handOnControl(i));
+            continue;
+        }
         if (!flies && jeep_.holdingWheel(i)) player_.showHand(i, car * jeep_.handOnWheel(i));
         if (flies && helicopter_.holding(i)) player_.showHand(i, car * helicopter_.handOnControl(i));
     }
@@ -273,7 +284,7 @@ void Game::drawJeep(float dt) {
     jeep_.draw(draw_, car, state, metal, cars_[0].skin, speed, taken, dt);
 
     sincePlacard_ += dt;
-    if (player_.seat() && !inHelicopter(Seat(player_.seat())) && sincePlacard_ < 25.0f) {  // how it works, on the dash, for a little while
+    if (player_.seat() && Seat(player_.seat()) <= Seat::RearRight && sincePlacard_ < 25.0f) {  // how it works, on the dash, for a little while
         const bool driver = Seat(player_.seat()) == Seat::Driver;
         const Vec3 at = driver ? Vec3{0.02f, 1.20f, -0.66f} : Vec3{0.38f, 1.14f, -0.66f};
         const Paint p{0.75f, 0.78f, 0.76f, Material::Glow};

@@ -75,6 +75,7 @@ struct DrawList {
     float ambient = 0.9f;
     float hurt = 0, dark = 0;  // 0 to 1: red edges, and everything fading out
     float smoke = 0;       // 0 to 1: your head is inside a cloud of it
+    Vec3 eye;              // where it will be seen from, for leaving out what is too small to see
     Pose space;            // everything added is placed relative to this
 
     void clear() {

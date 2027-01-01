@@ -2,6 +2,7 @@
 
 #include "../world/surface.h"
 #include "jeep_spec.h"
+#include "tank_spec.h"
 
 #include <Jolt/Jolt.h>
 
@@ -30,6 +31,7 @@
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Vehicle/VehicleCollisionTester.h>
 #include <Jolt/Physics/Vehicle/VehicleConstraint.h>
+#include <Jolt/Physics/Vehicle/TrackedVehicleController.h>
 #include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 #include <Jolt/RegisterTypes.h>
 
@@ -44,7 +46,7 @@ namespace vern {
 namespace {
 
 namespace layer {
-constexpr JPH::ObjectLayer Static = 0, Moving = 1, Held = 2, Walker = 3, Outline = 4, Vehicle = 5, Ghost = 6, Pocket = 7, Count = 8;
+constexpr JPH::ObjectLayer Static = 0, Moving = 1, Held = 2, Walker = 3, Outline = 4, Vehicle = 5, Ghost = 6, Pocket = 7, Tracks = 8, Count = 9;
 }
 namespace phase {
 constexpr JPH::BroadPhaseLayer Static{0}, Moving{1};
@@ -112,6 +114,18 @@ public:
         return a + b > 0 ? b / (a + b) : 1;
     }
     std::map<BodyId, Bodywork>* cars = nullptr;
+    const std::set<BodyId>* crushable = nullptr;
+    BodyId tank = kNoBody;
+
+    // A moving tank is not stopped by an empty car: see PhysicsWorld::flatten.
+    JPH::ValidateResult OnContactValidate(const JPH::Body& a, const JPH::Body& b, JPH::RVec3Arg, const JPH::CollideShapeResult& touch) override {
+        const BodyId ia = a.GetID().GetIndexAndSequenceNumber(), ib = b.GetID().GetIndexAndSequenceNumber();
+        if (ia != tank && ib != tank) return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+        const JPH::Body& it = ia == tank ? a : b;
+        if (!crushable->count(ia == tank ? ib : ia)) return JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+        if (it.GetLinearVelocity().LengthSq() + it.GetAngularVelocity().LengthSq() > 0.03f) return JPH::ValidateResult::RejectAllContactsForThisBodyPair;
+        return touch.mPenetrationDepth > 0.08f ? JPH::ValidateResult::RejectContact : JPH::ValidateResult::AcceptContact;  // standing on a wreck
+    }
 
     // Bodywork meeting something hard: instead of letting the rigid bodies
     // bounce, switch that contact off and let the metal take the blow.
@@ -166,12 +180,22 @@ public:
     }
 };
 
+// Tracks do not climb onto a car that is about to be flat. flatten() gives the jolt instead.
+class TrackGround final : public JPH::BodyFilter {
+public:
+    const std::set<BodyId>* crushable = nullptr;
+    JPH::BodyID own;
+    bool ShouldCollide(const JPH::BodyID& id) const override { return id != own && !crushable->count(id.GetIndexAndSequenceNumber()); }
+};
+
 struct PhysicsWorld::Impl {
     std::shared_ptr<const Map> map;
     std::map<BodyId, JPH::Ref<JPH::VehicleConstraint>> cars;
     std::map<BodyId, std::array<float, 4>> tyres;
     std::map<BodyId, Bodywork> metal;
-    std::set<BodyId> guns, pocket;
+    std::set<BodyId> guns, pocket, crushable;
+    BodyId tank = kNoBody;
+    TrackGround trackGround;
     float crumpleTime = 0;
     uint32_t crumpleTurn = 0;
     KnockListener knocks;
@@ -218,6 +242,9 @@ PhysicsWorld::PhysicsWorld() {
     w.phases.MapObjectToBroadPhaseLayer(layer::Vehicle, phase::Moving);
     w.phases.MapObjectToBroadPhaseLayer(layer::Ghost, phase::Moving);
     w.phases.MapObjectToBroadPhaseLayer(layer::Pocket, phase::Moving);
+    w.phases.MapObjectToBroadPhaseLayer(layer::Tracks, phase::Moving);  // no body is in this: it is what tracks feel for
+    w.pairs.EnableCollision(layer::Tracks, layer::Static);
+    w.pairs.EnableCollision(layer::Tracks, layer::Vehicle);
     w.pairs.EnableCollision(layer::Pocket, layer::Static);
     w.pairs.EnableCollision(layer::Pocket, layer::Moving);
     w.pairs.EnableCollision(layer::Pocket, layer::Vehicle);
@@ -245,6 +272,7 @@ PhysicsWorld::PhysicsWorld() {
     tuned.mUseBodyPairContactCache = false;
     w.system.SetPhysicsSettings(tuned);
     w.knocks.cars = &w.metal;
+    w.knocks.crushable = &w.crushable;
     w.system.SetContactListener(&w.knocks);
 }
 
@@ -385,8 +413,10 @@ JPH::RefConst<JPH::Shape> PhysicsWorld::Impl::hullShape(const CarModel& model, c
         parts.AddShape(toJolt((h.lo + h.hi) * 0.5f), JPH::Quat::sIdentity(), box, n++);
     }
     if (wheels)
-        for (const Vec3& c : model.wheels)
-            parts.AddShape(toJolt(c), JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), 0.5f * JPH::JPH_PI), new JPH::CylinderShape(0.09f, c.y, 0.02f), n++);
+        for (const Vec3& c : model.wheels) {
+            const float r = model.wheelRadius(metal, c);
+            parts.AddShape(JPH::Vec3(c.x, r, c.z), JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), 0.5f * JPH::JPH_PI), new JPH::CylinderShape(0.09f, r, 0.02f), n++);
+        }
     const JPH::RefConst<JPH::Shape> body = parts.Create().Get();
     // The balance point stays put however the metal bends.
     return JPH::OffsetCenterOfMassShapeSettings(toJolt(model.centre) - body->GetCenterOfMass(), body).Create().Get();
@@ -719,6 +749,183 @@ PhysicsWorld::VehicleState PhysicsWorld::vehicle(BodyId id) const {
     s.gear = drive->GetTransmission().GetCurrentGear();
     s.speed = dot(velocity(id), rotate(pose(id).rotation, {0, 0, -1}));
     return s;
+}
+
+// -------------------------------------------------------------------- tank
+
+BodyId PhysicsWorld::addTank(Pose pose) {
+    using namespace JPH;
+    Impl& w = *impl_;
+    Bodywork work;
+    work.model = &tankModel();
+    work.metal = std::make_unique<SoftBody>(work.model->cage);
+    const RefConst<Shape> shape = Impl::hullShape(*work.model, *work.metal, false);
+
+    BodyCreationSettings s(shape, toJolt(pose.position), toJolt(pose.rotation), EMotionType::Dynamic, layer::Vehicle);
+    s.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
+    s.mMassPropertiesOverride.mMass = tank::kMass;
+    s.mFriction = 0.35f;
+    s.mLinearDamping = 0.03f;
+    s.mAngularDamping = 0.15f;
+    Body* hull = w.bodies().CreateBody(s);
+    w.bodies().AddBody(hull->GetID(), EActivation::Activate);
+
+    VehicleConstraintSettings car;
+    car.mUp = JPH::Vec3(0, 1, 0);
+    car.mForward = JPH::Vec3(0, 0, -1);
+    auto* drive = new TrackedVehicleControllerSettings;
+    for (int side = 0; side < 2; ++side) {
+        VehicleTrackSettings& track = drive->mTracks[side];
+        track.mDrivenWheel = uint(car.mWheels.size()) + uint(tank::kWheels - 1);
+        for (int i = 0; i < tank::kWheels; ++i) {
+            const bool end = i == 0 || i == tank::kWheels - 1;
+            auto* wheel = new WheelSettingsTV;
+            wheel->mPosition = toJolt(tank::wheelTop(side, i));
+            wheel->mWheelForward = JPH::Vec3(0, 0, -1);
+            wheel->mRadius = end ? tank::kEndRadius : tank::kWheelRadius;
+            wheel->mWidth = tank::kTrackWidth;
+            wheel->mSuspensionMinLength = tank::kSpringMin;
+            wheel->mSuspensionMaxLength = end ? tank::kSpringMin : tank::kSpringMax;
+            wheel->mSuspensionSpring = SpringSettings(ESpringMode::FrequencyAndDamping, 1.35f, 0.55f);
+            wheel->mLongitudinalFriction = 3.2f;
+            wheel->mLateralFriction = 1.15f;
+            track.mWheels.push_back(uint(car.mWheels.size()));
+            car.mWheels.push_back(wheel);
+        }
+        track.mInertia = 12.0f;
+        track.mMaxBrakeTorque = 22000.0f;
+        track.mAngularDamping = 0.6f;
+    }
+    drive->mEngine.mMaxTorque = 1500.0f;
+    drive->mEngine.mMinRPM = 600.0f;
+    drive->mEngine.mMaxRPM = 3600.0f;
+    drive->mEngine.mInertia = 0.6f;
+    drive->mTransmission.mGearRatios = {3.0f, 1.9f, 1.25f};
+    drive->mTransmission.mReverseGearRatios = {-3.0f, -2.0f};
+    drive->mTransmission.mSwitchTime = 0.20f;
+    drive->mTransmission.mClutchReleaseTime = 0.20f;
+    drive->mTransmission.mShiftUpRPM = 2900.0f;
+    drive->mTransmission.mShiftDownRPM = 1400.0f;
+    car.mController = drive;
+    JPH::Ref<VehicleConstraint> constraint = new VehicleConstraint(*hull, car);
+    w.trackGround.crushable = &w.crushable;
+    w.trackGround.own = hull->GetID();
+    auto* tester = new VehicleCollisionTesterCastCylinder(layer::Tracks, 0.06f);
+    tester->SetBodyFilter(&w.trackGround);
+    constraint->SetVehicleCollisionTester(tester);
+    VehicleConstraint* self = constraint;
+    constraint->SetCombineFriction([self](uint wheel, float& along, float& across, const Body&, const SubShapeID&) {
+        const Surface surface = surfaceAt(fromJolt(JPH::Vec3(self->GetWheel(wheel)->GetContactPosition())));
+        const float grip = surface == Surface::Grass || surface == Surface::Dirt ? 0.85f : surface == Surface::Water ? 0.65f : 1.0f;
+        along *= grip;
+        across *= grip;
+    });
+    w.system.AddConstraint(constraint);
+    w.system.AddStepListener(constraint);
+    const BodyId id = hull->GetID().GetIndexAndSequenceNumber();
+    w.cars[id] = constraint;
+    w.metal[id] = std::move(work);
+    w.tank = w.knocks.tank = id;
+    return id;
+}
+
+void PhysicsWorld::driveTracks(BodyId id, float left, float right, float brake) {
+    JPH::VehicleConstraint& car = *impl_->cars.at(id);
+    auto* drive = static_cast<JPH::TrackedVehicleController*>(car.GetController());
+    const Vec3 forward = rotate(pose(id).rotation, {0, 0, -1});
+    const float fast = dot(velocity(id), forward);
+    // At speed it only turns as sharply as it can without throwing everyone about.
+    constexpr float kSharpest = 1.05f;  // radians per second
+    if (left * right >= 0 && std::fabs(fast) > 2.5f) {
+        const float least = 1 - kSharpest * 2 * tank::kHalfTrack / std::fabs(fast);
+        float &slow = std::fabs(left) < std::fabs(right) ? left : right;
+        const float quick = std::fabs(left) < std::fabs(right) ? right : left;
+        if (std::fabs(slow) < std::fabs(quick) * least) slow = quick * least;
+    } else if (left * right < 0) {
+        const float ease = clampf((kSharpest - std::fabs(spin(id).y)) / 0.35f, 0, 1);
+        left *= ease;
+        right *= ease;
+    }
+    const float most = std::max(std::fabs(left), std::fabs(right));
+    // The engine pulls one way; the gears of each track decide what becomes of it.
+    const float way = left + right >= 0 ? 1.0f : -1.0f;
+    const auto share = [&](float v) { const float r = most > 0.01f ? v / most * way : 1.0f; return std::fabs(r) < 0.02f ? 0.02f : r; };
+    // No faster than it should go: a governor.
+    const float room = clampf((tank::kTopSpeed - fast * way) / 1.5f, 0, 1);
+    drive->SetDriverInput(most > 0.01f ? way * most * room : 0, share(left), share(right), brake);
+    if (most > 0.01f) impl_->bodies().ActivateBody(JPH::BodyID(id));
+    const float deep = kWaterLevel - pose(id).position.y;
+    if (deep > 0) impl_->bodies().AddForce(JPH::BodyID(id), toJolt(velocity(id) * (-tank::kMass * 0.5f * std::min(deep, 1.0f))), JPH::EActivation::DontActivate);
+}
+
+PhysicsWorld::TrackState PhysicsWorld::tracks(BodyId id) const {
+    const JPH::VehicleConstraint& car = *impl_->cars.at(id);
+    const auto* drive = static_cast<const JPH::TrackedVehicleController*>(car.GetController());
+    TrackState s;
+    for (int side = 0; side < 2; ++side) {
+        s.speed[side] = drive->GetTracks()[side].mAngularVelocity * tank::kEndRadius;
+        for (int i = 0; i < tank::kWheels; ++i) {
+            const JPH::Wheel* wheel = car.GetWheel(JPH::uint(side * tank::kWheels + i));
+            s.spring[side][i] = wheel->GetSuspensionLength();
+            s.down |= wheel->HasContact();
+        }
+    }
+    s.rpm = clampf(drive->GetEngine().GetCurrentRPM() / 3600.0f, 0, 1);
+    return s;
+}
+
+void PhysicsWorld::setCrushable(BodyId car, bool on) {
+    if (on) impl_->crushable.insert(car);
+    else impl_->crushable.erase(car);
+}
+
+float PhysicsWorld::flatten(BodyId car, BodyId tank, float dt) {
+    if (!impl_->crushable.count(car) || length(velocity(tank)) + length(spin(tank)) < 0.15f) return 0;
+    SoftBody& metal = *impl_->metal.at(car).metal;
+    const Pose over = pose(tank), toTank = inverse(over), under = pose(car);
+    const Vec3 between = (toTank * under).position;
+    const float reach = impl_->metal.at(car).model->length * 0.5f + 0.9f;
+    if (std::fabs(between.x) > tank::kHalfWide + reach || std::fabs(between.z) > tank::kHalfLong + reach || std::fabs(between.y) > 2.5f) return 0;
+    const Pose toCar = inverse(under);
+    std::vector<Vec3> moved(metal.cage().nodes.size());
+    float gave = 0;
+    bool inside = false;
+    Vec3 where;
+    for (size_t i = 0; i < moved.size(); ++i) {
+        moved[i] = metal.moved(i);
+        Vec3 p = (toTank * under * Pose{metal.node(i), {}}).position;
+        const float ahead = tank::kHalfLong + 0.10f - std::fabs(p.z);  // from either end inward
+        if (std::fabs(p.x) > tank::kHalfWide || ahead < 0 || p.y < 0) continue;
+        // The tracks come down at a slant in front. Between them, the belly.
+        const float low = std::fabs(p.x) > tank::kHalfTrack - tank::kTrackWidth * 0.5f - 0.05f ? 0.20f : 0.36f;
+        const float most = mixf(1.05f, low, clampf(ahead / 0.85f, 0, 1));
+        inside = true;
+        if (p.y <= most) continue;
+        const float down = std::min(p.y - most, 9.0f * dt);
+        p.y -= down;
+        p.x = std::copysign(std::min(std::fabs(p.x) + 0.10f * down, std::max(std::fabs(p.x), tank::kHalfWide - 0.02f)), p.x);  // squeezed out sideways
+        const Vec3 now = (toCar * over * Pose{p, {}}).position;
+        const Vec3 was = moved[i];
+        moved[i] = now - metal.cage().nodes[i].rest;
+        if (const float far = length(moved[i]); far > 1.12f) moved[i] = moved[i] * (1.12f / far);
+        const float really = length(moved[i] - was);  // nothing, once it cannot go any further
+        if (really < 0.003f) { moved[i] = was; continue; }
+        gave += really;
+        where = where + p * really;
+    }
+    if (inside) {  // pinned to the ground
+        const float hold = std::exp(-7.0f * dt);
+        setVelocity(car, velocity(car) * hold, spin(car) * hold);
+    }
+    if (gave > 0.02f) {
+        setMetal(car, moved);
+        // It lifts that end of the tank a little, and takes some of its speed.
+        const Vec3 v = velocity(tank);
+        where = where * (1 / gave);
+        where.x *= 0.25f;  // or it would be thrown off its course
+        push(tank, (over * Pose{where, {}}).position, Vec3{-v.x * 9.0f, 120.0f, -v.z * 9.0f} * std::min(gave, 6.0f));
+    }
+    return gave;
 }
 
 BodyId PhysicsWorld::addOutline(Vec3 feet, float height) {
