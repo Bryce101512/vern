@@ -6,7 +6,7 @@
 namespace vern {
 namespace {
 constexpr Vec3 kWind{0.9f, 0, 0.45f};
-constexpr size_t kMostPuffs = 260, kMostBits = 60;
+constexpr size_t kMostPuffs = 260, kMostBits = 90;
 }
 
 void Effects::add(const Particle& p) {
@@ -82,6 +82,22 @@ void Effects::crash(Vec3 at, float strength, const PhysicsWorld& physics) {
         bits_.push_back({at, scatter(3.0f) + Vec3{0, range(1, 4) * (0.5f + strength), 0}, {s, s * 0.25f, s * range(0.4f, 1.6f)},
                          normalize(scatter(1) + Vec3{0, 0.01f, 0}), 0, range(-14, 14), ground, 0, range(9, 15), paint});
     }
+}
+
+void Effects::shatter(Vec3 at, int pieces, const PhysicsWorld& physics) {
+    const float ground = at.y + 0.3f - physics.raycast(at + Vec3{0, 0.3f, 0}, {0, -1, 0}, 6.0f, true) + 0.006f;
+    for (int i = 0; i < pieces; ++i) {
+        if (bits_.size() >= kMostBits) bits_.erase(bits_.begin());
+        const float s = range(0.006f, 0.020f);
+        bits_.push_back({at + scatter(0.35f), scatter(2.0f) + Vec3{0, range(0, 1.5f), 0}, {s, s * 0.2f, s * range(0.6f, 1.3f)}, normalize(scatter(1) + Vec3{0, 0.01f, 0}), 0,
+                         range(-16, 16), ground, 0, range(8, 14), {0.42f, 0.50f, 0.50f, Material::Metal}});
+    }
+}
+
+void Effects::loosePart(Vec3 at, Quat turn, Vec3 half, Paint paint, const PhysicsWorld& physics) {
+    const float ground = at.y + 0.3f - physics.raycast(at + Vec3{0, 0.3f, 0}, {0, -1, 0}, 6.0f, true) + half.y;
+    const float yaw = yawOf(turn);
+    bits_.push_back({at, scatter(1.2f) + Vec3{0, 1.6f, 0}, half, {0, 1, 0}, yaw, range(-3, 3), ground, 0, 25, paint});
 }
 
 void Effects::wheel(Vec3 ground, Vec3 velocity, Surface surface, float slip, float dt) {

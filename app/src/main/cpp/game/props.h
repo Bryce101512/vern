@@ -9,7 +9,8 @@
 
 namespace vern {
 
-enum class PropKind : uint8_t { Crate, AmmoBox, Can, Ball, Bottle, Jeep, Wrench };
+enum class PropKind : uint8_t { Crate, AmmoBox, Can, Ball, Bottle, Jeep, Wrench, Sedan };
+inline bool isCar(PropKind k) { return k == PropKind::Jeep || k == PropKind::Sedan; }
 
 struct PropSpec {
     PropKind kind;

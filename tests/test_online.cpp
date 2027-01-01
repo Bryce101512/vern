@@ -90,11 +90,17 @@ struct World {
         for (Person& p : people) {
             Bytes m;
             ClientState s;
-            while (p.id >= 0 && p.link.up.take(&m, now)) { EXPECT(decode(m, &s)); server.receive(p.id, s, now); }
+            while (p.id >= 0 && p.link.up.take(&m, now)) {
+                CarShape bent;
+                if (decode(m, &bent)) { EXPECT(server.receiveShape(p.id, bent, now)); continue; }
+                EXPECT(decode(m, &s));
+                server.receive(p.id, s, now);
+            }
         }
         while (serverStep + 1.0 / 60 <= now) { serverStep += 1.0 / 60; server.step(1.0f / 60, now); }
         if (now >= snapshotAt) {
             snapshotAt += 1.0 / 30;
+            for (Person& p : people) if (p.id >= 0) for (const CarShape& c : server.shapesFor(p.id)) p.link.down.put(encode(c), now, lag());
             for (Person& p : people) if (p.id >= 0) p.link.down.put(encode(server.snapshotFor(p.id, now, std::exchange(p.fresh, false))), now, lag());
         }
         for (Person& p : people) p.game.update(p.in, kDt);
@@ -473,8 +479,9 @@ static void sharedDamage() {
     physics.teleport(jeep, {{2, 0.03f, -6}, yawRotation(1.5708f)});
     physics.setVelocity(jeep, {-12, 0, 0}, {});
     w.run(2);
-    const auto total = [&](int who) { float sum = 0; for (const Dent& d : w.people[who].game.jeepLook().dents) sum += length(d.push); return sum; };
-    std::printf("  after a crash: driver sees %.2f m of dents, the other player %.2f m; crash heard %d times\n", total(0), total(1), w.people[1].link.heard[int(WorldSoundKind::Crash)]);
+    const auto metal = [&](int who, size_t car) -> const SoftBody& { return w.people[who].game.physics().metal(w.people[who].game.propBody(car)); };
+    const auto total = [&](int who) { float worst = 0; for (size_t n = 0; n < metal(who, kJeep).cage().nodes.size(); ++n) worst = std::max(worst, length(metal(who, kJeep).moved(n))); return worst; };
+    std::printf("  after a crash: driver sees %.2f m crushed, the other player %.2f m; crash heard %d times\n", total(0), total(1), w.people[1].link.heard[int(WorldSoundKind::Crash)]);
     EXPECT(total(0) > 0.1f && std::fabs(total(0) - total(1)) < 0.03f);
     EXPECT(w.people[1].link.heard[int(WorldSoundKind::Crash)] >= 1);
     w.people[0].in.hands[0].trigger = 1; w.run(1); w.people[0].in.hands[0].trigger = 0;
@@ -506,13 +513,58 @@ static void sharedDamage() {
     std::printf("  after mending: %.2f and %.2f m\n", total(0), total(1));
     EXPECT(total(0) == 0 && total(1) == 0);
 }
+// Driving into a parked car crushes both, and everyone sees the same two wrecks,
+// including somebody who was away at the time.
+static void sharedCrash() {
+    World w;
+    w.walkTo(0, -0.4f, -5.0f); w.walkTo(0, -1.35f, -7.0f); w.walkTo(0, -1.35f, -9.7f);
+    w.getIn(0, Seat::Driver);
+    w.run(0.3f);
+    EXPECT(w.seat(0) == int(Seat::Driver));
+    constexpr size_t kParked = 20;  // on the left, facing us
+    auto& physics = const_cast<PhysicsWorld&>(w.people[0].game.physics());
+    const Vec3 stood = w.prop(1, kParked);
+    physics.teleport(w.people[0].game.propBody(kJeep), {stood + Vec3{0.3f, 0.02f, -14}, yawRotation(3.1416f)});
+    physics.setVelocity(w.people[0].game.propBody(kJeep), {0, 0, 14}, {});
+    w.run(0.4f);
+    EXPECT(w.people[0].game.online().isOurs(kParked));  // taken before it is hit
+    w.run(3);
+    const auto metal = [&](int who, size_t car) -> const SoftBody& { return w.people[who].game.physics().metal(w.people[who].game.propBody(car)); };
+    const auto apart = [&](size_t car, float* worst) {
+        float most = 0;
+        *worst = 0;
+        for (size_t n = 0; n < metal(0, car).cage().nodes.size(); ++n) {
+            most = std::max(most, length(metal(0, car).moved(n) - metal(1, car).moved(n)));
+            *worst = std::max(*worst, length(metal(0, car).moved(n)));
+        }
+        return most;
+    };
+    float jeepWorst, parkedWorst;
+    const float jeepApart = apart(kJeep, &jeepWorst), parkedApart = apart(kParked, &parkedWorst);
+    std::printf("  jeep %.2f m, parked car %.2f m, shoved %.1f m; the two players differ by %.3f and %.3f m, in place by %.2f m\n", jeepWorst, parkedWorst,
+                length(w.prop(1, kParked) - stood), jeepApart, parkedApart, w.disagreement(kParked));
+    EXPECT(jeepWorst > 0.1f && parkedWorst > 0.1f && jeepApart < 0.02f && parkedApart < 0.02f && w.disagreement(kParked) < 0.15f);
+    w.people[0].in.hands[0].trigger = 1; w.run(3);
+    w.disconnect(1); w.run(1); w.connect(1); w.run(1.5f);
+    EXPECT(apart(kJeep, &jeepWorst) < 0.02f && apart(kParked, &parkedWorst) < 0.02f && jeepWorst > 0.1f && parkedWorst > 0.1f);
+    EXPECT(!w.people[0].game.online().isOurs(kParked) && w.disagreement(kParked) < 0.1f);  // and let go again
+    // Nobody may bend a car from afar, or with rubbish.
+    CarShape lie;
+    lie.prop = uint8_t(kParked);
+    EXPECT(!w.server.receiveShape(w.people[1].id, lie, w.now));
+    lie.prop = 2;
+    EXPECT(!w.server.receiveShape(w.people[0].id, lie, w.now));
+    lie.prop = kJeep;
+    lie.moved.resize(7);
+    EXPECT(!w.server.receiveShape(w.people[0].id, lie, w.now));
+}
 
 int main() {
     struct { const char* name; void (*run)(); } tests[] = {
         {"websocket", webSocket}, {"see each other", seeEachOther}, {"smooth movement", smoothMotion}, {"throw", throwToFriend},
         {"catch", catchBall}, {"grab the same thing, hand it over", fightOverCan}, {"walk into crates", knockOver},
         {"dropout and return", dropout}, {"sounds travel", soundsTravel}, {"bad network", badNetwork}, {"cheating and garbage", cheating},
-        {"ride together", rideTogether}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}};
+        {"ride together", rideTogether}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

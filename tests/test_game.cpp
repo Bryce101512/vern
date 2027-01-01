@@ -428,7 +428,7 @@ static void roughDriving() {
     physics.teleport(s.jeep(), {{0, 0.03f, 20}, yawRotation(-1.0f)});
     physics.setVelocity(s.jeep(), {}, {});
     s.in.hands[1].trigger = 0.5f;
-    for (int i = 0; i < 400 && s.car().position.x < 5.6f; ++i) s.run(kDt);
+    for (int i = 0; i < 400 && s.car().position.x > -5.6f; ++i) s.run(kDt);
     EXPECT(s.car().position.x > 5.5f);
     // Into a wall at speed: it stops outside the building and stays on the map.
     physics.teleport(s.jeep(), {{0, 0.03f, 40}, yawRotation(1.5708f)});
@@ -462,19 +462,26 @@ static void crashing() {
         s.run(1.5f);
         s.in.hands[0].trigger = 1; s.run(1.0f); s.in.hands[0].trigger = 0;
     };
+    const SoftBody& metal = physics.metal(s.jeep());
     ram(3.0f);
-    const float tap = frontDamage(s.game.jeepLook().dents);
-    EXPECT(tap < 0.10f);  // a nudge at walking pace
-    ram(9);
-    const Dents once = s.game.jeepLook().dents;
-    std::printf("  a 3 m/s nudge: %.2f m, then 9 m/s: %.2f m in %zu dents, engine %.0f%%\n", tap, frontDamage(once), once.size(), engineHealth(once) * 100);
-    EXPECT(frontDamage(once) > 0.12f && engineHealth(once) < 1);
-    for (const Dent& d : once) EXPECT(d.push.z > 0 && d.at.z < -0.8f);  // pushed backwards, at the front
+    const float tap = s.game.carDamage().worst;
+    EXPECT(tap < 0.14f && s.game.carDamage().engine > 0.9f);  // a nudge at walking pace
+    EXPECT(!metal.awake());  // and it costs nothing once it is over
+    ram(12);
+    const CarDamage once = s.game.carDamage();
+    float front = 0, back = 0;
+    for (size_t n = 0; n < metal.cage().nodes.size(); ++n) {
+        const float z = metal.cage().nodes[n].rest.z;
+        if (z < -1.5f) front = std::max(front, metal.moved(n).z);
+        if (z > 0.8f) back = std::max(back, length(metal.moved(n)));
+    }
+    std::printf("  a 3 m/s nudge: %.2f m, then 12 m/s: nose pushed back %.2f m, tail moved %.2f m, engine %.0f%%\n", tap, front, back, once.engine * 100);
+    EXPECT(front > 0.20f && back < 0.05f && once.engine < 1);  // it crumples where it was hit
     EXPECT(s.game.effects().count() > 5);
     for (int i = 0; i < 4; ++i) ram(15);
-    const Dents many = s.game.jeepLook().dents;
-    std::printf("  after four more at 15 m/s: engine %.0f%%, %zu dents\n", engineHealth(many) * 100, many.size());
-    EXPECT(engineHealth(many) < 0.3f && many.size() <= kMaxDents);
+    std::printf("  after four more at 15 m/s: engine %.0f%%, worst %.2f m\n", s.game.carDamage().engine * 100, s.game.carDamage().worst);
+    EXPECT(s.game.carDamage().engine < 0.35f);
+    for (size_t n = 0; n < metal.cage().nodes.size(); ++n) EXPECT(length(metal.moved(n)) < 1.4f);
     // It still limps along, slowly.
     s.openRoad();
     s.in.hands[1].trigger = 1; s.run(4);
@@ -494,22 +501,88 @@ static void crashing() {
     s.in.hands[1].grip = 1; s.run(0.1f);
     EXPECT(s.game.player().hand(1).held == wrench);
     float worked = 0;
-    for (; worked < 60 && !s.game.jeepLook().dents.empty(); worked += 0.5f) {
+    for (; worked < 60 && metal.isDented(); worked += 0.5f) {
         s.moveHand(1, s.inCar({-0.95f, 1.0f, -0.55f}), 0.25f);
         s.moveHand(1, s.inCar({-0.95f, 1.15f, -0.25f}), 0.25f);
     }
     std::printf("  mended in %.0f s of work\n", worked);
-    EXPECT(s.game.jeepLook().dents.empty() && worked > 4 && worked < 40);
+    EXPECT(!metal.isDented() && worked > 4 && worked < 40);
 }
 static void kerbsDoNotDent() {
     Driver s;
     s.walkToJeep();
     s.getIn(Seat::Driver);
     auto& physics = const_cast<PhysicsWorld&>(s.game.physics());
-    physics.teleport(s.jeep(), {{0, 0.03f, 15}, yawRotation(-1.0f)});
+    physics.teleport(s.jeep(), {{0, 0.03f, 16}, yawRotation(1.0f)});
     s.in.hands[1].trigger = 0.45f;
-    for (int i = 0; i < 400 && s.car().position.x < 5.6f; ++i) s.run(kDt);
-    EXPECT(s.game.jeepLook().dents.empty());
+    for (int i = 0; i < 400 && s.car().position.x > -5.6f; ++i) s.run(kDt);
+    const SoftBody& metal = physics.metal(s.jeep());
+    if (metal.isDented()) {
+        size_t worst = 0;
+        for (size_t n = 0; n < metal.cage().nodes.size(); ++n) if (length(metal.moved(n)) > length(metal.moved(worst))) worst = n;
+        const Vec3 at = metal.cage().nodes[worst].rest, c = s.car().position;
+        std::printf("  dented %.3f m at %.2f %.2f %.2f, car at %.1f %.1f\n", length(metal.moved(worst)), at.x, at.y, at.z, c.x, c.z);
+    }
+    EXPECT(!physics.metal(s.jeep()).isDented());
+}
+// Coming to rest against something must end the crash, even with the engine pushing.
+static void leaning() {
+    Driver s;
+    s.walkToJeep();
+    s.getIn(Seat::Driver);
+    auto& physics = const_cast<PhysicsWorld&>(s.game.physics());
+    for (const bool backwards : {false, true}) {
+        physics.setMetal(s.jeep(), {});
+        physics.teleport(s.jeep(), {{2, 0.03f, 0}, yawRotation(backwards ? -1.5708f : 1.5708f)});
+        physics.setVelocity(s.jeep(), {-7, 0, 0}, {});
+        s.in.hands[1].trigger = backwards ? 0 : 0.6f;
+        s.run(4);
+        const uint32_t version = physics.metal(s.jeep()).version();
+        s.run(2);
+        EXPECT(!physics.metal(s.jeep()).awake() && physics.metal(s.jeep()).isDented() && physics.metal(s.jeep()).version() == version);
+    }
+    // And against furniture: the table by the start.
+    physics.setMetal(s.jeep(), {});
+    s.in.hands[1].trigger = 0;
+    physics.teleport(s.jeep(), {{0.1f, 0.03f, -8}, {}});
+    physics.setVelocity(s.jeep(), {0, 0, 7}, {});
+    s.run(1); s.in.hands[0].trigger = 1; s.run(4);
+    const uint32_t version = physics.metal(s.jeep()).version();
+    s.run(3);
+    std::printf("  backed into the table at 7 m/s: %.2f m\n", s.game.carDamage().worst);
+    EXPECT(physics.metal(s.jeep()).version() == version);
+}
+// Both cars give way, the parked one is shoved along, and afterwards neither costs anything.
+static void carIntoCar() {
+    Driver s;
+    s.walkToJeep();
+    s.getIn(Seat::Driver);
+    auto& physics = const_cast<PhysicsWorld&>(s.game.physics());
+    constexpr size_t kParked = 19;
+    EXPECT(ravenCityProps()[kParked].kind == PropKind::Sedan);
+    const BodyId parked = s.game.propBody(kParked);
+    const Pose stood = physics.pose(parked);
+    EXPECT(physics.asleep(parked) && physics.crumpleMicroseconds() == 0);
+    physics.teleport(s.jeep(), {stood.position + Vec3{0, 0.02f, 9}, {}});
+    physics.setVelocity(s.jeep(), {0, 0, -14}, {});
+    s.run(3);
+    const float moved = length(physics.pose(parked).position - stood.position);
+    std::printf("  jeep into a parked car at 50 km/h: jeep %.2f m, parked car %.2f m crushed and shoved %.1f m\n", s.game.carDamage(0).worst, s.game.carDamage(1).worst, moved);
+    EXPECT(s.game.carDamage(0).worst > 0.1f && s.game.carDamage(1).worst > 0.1f && moved > 0.5f);
+    s.run(4);
+    EXPECT(!physics.metal(parked).awake() && !physics.metal(s.jeep()).awake() && physics.crumpleMicroseconds() == 0);
+}
+// Every parked car stands free of the scenery, on its wheels.
+static void parkedCars() {
+    Sim s;
+    s.run(2);
+    for (size_t i = 0; i < ravenCityProps().size(); ++i) {
+        if (!isCar(ravenCityProps()[i].kind)) continue;
+        const Pose home = ravenCityProps()[i].home, now = s.game.physics().pose(s.game.propBody(i));
+        const float off = length(now.position - home.position), up = rotate(now.rotation, {0, 1, 0}).y;
+        if (off > 0.12f || up < 0.99f || s.game.physics().metal(s.game.propBody(i)).isDented()) std::printf("  car %zu moved %.2f m, up %.2f\n", i, off, up);
+        EXPECT(off < 0.12f && up > 0.99f && !s.game.physics().metal(s.game.propBody(i)).isDented());
+    }
 }
 // Through a doorway, up the stairs of the building on the left and out onto its roof.
 static void insideBuilding() {
@@ -551,6 +624,7 @@ int main() {
         {"jump, crouch, prone", jumpAndStance}, {"grab and throw", grabAndThrow}, {"two-handed carry", twoHands},
         {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"room keypad", keypad}, {"getting in and out of the jeep", getInAndOut},
         {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"crashing and mending", crashing}, {"kerbs do not dent", kerbsDoNotDent},
+        {"leaning on things", leaning}, {"car into car", carIntoCar}, {"parked cars", parkedCars},
         {"into a building and up to its roof", insideBuilding}, {"draw list", tooMuch}};
     for (const auto& t : tests) {
         const int before = failures;

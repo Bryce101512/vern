@@ -20,6 +20,8 @@ public:
     void exhaust(Vec3 at, Vec3 velocity, float load, float dt);
     void engineSmoke(Vec3 at, Vec3 velocity, float health, float dt);
     void sparks(Vec3 at, Vec3 direction, int count);
+    void shatter(Vec3 at, int pieces, const PhysicsWorld& physics);  // glass
+    void loosePart(Vec3 at, Quat turn, Vec3 half, Paint paint, const PhysicsWorld& physics);
     size_t count() const { return puffs_.size() + bits_.size(); }
 
 private:

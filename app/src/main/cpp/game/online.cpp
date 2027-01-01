@@ -22,6 +22,8 @@ void Online::start(Link* link, PhysicsWorld* physics, std::vector<BodyId> props)
         Prop p;
         p.body = body;
         p.shown = physics->pose(body);
+        p.car = isCar(ravenCityProps()[props_.size()].kind);
+        if (p.car) { physics->setCrumple(body, true); p.sentShape = physics->metal(body).version(); }
         props_.push_back(p);
     }
 }
@@ -36,8 +38,9 @@ const PropNet* Online::newest(size_t index) const {
 void Online::take(Prop& p, Claim claim) {
     if (!p.ours || p.letGo) {
         p.claimedAt = sequence_ + 1;
-        const bool held = claim == Claim::Hold && &p != &props_[kJeep];  // driving is not carrying
+        const bool held = claim == Claim::Hold && !p.car;  // driving is not carrying
         physics_->setMotion(p.body, held, !held);
+        if (p.car) { physics_->setCrumple(p.body, true); p.sentShape = physics_->metal(p.body).version(); }
     }
     p.ours = true;
     p.letGo = false;
@@ -46,6 +49,10 @@ void Online::take(Prop& p, Claim claim) {
 }
 
 void Online::giveUp(Prop& p) {
+    if (p.car) {
+        if (p.letGo && joined_) sendShapes(0, &p);  // the last of it
+        physics_->setCrumple(p.body, false);       // whoever runs it bends it
+    }
     p.ours = false;
     p.letGo = false;
     p.claim = Claim::None;
@@ -69,6 +76,7 @@ void Online::joinedServer(const Welcome& welcome, const Player& player) {
     history_.clear();
     times_.clear();
     early_.clear();
+    shapes_.clear();
     outbox_.clear();
     sequence_ = 0;
     sentSeat_ = 0;
@@ -77,6 +85,7 @@ void Online::joinedServer(const Welcome& welcome, const Player& player) {
     others_.clear();
     for (Prop& p : props_) {
         giveUp(p);
+        if (p.car && physics_->metal(p.body).isDented()) physics_->setMetal(p.body, {});  // the server will say which are bent
         for (int h = 0; h < 2; ++h) if (player.hand(h).held == p.body) take(p, Claim::Hold);
     }
 }
@@ -90,6 +99,7 @@ void Online::leftServer() {
     others_.clear();
     for (Prop& p : props_) {  // carry on alone with everything where it was
         if (!p.ours || p.letGo) physics_->setMotion(p.body, false, true);
+        if (p.car) physics_->setCrumple(p.body, true);
         p.ours = true;
         p.letGo = false;
         p.offset = {};
@@ -146,6 +156,11 @@ void Online::begin(float dt, Player& player) {
             speech_.push_back(std::move(voice));
             continue;
         }
+        CarShape shape;
+        if (joined_ && decode(message, &shape)) {
+            shapes_.push_back({clock_ + kDelay, std::move(shape)});
+            continue;
+        }
         Snapshot s;
         if (!joined_ || !decode(message, &s) || !fillIn(&s)) continue;
         const double time = s.timeMs * 0.001;
@@ -167,6 +182,15 @@ void Online::begin(float dt, Player& player) {
         due_.push_back(early_.front().second);
         early_.pop_front();
     }
+    while (!shapes_.empty() && shapes_.front().first <= clock_) {
+        const CarShape s = std::move(shapes_.front().second);
+        shapes_.pop_front();
+        if (s.prop >= props_.size() || !props_[s.prop].car) continue;
+        Prop& p = props_[s.prop];
+        if (p.ours && !p.letGo) continue;  // ours is newer
+        if (!s.moved.empty() && s.moved.size() != physics_->metal(p.body).cage().nodes.size()) continue;
+        physics_->setMetal(p.body, s.moved);
+    }
     sample(shown, &before_, &after_, &between_, &beyond_);
     for (size_t i = 0; i < props_.size(); ++i) {
         Prop& p = props_[i];
@@ -179,7 +203,7 @@ void Online::begin(float dt, Player& player) {
         p.offset = p.offset * (1.0f - easing(9.0f, dt));
         target.position = target.position + p.offset;
         p.shown = target;
-        if (i == kJeep) {
+        if (p.car) {
             physics_->setMotion(p.body, false, false);
             physics_->placeMoving(p.body, target, n->velocity, n->spin);
             continue;
@@ -288,6 +312,25 @@ void Online::updateOthers(float dt) {
 
 // ----------------------------------------------------------------- sending
 
+// A car we are wrecking: tell the others its shape, a few times a second while it
+// bends and once more when it has settled.
+void Online::sendShapes(float dt, Prop* only) {
+    for (size_t i = 0; i < props_.size(); ++i) {
+        Prop& p = props_[i];
+        if (!p.car || !p.ours || (only && only != &p)) continue;
+        p.sinceShape += only ? 1 : dt;
+        const SoftBody& metal = physics_->metal(p.body);
+        if (metal.version() == p.sentShape || (metal.awake() && p.sinceShape < 0.12f)) continue;
+        p.sentShape = metal.version();
+        p.sinceShape = 0;
+        CarShape s;
+        s.prop = uint8_t(i);
+        if (metal.isDented()) for (size_t n = 0; n < metal.cage().nodes.size(); ++n) s.moved.push_back(metal.moved(n));
+        link_->send(encode(s));
+    }
+}
+
+
 void Online::finish(float dt, const Player& player) {
     if (!joined_ || history_.empty()) return;
     for (auto& o : others_) if (o->state.seat) o->space = propPose(kJeep);  // it may just have moved
@@ -305,13 +348,27 @@ void Online::finish(float dt, const Player& player) {
     if (length(player.velocity()) > 0.2f)
     for (BodyId body : physics_->walkerTouches())
         for (size_t i = 0; i < props_.size(); ++i)
-            if (props_[i].body == body && free(i)) take(props_[i], Claim::Touch);
+            if (props_[i].body == body && !props_[i].car && free(i)) take(props_[i], Claim::Touch);
+    // A car about to be hit has to be ours before it happens, or it could not crumple.
+    const auto inTheWay = [&](size_t i) {
+        for (size_t k = 0; k < props_.size(); ++k) {
+            if (k == i || !props_[k].car || !props_[k].ours || props_[k].letGo) continue;
+            const Vec3 v = physics_->velocity(props_[k].body), d = physics_->pose(props_[i].body).position - physics_->pose(props_[k].body).position;
+            const float speed = length(v);
+            if (speed > 1.5f && length(d) < 4.5f + speed * 0.35f && dot(d, v) > 0) return true;
+        }
+        return false;
+    };
+    for (size_t i = 0; i < props_.size(); ++i)
+        if (props_[i].car && free(i) && inTheWay(i)) take(props_[i], Claim::Touch);
     for (size_t k = 0; k < props_.size(); ++k) {
         if (!props_[k].ours || props_[k].letGo || physics_->asleep(props_[k].body)) continue;
         for (size_t i = 0; i < props_.size(); ++i)
             if (i != k && free(i) && physics_->touching(props_[k].body, props_[i].body) &&
                 length(physics_->velocity(props_[i].body)) > 0.05f) take(props_[i], Claim::Touch);
     }
+
+    sendShapes(dt);
 
     sinceSent_ += dt;
     if (sinceSent_ < kSendInterval) return;
@@ -326,6 +383,7 @@ void Online::finish(float dt, const Player& player) {
     sentSeat_ = s.me.seat;
     s.jeep = ourJeep_;
     s.repair = std::min(repair_, 1.0f);
+    s.repairing = repairing_;
     repair_ = 0;
     s.me.head = local * player.head();
     s.me.feet = player.seat() ? Vec3{} : player.feet();
@@ -341,7 +399,7 @@ void Online::finish(float dt, const Player& player) {
         PropNet n;
         n.id = uint8_t(i);
         n.pose = physics_->pose(p.body);
-        if (p.claim == Claim::Touch && !p.letGo && (physics_->asleep(p.body) || propIsLost(n.pose.position))) {
+        if (p.claim == Claim::Touch && !p.letGo && ((physics_->asleep(p.body) && !(p.car && inTheWay(i))) || propIsLost(n.pose.position))) {
             p.letGo = true;  // at rest: hand it back
             p.claimedAt = s.sequence;
         }

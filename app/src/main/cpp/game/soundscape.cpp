@@ -25,6 +25,7 @@ Recipe recipeFor(WorldSoundKind kind) {
         case WorldSoundKind::HitBall: return {Sound::HitBall, 1.2f, 0.06f};
         case WorldSoundKind::Crash: return {Sound::Crash, 2.6f, 0.08f};
         case WorldSoundKind::Repair: return {Sound::Repair, 0.9f, 0.09f};
+        case WorldSoundKind::Glass: return {Sound::Glass, 1.6f, 0.10f};
         case WorldSoundKind::Door: return {Sound::Door, 0.9f, 0.05f};
     }
     return {Sound::Grab, 0.5f, 0.1f};

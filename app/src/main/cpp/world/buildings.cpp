@@ -1,5 +1,9 @@
 #include "buildings.h"
 
+#include <map>
+
+#include "../physics/car_model.h"
+
 namespace vern {
 namespace {
 
@@ -377,29 +381,46 @@ void addTable(Builder& b, Vec3 lo, Vec3 hi) {
 
 void addParkedCar(Builder& b, float x, float z, bool alongX, Color paint) {
     const Anchor whole(b, {x, 0, z});
-    const auto part = [&](float a0, float a1, float y0, float y1, float w, Color c, Material m, bool solid) {
-        const Vec3 half = alongX ? Vec3{0, 0, w} : Vec3{w, 0, 0};
-        const Vec3 p = alongX ? Vec3{x + a0, y0, z} : Vec3{x, y0, z + a0}, q = alongX ? Vec3{x + a1, y1, z} : Vec3{x, y1, z + a1};
-        b.box(p - half, q + half, c, m, c, m, 1.0f, true, solid);
-    };
-    const Color glass{0.03f, 0.035f, 0.04f};
-    b.detail = Detail::Far;
-    part(-2.1f, 2.1f, 0.3f, 0.85f, 0.86f, paint, Material::Metal, false);
-    part(-1.1f, 0.9f, 0.85f, 1.42f, 0.72f, glass, Material::Metal, false);
+    static const CarModel model = simpleSedan();
+    const Color glass{0.03f, 0.035f, 0.04f}, black{0.025f, 0.025f, 0.027f};
+    const Quat turn = yawRotation(alongX ? 1.5708f : 0);
     b.detail = Detail::Near;
-    part(-2.10f, 2.10f, 0.28f, 0.78f, 0.86f, paint, Material::Metal, true);
-    part(-2.00f, 2.00f, 0.78f, 0.88f, 0.80f, paint, Material::Metal, true);
-    part(-1.25f, 1.00f, 0.88f, 1.38f, 0.72f, glass, Material::Metal, true);
-    part(-1.05f, 0.75f, 1.38f, 1.45f, 0.66f, paint, Material::Metal, true);
-    part(-2.16f, -2.10f, 0.35f, 0.52f, 0.80f, kFrame, Material::Plain, false);
-    part(2.10f, 2.16f, 0.35f, 0.52f, 0.80f, kFrame, Material::Plain, false);
-    for (float along : {-1.3f, 1.3f})
-        for (float side : {-1.0f, 1.0f}) {
-            const Vec3 c = alongX ? Vec3{x + along, 0.32f, z + side * 0.78f} : Vec3{x + side * 0.78f, 0.32f, z + along};
-            const Vec3 axle = (alongX ? Vec3{0, 0, side} : Vec3{side, 0, 0}) * 0.11f;
-            b.cylinder(c - axle, c + axle, 0.32f, 0.32f, 12, {0.025f, 0.025f, 0.027f}, Material::Plain);
-            b.cylinder(c + axle, c + axle * 1.1f, 0.18f, 0.17f, 8, {0.30f, 0.31f, 0.32f}, Material::Metal);
-        }
+    std::vector<Vec3> normals(model.skin.size());
+    for (size_t i = 0; i < model.triangles.size(); i += 3) {
+        const uint16_t* t = &model.triangles[i];
+        const Vec3 n = cross(model.skin[t[1]] - model.skin[t[0]], model.skin[t[2]] - model.skin[t[0]]);
+        for (int k = 0; k < 3; ++k) normals[t[k]] = normals[t[k]] + n;
+    }
+    for (size_t p = 0; p < kCarParts; ++p) {
+        const CarPart part = CarPart(p);
+        const Color c = part >= CarPart::GlassFront ? glass : part == CarPart::Body ? paint : part == CarPart::HeadlightLeft || part == CarPart::HeadlightRight || part == CarPart::Steel ? Color{0.5f, 0.5f, 0.47f}
+                        : part == CarPart::TailLights ? Color{0.30f, 0.02f, 0.02f} : black;
+        const Material m = part >= CarPart::GlassFront ? Material::Metal : Material::Plain;
+        std::map<uint16_t, uint32_t> placed;
+        const auto corner = [&](uint16_t i) {
+            const auto found = placed.find(i);
+            if (found != placed.end()) return found->second;
+            return placed[i] = b.vertex(Vec3{x, 0, z} + rotate(turn, model.skin[i]), rotate(turn, normalize(normals[i])), c, m);
+        };
+        for (uint32_t i = model.parts[p].first; i < model.parts[p].first + model.parts[p].count; i += 3)
+            b.triangle(corner(model.triangles[i]), corner(model.triangles[i + 1]), corner(model.triangles[i + 2]));
+    }
+    for (const Vec3& w : model.wheels) {
+        const Vec3 c = Vec3{x, 0, z} + rotate(turn, w), axle = rotate(turn, {std::copysign(0.10f, w.x), 0, 0});
+        b.cylinder(c - axle, c + axle, 0.32f, 0.32f, 12, black, Material::Plain);
+        b.cylinder(c + axle, c + axle * 1.1f, 0.18f, 0.17f, 8, {0.30f, 0.31f, 0.32f}, Material::Metal);
+    }
+    const auto part = [&](float a0, float a1, float y0, float y1, float w, Color c, Material m, bool seen) {
+        const Vec3 half = alongX ? Vec3{0, 0, w} : Vec3{w, 0, 0};
+        const Vec3 p = (alongX ? Vec3{x + a0, y0, z} : Vec3{x, y0, z + a0}) - half, q = (alongX ? Vec3{x + a1, y1, z} : Vec3{x, y1, z + a1}) + half;
+        if (seen) b.box(p, q, c, m, 20.0f, false, false);
+        else { b.solid(p, q); b.occluder(p, q, false); }
+    };
+    part(-2.15f, 2.15f, 0.25f, 0.86f, 0.84f, paint, Material::Plain, false);
+    part(-0.60f, 1.10f, 0.86f, 1.38f, 0.60f, paint, Material::Plain, false);
+    b.detail = Detail::Far;
+    part(-2.1f, 2.1f, 0.3f, 0.85f, 0.84f, paint, Material::Plain, true);
+    part(-0.7f, 1.1f, 0.85f, 1.38f, 0.66f, glass, Material::Metal, true);
 }
 
 void addContainer(Builder& b, Vec3 lo, bool alongX, Color paint) {

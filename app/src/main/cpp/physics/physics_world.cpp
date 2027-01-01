@@ -18,6 +18,7 @@
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/ShapeCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/CylinderShape.h>
@@ -34,7 +35,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <map>
+#include <set>
 #include <utility>
 
 namespace vern {
@@ -81,6 +84,19 @@ class LooseObjects final : public JPH::ObjectLayerFilter {
 
 }  // namespace
 
+// What crashes into metal: the map and other cars. Small things just bounce off.
+class CrashSurfaces final : public JPH::ObjectLayerFilter {
+    bool ShouldCollide(JPH::ObjectLayer l) const override { return l == layer::Static || l == layer::Vehicle; }
+};
+
+// The bodywork of one car.
+struct Bodywork {
+    const CarModel* model = nullptr;
+    std::unique_ptr<SoftBody> metal;
+    bool crumple = false;
+    std::vector<Vec3> hits;  // where it touched something during this step, in the car's space
+};
+
 // Runs inside step(), on the same thread, because we use one physics thread.
 class KnockListener final : public JPH::ContactListener {
 public:
@@ -90,7 +106,33 @@ public:
         const float a = other.GetMotionProperties()->GetInverseMass(), b = self.GetMotionProperties()->GetInverseMass();
         return a + b > 0 ? b / (a + b) : 1;
     }
-    void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& m, JPH::ContactSettings&) override {
+    std::map<BodyId, Bodywork>* cars = nullptr;
+    static constexpr float kCrashSpeed = 1.4f;
+
+    // Bodywork meeting something hard: instead of letting the rigid bodies
+    // bounce, switch that contact off and let the metal take the blow.
+    void crashes(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& m, JPH::ContactSettings& settings) {
+        for (const bool first : {true, false}) {
+            const JPH::Body &car = first ? a : b, &other = first ? b : a;
+            if (car.GetObjectLayer() != layer::Vehicle || (other.GetObjectLayer() != layer::Static && other.GetObjectLayer() != layer::Vehicle)) continue;
+            const auto found = cars->find(car.GetID().GetIndexAndSequenceNumber());
+            if (found == cars->end() || !found->second.crumple) continue;
+            if (car.GetShape()->GetSubShapeUserData(first ? m.mSubShapeID1 : m.mSubShapeID2) == 0) continue;  // the rigid cabin
+            const JPH::RVec3 at = m.GetWorldSpaceContactPointOn1(0);
+            const float closing = std::fabs((b.GetPointVelocity(at) - a.GetPointVelocity(at)).Dot(m.mWorldSpaceNormal));
+            Bodywork& w = found->second;
+            if (!w.metal->awake() && closing < kCrashSpeed) continue;
+            settings.mIsSensor = true;
+            if (closing >= kCrashSpeed) w.metal->wake();
+            for (JPH::uint i = 0; i < m.mRelativeContactPointsOn1.size() && w.hits.size() < 48; ++i)
+                w.hits.push_back(fromJolt(car.GetRotation().Conjugated() * JPH::Vec3(m.GetWorldSpaceContactPointOn1(i) - car.GetPosition())));
+        }
+    }
+    void OnContactPersisted(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& m, JPH::ContactSettings& settings) override {
+        crashes(a, b, m, settings);
+    }
+    void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& m, JPH::ContactSettings& settings) override {
+        crashes(a, b, m, settings);
         const JPH::RVec3 at = m.GetWorldSpaceContactPointOn1(0);
         const float speed = std::fabs((b.GetPointVelocity(at) - a.GetPointVelocity(at)).Dot(m.mWorldSpaceNormal));
         if (speed < 0.35f || knocks.size() > 64) return;
@@ -123,6 +165,9 @@ struct PhysicsWorld::Impl {
     std::shared_ptr<const Map> map;
     std::map<BodyId, JPH::Ref<JPH::VehicleConstraint>> cars;
     std::map<BodyId, std::array<float, 4>> tyres;
+    std::map<BodyId, Bodywork> metal;
+    float crumpleTime = 0;
+    uint32_t crumpleTurn = 0;
     KnockListener knocks;
     JPH::BroadPhaseLayerInterfaceTable phases{layer::Count, phase::Count};
     JPH::ObjectLayerPairFilterTable pairs{layer::Count};
@@ -136,6 +181,10 @@ struct PhysicsWorld::Impl {
 
     JPH::BodyInterface& bodies() { return system.GetBodyInterface(); }
     const JPH::BodyInterface& bodies() const { return system.GetBodyInterface(); }
+
+    static JPH::RefConst<JPH::Shape> hullShape(const CarModel& model, const SoftBody& metal, bool wheels);
+    void crumple(float dt);
+    void refit(BodyId id);
 
     BodyId add(JPH::Shape* shape, Pose pose, float mass, float rolling = 0.25f) {
         JPH::BodyCreationSettings s(shape, toJolt(pose.position), toJolt(pose.rotation), JPH::EMotionType::Dynamic,
@@ -183,6 +232,7 @@ PhysicsWorld::PhysicsWorld() {
     tuned.mSpeculativeContactDistance = 0.01f;
     tuned.mUseBodyPairContactCache = false;
     w.system.SetPhysicsSettings(tuned);
+    w.knocks.cars = &w.metal;
     w.system.SetContactListener(&w.knocks);
 }
 
@@ -290,7 +340,7 @@ void PhysicsWorld::setMotion(BodyId id, bool held, bool gravity) {
         return;
     }
     const JPH::ObjectLayer wanted = held ? layer::Held : layer::Moving;
-    if (impl_->bodies().GetObjectLayer(body) != wanted) impl_->bodies().SetObjectLayer(body, wanted);
+    if (!impl_->metal.count(id) && impl_->bodies().GetObjectLayer(body) != wanted) impl_->bodies().SetObjectLayer(body, wanted);
     const float factor = gravity ? 1.0f : 0.0f;
     if (impl_->bodies().GetGravityFactor(body) != factor) {
         impl_->bodies().SetGravityFactor(body, factor);
@@ -311,25 +361,186 @@ void PhysicsWorld::placeMoving(BodyId id, Pose pose, Vec3 linear, Vec3 angular) 
     if (moving || !asleep(id)) setVelocity(id, linear, angular);
 }
 
+// ---------------------------------------------------------------- bodywork
+
+JPH::RefConst<JPH::Shape> PhysicsWorld::Impl::hullShape(const CarModel& model, const SoftBody& metal, bool wheels) {
+    JPH::StaticCompoundShapeSettings parts;
+    JPH::uint32 n = 0;
+    for (const CarModel::HullBox& h : model.fittedHull(metal)) {
+        const Vec3 half = (h.hi - h.lo) * 0.5f;
+        JPH::Ref<JPH::BoxShape> box = new JPH::BoxShape(toJolt(half), std::min(0.02f, 0.4f * std::min({half.x, half.y, half.z})));
+        box->SetUserData(h.face < 0 ? 0 : 1);  // tells the contact listener which parts are soft
+        parts.AddShape(toJolt((h.lo + h.hi) * 0.5f), JPH::Quat::sIdentity(), box, n++);
+    }
+    if (wheels)
+        for (const Vec3& c : model.wheels)
+            parts.AddShape(toJolt(c), JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), 0.5f * JPH::JPH_PI), new JPH::CylinderShape(0.09f, c.y, 0.02f), n++);
+    const JPH::RefConst<JPH::Shape> body = parts.Create().Get();
+    // The balance point stays put however the metal bends.
+    return JPH::OffsetCenterOfMassShapeSettings(toJolt(model.centre) - body->GetCenterOfMass(), body).Create().Get();
+}
+
+// The boxes other things bump into follow the crushed metal.
+void PhysicsWorld::Impl::refit(BodyId id) {
+    const Bodywork& w = metal.at(id);
+    bodies().SetShape(JPH::BodyID(id), hullShape(*w.model, *w.metal, !cars.count(id)), false, JPH::EActivation::Activate);
+}
+
+BodyId PhysicsWorld::addSedan(Pose pose) {
+    Impl& w = *impl_;
+    Bodywork work;
+    work.model = &sedanModel();
+    work.metal = std::make_unique<SoftBody>(work.model->cage);
+    JPH::BodyCreationSettings s(Impl::hullShape(*work.model, *work.metal, true), toJolt(pose.position), toJolt(pose.rotation), JPH::EMotionType::Dynamic, layer::Vehicle);
+    s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+    s.mMassPropertiesOverride.mMass = work.model->mass;
+    s.mFriction = 0.60f;
+    s.mAngularDamping = 0.25f;
+    const BodyId id = w.bodies().CreateAndAddBody(s, JPH::EActivation::DontActivate).GetIndexAndSequenceNumber();
+    w.metal[id] = std::move(work);
+    return id;
+}
+
+void PhysicsWorld::setCrumple(BodyId id, bool on) {
+    Bodywork& w = impl_->metal.at(id);
+    if (w.crumple == on) return;
+    w.crumple = on;
+    if (!on && w.metal->awake()) { w.metal->rest(); impl_->refit(id); }
+}
+const SoftBody& PhysicsWorld::metal(BodyId id) const { return *impl_->metal.at(id).metal; }
+const CarModel& PhysicsWorld::carModel(BodyId id) const { return *impl_->metal.at(id).model; }
+void PhysicsWorld::setMetal(BodyId id, const std::vector<Vec3>& moved) {
+    impl_->metal.at(id).metal->setShape(moved);
+    impl_->refit(id);
+}
+void PhysicsWorld::mendMetal(BodyId id, float amount) {
+    impl_->metal.at(id).metal->mend(amount);
+    impl_->refit(id);
+}
+float PhysicsWorld::crumpleMicroseconds() const { return impl_->crumpleTime; }
+
+// After the ordinary physics step: let the metal of every crashing car take its
+// share of what just happened, and slow the cars down by as much force as it gave.
+void PhysicsWorld::Impl::crumple(float dt) {
+    const auto began = std::chrono::steady_clock::now();
+    bool any = false;
+    JPH::SphereShape probe(0.09f);
+    probe.SetEmbedded();
+    std::set<BodyId> done;
+    std::vector<BodyId> order;
+    for (const auto& [id, work] : metal) order.push_back(id);
+    if (crumpleTurn++ & 1) std::reverse(order.begin(), order.end());  // nobody always goes first
+    for (const BodyId id : order) {
+        Bodywork& work = metal.at(id);
+        const std::vector<Vec3> hits = std::exchange(work.hits, {});
+        if (!work.crumple || !work.metal->awake()) continue;
+        any = true;
+        JPH::Body* body = system.GetBodyLockInterfaceNoLock().TryGetBody(JPH::BodyID(id));
+        if (!body) continue;
+        const Pose car{fromJolt(JPH::Vec3(body->GetPosition())), fromJolt(body->GetRotation())};
+        const Quat toLocal = conjugate(car.rotation);
+        const JPH::MotionProperties& mp = *body->GetMotionProperties();
+        const JPH::Mat44 inertia = mp.GetInverseInertiaForRotation(JPH::Mat44::sIdentity());
+        Chassis chassis;
+        chassis.velocity = rotate(toLocal, fromJolt(body->GetLinearVelocity()));
+        chassis.spin = rotate(toLocal, fromJolt(body->GetAngularVelocity()));
+        chassis.centre = work.model->centre;
+        chassis.inverseMass = mp.GetInverseMass();
+        chassis.inverseInertia = {inertia(0, 0), inertia(1, 1), inertia(2, 2)};
+
+        // Feel for surfaces: from inside the cabin out through every node near a hit.
+        std::vector<SoftContact> contacts;
+        std::vector<JPH::BodyID> others;
+        std::vector<bool> mates;  // is the other one crumpling too?
+        size_t shared = 0;
+        const auto& nodes = work.metal->cage().nodes;
+        const float reach = 0.10f + length(chassis.velocity) * dt;
+        const JPH::IgnoreSingleBodyFilter notSelf{JPH::BodyID(id)};
+        for (size_t i = 0; i < nodes.size(); ++i) {
+            if (!nodes[i].outside || nodes[i].inverseMass == 0) continue;
+            const Vec3 p = work.metal->node(i);
+            bool near = false;
+            for (const Vec3& hit : hits) near |= dot(hit - p, hit - p) < 1.0f || dot(hit - nodes[i].rest, hit - nodes[i].rest) < 0.5f;
+            if (!near) continue;
+            const Vec3 lo = work.model->coreLo, hi = work.model->coreHi;
+            const Vec3 from{clampf(p.x, lo.x, hi.x), clampf(p.y, lo.y, hi.y), clampf(p.z, lo.z, hi.z)};
+            const Vec3 out = p - from;
+            const float far = length(out);
+            if (far < 0.02f) continue;
+            const Vec3 cast = rotate(car.rotation, out * ((far + reach) / far));
+            const JPH::RShapeCast shot(&probe, JPH::Vec3::sReplicate(1), JPH::RMat44::sTranslation(toJolt((car * Pose{from, {}}).position)), toJolt(cast));
+            JPH::ShapeCastSettings settings;
+            JPH::ClosestHitCollisionCollector<JPH::CastShapeCollector> hit;
+            system.GetNarrowPhaseQuery().CastShape(shot, settings, JPH::RVec3::sZero(), hit, {}, CrashSurfaces(), notSelf);
+            if (!hit.HadHit() || hit.mHit.mFraction <= 0) continue;
+            const Vec3 normal = fromJolt(-hit.mHit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sAxisY()));
+            SoftContact c;
+            c.node = uint16_t(i);
+            c.normal = rotate(toLocal, normal);
+            Vec3 at = fromJolt(JPH::Vec3(hit.mHit.mContactPointOn2));
+            const JPH::Body* other = system.GetBodyLockInterfaceNoLock().TryGetBody(hit.mHit.mBodyID2);
+            if (other && other->IsDynamic()) {
+                size_t k = 0;
+                while (k < others.size() && others[k] != other->GetID()) ++k;
+                if (k == others.size()) { others.push_back(other->GetID()); mates.push_back(false); }
+                c.other = int(k);
+                c.velocity = rotate(toLocal, fromJolt(other->GetPointVelocity(toJolt(at))));
+                // Its metal may already be pushed in further than its box.
+                const auto theirs = metal.find(other->GetID().GetIndexAndSequenceNumber());
+                if (theirs != metal.end() && theirs->second.metal->awake()) {
+                    const Bodywork& t = theirs->second;
+                    if (t.crumple) { mates[k] = true; ++shared; }
+                    const Pose them{fromJolt(JPH::Vec3(other->GetPosition())), fromJolt(other->GetRotation())};
+                    const Vec3 gone = rotate(them.rotation, movedAt(*t.metal, t.model->bind((inverse(them) * Pose{at, {}}).position)));
+                    at = at + normal * std::min(0.0f, dot(gone, normal));
+                    // Metal against metal: the first car takes half, the other meets it there.
+                    const float deep = -dot((car * Pose{p, {}}).position - at, normal);
+                    if (t.crumple && deep > 0 && !done.count(theirs->first)) at = at - normal * (0.5f * deep);
+                }
+            }
+            c.point = (inverse(car) * Pose{at, {}}).position;
+            // The ordinary step has already moved the car. Start from where it was.
+            c.point = c.point - (c.velocity - chassis.velocityAt(c.point)) * dt;
+            contacts.push_back(c);
+        }
+        std::vector<SoftPush> pushes(others.size());
+        // Between two crumpling cars there is one force, which each of them works
+        // out for itself. Each counts for half, or the blow would land twice.
+        const float own = contacts.empty() ? 1.0f : 1.0f - 0.5f * float(shared) / float(contacts.size());
+        const Vec3 velocity = chassis.velocity, spin = chassis.spin;
+        work.metal->step(dt, chassis, std::move(contacts), &pushes);
+        chassis.velocity = mix(velocity, chassis.velocity, own);
+        chassis.spin = mix(spin, chassis.spin, own);
+        body->SetLinearVelocity(toJolt(rotate(car.rotation, chassis.velocity)));
+        body->SetAngularVelocity(toJolt(rotate(car.rotation, chassis.spin)));
+        bodies().ActivateBody(JPH::BodyID(id));
+        for (size_t k = 0; k < others.size(); ++k) {
+            JPH::Body* other = system.GetBodyLockInterfaceNoLock().TryGetBody(others[k]);
+            const float part = mates[k] ? 0.5f : 1.0f;
+            const Vec3 impulse = rotate(car.rotation, pushes[k].impulse * part), twist = rotate(car.rotation, pushes[k].twist * part);
+            if (!other || length(impulse) < 0.01f) continue;
+            bodies().ActivateBody(others[k]);
+            const Vec3 arm = fromJolt(JPH::Vec3(other->GetCenterOfMassPosition())) - car.position;
+            const JPH::MotionProperties& theirs = *other->GetMotionProperties();
+            other->SetLinearVelocity(other->GetLinearVelocity() + toJolt(impulse * theirs.GetInverseMass()));
+            other->SetAngularVelocityClamped(other->GetAngularVelocity() +
+                                             theirs.GetInverseInertiaForRotation(JPH::Mat44::sRotation(other->GetRotation())) * toJolt(twist - cross(arm, impulse)));
+        }
+        if (!work.metal->awake()) refit(id);
+        done.insert(id);
+    }
+    crumpleTime = any ? std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - began).count() : 0;
+}
+
 // ----------------------------------------------------------------- the jeep
 
 BodyId PhysicsWorld::addJeep(Pose pose) {
     using namespace JPH;
     Impl& w = *impl_;
-    StaticCompoundShapeSettings parts;
-    const auto part = [&](float x, float y, float z, float hx, float hy, float hz) {
-        parts.AddShape(JPH::Vec3(x, y, z), JPH::Quat::sIdentity(), new BoxShape(JPH::Vec3(hx, hy, hz), 0.02f));
-    };
-    part(0, 0.76f, -1.30f, 0.74f, 0.22f, 0.66f);                                  // bonnet and guards
-    part(0, 0.53f, 0.63f, 0.78f, 0.03f, 1.28f);                                   // floor: things can ride in the back
-    for (float side : {-1.0f, 1.0f}) part(side * 0.755f, 0.74f, 0.63f, 0.03f, 0.24f, 1.28f);
-    part(0, 0.76f, 1.90f, 0.78f, 0.24f, 0.04f);                                   // tailgate
-    for (float side : {-1.0f, 1.0f}) { part(side * 0.38f, 0.74f, 0.26f, 0.21f, 0.10f, 0.22f); part(side * 0.38f, 1.02f, 0.475f, 0.20f, 0.27f, 0.045f); }  // front seats
-    parts.AddShape(JPH::Vec3(0, 1.28f, -0.74f), JPH::Quat::sIdentity(), new BoxShape(JPH::Vec3(0.70f, 0.30f, 0.04f))); // windscreen
-    parts.AddShape(JPH::Vec3(0, 1.36f, 0.62f), JPH::Quat::sIdentity(), new BoxShape(JPH::Vec3(0.68f, 0.38f, 0.04f)));  // roll bar
-    const RefConst<Shape> body = parts.Create().Get();
-    // Engine, axles and gearbox sit low, so the balance point does too.
-    const RefConst<Shape> shape = OffsetCenterOfMassShapeSettings(JPH::Vec3(0, 0.60f, -0.08f) - body->GetCenterOfMass(), body).Create().Get();
+    Bodywork work;
+    work.model = &jeepModel();
+    work.metal = std::make_unique<SoftBody>(work.model->cage);
+    const RefConst<Shape> shape = Impl::hullShape(*work.model, *work.metal, false);
 
     BodyCreationSettings s(shape, toJolt(pose.position), toJolt(pose.rotation), EMotionType::Dynamic, layer::Vehicle);
     s.mOverrideMassProperties = EOverrideMassProperties::CalculateInertia;
@@ -397,6 +608,7 @@ BodyId PhysicsWorld::addJeep(Pose pose) {
     w.system.AddConstraint(constraint);
     w.system.AddStepListener(constraint);
     w.cars[id] = constraint;
+    w.metal[id] = std::move(work);
     return id;
 }
 
@@ -577,6 +789,9 @@ bool PhysicsWorld::onGround() const {
 
 std::vector<PhysicsWorld::Impact> PhysicsWorld::takeImpacts() { return std::exchange(impl_->knocks.knocks, {}); }
 
-void PhysicsWorld::step(float dt) { impl_->system.Update(dt, 1, &impl_->scratch, &impl_->jobs); }
+void PhysicsWorld::step(float dt) {
+    impl_->system.Update(dt, 1, &impl_->scratch, &impl_->jobs);
+    impl_->crumple(dt);
+}
 
 }  // namespace vern

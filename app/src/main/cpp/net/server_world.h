@@ -17,6 +17,9 @@ public:
     // gets the same place back for a while after a dropout.
     int join(uint64_t token, double now);
     void leave(int id, double now);
+    // Bent cars: one report in, and the ones this player has yet to hear about.
+    bool receiveShape(int id, const CarShape& shape, double now);
+    std::vector<CarShape> shapesFor(int id);
     void receive(int id, const ClientState& state, double now);
     void step(float dt, double now);
     // `everything` includes objects that have not moved, for someone who just arrived.
@@ -35,6 +38,7 @@ private:
         PlayerNet state;
         BodyId outline = kNoBody;
         std::vector<WorldSound> toHear;
+        std::vector<uint8_t> toSee;  // cars whose new shape it has not been sent
     };
     struct Prop {
         BodyId body = kNoBody;
@@ -43,8 +47,14 @@ private:
         Claim claim = Claim::None;
         double heardAt = 0, changedAt = 0;
         PropNet heard;  // what its owner last said
+        bool car = false;
+        uint8_t lastOwner = kNobody;
+        double releasedAt = -10;
+        bool mended = false;  // being worked on with a wrench
+        double shownAt = 0;
     };
 
+    void showShape(size_t index, int except);
     bool mayClaim(int id, const Prop& prop, const PropNet& wanted) const;
     void applyOwner(Prop& prop, PropNet s, double now, float late);
     void release(Prop& prop);

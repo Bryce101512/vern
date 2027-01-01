@@ -95,7 +95,6 @@ void Game::useJeep(const PlayerInput& input, float dt) {
         ranJeep_ = false;
         return;
     }
-    if (!ranJeep_) dents_ = online_.jeep().dents;  // carry on with it as it is
     ranJeep_ = true;
     VehicleNet look;
     DriveCommand c{0, jeep_.wheelAngle() / jeep::kMaxWheelTurn, 0.35f, 1};
@@ -124,14 +123,15 @@ void Game::useJeep(const PlayerInput& input, float dt) {
         }
         look.rpm = std::max(now.rpm, 1.0f);
         // Damage: less power and a stumbling engine, a pull to one side, dragging flat tyres.
-        const float health = engineHealth(dents_);
+        const CarDamage& damage = cars_[0].skin.damage();
+        const float health = damage.engine;
         float power = 0.30f + 0.70f * health;
         if (health < 0.5f && std::fmod(sincePlacard_ * 1.7f, 1.0f) < 0.5f - health) power *= 0.25f;
         c.throttle *= power;
-        c.steer = clampf(c.steer + steeringPull(dents_) * clampf(std::fabs(speed) / 4, 0, 1), -1, 1);
+        c.steer = clampf(c.steer + damage.pull * clampf(std::fabs(speed) / 4, 0, 1), -1, 1);
         int flats = 0;
         for (int i = 0; i < 4; ++i) {
-            const bool flat = tyreFlat(dents_, i);
+            const bool flat = damage.flat[i];
             flats += flat;
             physics_.setTyreGrip(body, i, flat ? 0.55f : 1.0f);
         }
@@ -146,50 +146,84 @@ void Game::useJeep(const PlayerInput& input, float dt) {
     look.brake = driving ? std::max(c.brake, c.handbrake) : 0;
     look.slip = now.slip;
     look.gear = jeep_.reverse() ? -1 : 1;
-    look.dents = dents_;
     std::copy(std::begin(now.spring), std::end(now.spring), std::begin(look.spring));
     online_.setJeep(look);
 }
 
-// Turns this frame's knocks into dents.
-void Game::dentJeep(const std::vector<PhysicsWorld::Impact>& hits) {
-    if (!online_.isOurs(kJeep)) return;
-    const Pose toCar = inverse(online_.propPose(kJeep));
-    const PhysicsWorld::Impact* worst = nullptr;
-    for (const PhysicsWorld::Impact& h : hits) {
-        if (h.body != props_[kJeep].body) continue;
-        if (rotate(toCar.rotation, h.into).y > 0.75f) continue;  // landing on the underside is the springs' business
-        if (!worst || h.speed * h.weight > worst->speed * worst->weight) worst = &h;
+// Fits the sheet metal to the cages, and shows what has just broken off.
+void Game::followCars() {
+    worstCrumple_ = std::max(worstCrumple_, physics_.crumpleMicroseconds() * 0.001f);
+    for (Car& car : cars_) {
+        const BodyId body = props_[car.prop].body;
+        const SoftBody& metal = physics_.metal(body);
+        if (car.skin.version() == metal.version()) continue;
+        const bool first = car.skin.version() == 0;
+        car.skin.follow(physics_.carModel(body), metal);
+        const CarDamage now = car.skin.damage();
+        const Pose at = online_.propPose(car.prop);
+        if (!first && length(at.position - player_.head().position) < 120)
+            for (size_t p = 0; p < kCarParts; ++p) {
+                if (!now.gone[p] || car.before.gone[p]) continue;
+                const CarPart part = CarPart(p);
+                const float end = physics_.carModel(body).length * 0.5f;
+                const bool glass = part >= CarPart::GlassFront;
+                const Vec3 place = part == CarPart::GlassFront ? Vec3{0, 1.1f, -0.6f} : part == CarPart::GlassRear ? Vec3{0, 1.1f, 1.0f}
+                                 : part == CarPart::GlassLeft ? Vec3{-0.7f, 1.1f, 0.2f} : part == CarPart::GlassRight ? Vec3{0.7f, 1.1f, 0.2f}
+                                 : part == CarPart::RearBumper || part == CarPart::TailLights ? Vec3{0, 0.55f, end} : Vec3{0, 0.65f, -end};
+                const Vec3 where = (at * Pose{place, {}}).position;
+                if (part == CarPart::FrontBumper || part == CarPart::RearBumper) effects_.loosePart(where, at.rotation, {0.74f, 0.05f, 0.04f}, {0.16f, 0.16f, 0.17f}, physics_);
+                else effects_.shatter(where, glass ? 26 : 8, physics_);
+                if (part != CarPart::FrontBumper && part != CarPart::RearBumper) sound_.worldSound({WorldSoundKind::Glass, where, glass ? 0.9f : 0.5f});
+            }
+        car.before = now;
     }
-    if (worst) addDent(dents_, (toCar * Pose{worst->position, {}}).position, rotate(toCar.rotation, worst->into), worst->speed * worst->weight);
+}
+
+void Game::drawSedans(float dt) {
+    constexpr Paint kPaints[] = {{0.28f, 0.030f, 0.025f}, {0.38f, 0.39f, 0.40f}, {0.035f, 0.075f, 0.19f}, {0.45f, 0.44f, 0.41f}, {0.10f, 0.15f, 0.11f},
+                                 {0.34f, 0.24f, 0.045f}, {0.05f, 0.05f, 0.055f}, {0.30f, 0.33f, 0.36f}, {0.25f, 0.10f, 0.03f}};
+    for (size_t k = 1; k < cars_.size(); ++k) {
+        Car& car = cars_[k];
+        const Pose pose = online_.propPose(car.prop);
+        if (length(pose.position - player_.head().position) > 260) continue;
+        draw_.sun = props_[car.prop].sun;
+        draw_.ambient = props_[car.prop].ambient;
+        drawSedan(draw_, uint8_t(k), pose, physics_.metal(props_[car.prop].body), car.skin, kPaints[(k - 1) % 9]);
+        const float engine = car.skin.damage().engine;
+        if (engine < 0.6f) effects_.engineSmoke((pose * Pose{{0, 0.85f, -1.5f}, {}}).position, {}, engine, dt * 0.6f);
+        const float below = physics_.raycast(pose.position + Vec3{0, 0.5f, 0}, {0, -1, 0}, 4.0f, true) - 0.5f;
+        draw_.shadow(pose.position + Vec3{0, 0.014f - below, 0}, 1.15f, 2.55f, rotate(yawRotation(yawOf(pose.rotation)), {1, 0, 0}), 0.75f * clampf(1.0f - below / 2.0f, 0, 1));
+    }
 }
 
 // Work a wrench against the body to knock it back into shape.
 void Game::useWrench(float dt) {
     clank_ -= dt;
-    const Pose toCar = inverse(online_.propPose(kJeep));
-    const VehicleNet look = online_.jeep();
     for (int i = 0; i < 2; ++i) {
         const HandState& h = player_.hand(i);
         bool wrench = false;
         for (const Prop& p : props_) wrench |= p.kind == PropKind::Wrench && p.body == h.held;
-        if (!wrench || h.held == kNoBody) continue;
-        const Vec3 at = (toCar * h.pose).position;
-        const float moved = length(at - wrenchWas_);
-        wrenchWas_ = at;
-        const float away = distanceToBox(at, {-0.85f, 0.35f, -2.0f}, {0.85f, 1.25f, 2.05f});
-        if (player_.seat() || look.dents.empty() || look.rpm > 0 || away > 0.22f || moved > 0.3f) continue;
-        if (moved < 0.20f * dt) continue;
-        const float amount = std::min(moved * 0.10f, 0.05f);
-        if (online_.joined()) online_.mendJeep(amount);
-        else repairDents(dents_, amount);
-        if (clank_ <= 0) {
+        if (!wrench || h.held == kNoBody || player_.seat()) continue;
+        const float moved = length(h.pose.position - wrenchWas_);
+        wrenchWas_ = h.pose.position;
+        if (moved > 0.3f || moved < 0.20f * dt) continue;
+        for (const Car& car : cars_) {
+            const BodyId body = props_[car.prop].body;
+            if (!physics_.metal(body).isDented() || physics_.metal(body).awake()) continue;
+            if (car.prop == kJeep && online_.jeep().rpm > 0) continue;
+            const Vec3 at = (inverse(online_.propPose(car.prop)) * h.pose).position;
+            if (distanceToBox(at, {-0.85f, 0.25f, -2.15f}, {0.85f, 1.40f, 2.15f}) > 0.22f) continue;
+            const float amount = std::min(moved * 0.10f, 0.05f);
+            if (online_.joined()) online_.mendCar(car.prop, amount);
+            else physics_.mendMetal(body, amount);
+            if (clank_ > 0) break;
             clank_ = 0.34f;
             keyBuzz_[i] = 0.5f;
             const WorldSound s{WorldSoundKind::Repair, h.pose.position, 0.7f};
             sound_.worldSound(s);
             online_.send(s);
             effects_.sparks(h.pose.position, {0, 1, 0}, 3);
+            break;
         }
     }
 }
@@ -213,7 +247,8 @@ void Game::drawJeep(float dt) {
     draw_.ambient = ambientAt(car.position + Vec3{0, 1.9f, 0});
     bool taken[kSeats + 1];
     seatsTaken(taken);
-    jeep_.draw(draw_, car, state, speed, taken, dt);
+    const SoftBody& metal = physics_.metal(props_[kJeep].body);
+    jeep_.draw(draw_, car, state, metal, cars_[0].skin, speed, taken, dt);
 
     sincePlacard_ += dt;
     if (player_.seat() && sincePlacard_ < 25.0f) {  // how it works, on the dash, for a little while
@@ -232,7 +267,7 @@ void Game::drawJeep(float dt) {
     e.load = state.throttle;
     e.skid = state.slip;
     e.speed = length(velocity);
-    e.health = engineHealth(state.dents);
+    e.health = cars_[0].skin.damage().engine;
     sound_.engine(e);
 
     for (int i = 0; i < 4; ++i) {
@@ -240,7 +275,7 @@ void Game::drawJeep(float dt) {
         if (state.spring[i] < jeep::kSpringMax - 0.01f) effects_.wheel(ground, velocity, surfaceAt(ground), state.slip, dt);
     }
     if (state.rpm > 0) effects_.exhaust((car * Pose{{-0.5f, 0.42f, 2.0f}, {}}).position, velocity, state.throttle, dt);
-    if (state.rpm > 0 || e.health < 0.35f) effects_.engineSmoke((car * Pose{bend(state.dents, {0, 1.0f, -1.3f}), {}}).position, velocity, e.health, dt);
+    if (state.rpm > 0 || e.health < 0.35f) effects_.engineSmoke((car * Pose{Vec3{0, 1.0f, -1.3f} + movedAt(metal, jeepModel().bind({0, 0.98f, -1.3f})), {}}).position, velocity, e.health, dt);
 
     const float below = physics_.raycast(car.position + Vec3{0, 0.5f, 0}, {0, -1, 0}, 4.0f, true) - 0.5f;
     draw_.shadow(car.position + Vec3{0, 0.014f - below, 0}, 1.15f, 2.35f, rotate(yawRotation(yawOf(car.rotation)), {1, 0, 0}),

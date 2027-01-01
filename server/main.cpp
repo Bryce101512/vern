@@ -59,6 +59,7 @@ struct Connection {
     bool upgraded = false, closing = false;
     int player = -1;
     double openedAt = 0, heardAt = 0;
+    double shapeAllowance = 30, shapeAt = 0;
     double speechAllowance = 50, speechAt = 0;
     bool needsEverything = true;
     std::string head;
@@ -157,6 +158,14 @@ bool Server::handleMessage(Connection& c, const Bytes& m) {
         VoicePacket voice;
         if (decode(m, &voice)) {
             relay(c, std::move(voice));
+            return true;
+        }
+        CarShape shape;
+        if (decode(m, &shape)) {
+            const double t = now();
+            c.shapeAllowance = std::min(30.0, c.shapeAllowance + (t - c.shapeAt) * 25.0);
+            c.shapeAt = t;
+            if (c.shapeAllowance >= 1) { c.shapeAllowance -= 1; c.room->world.receiveShape(c.player, shape, t); }
             return true;
         }
         ClientState state;
@@ -326,6 +335,7 @@ void Server::run() {
             if (c->fd < 0) continue;
             // If the last ones are still queued, this player's network is slow: skip, do not pile up.
             if (snapshot && c->player >= 0) {
+                if (c->unsent.size() < 16384) for (const CarShape& bent : c->room->world.shapesFor(c->player)) c->push(encode(bent));
                 if (c->unsent.size() < 8192) c->push(encode(c->room->world.snapshotFor(c->player, stepped, c->needsEverything)));
                 // Changes may have gone by while skipping, so the next one starts afresh.
                 c->needsEverything = c->unsent.size() >= 8192;

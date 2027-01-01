@@ -16,6 +16,7 @@ void Game::start(const SceneMesh& scene, Link* link, unsigned spawn) {
     for (const PropSpec& spec : ravenCityProps()) {
         props_.push_back({spec.kind, addPropBody(physics_, spec), spec.home});
         bodies.push_back(props_.back().body);
+        if (isCar(spec.kind)) { cars_.emplace_back(); cars_.back().prop = props_.size() - 1; }
     }
     link_ = link;
     online_.start(link, &physics_, bodies);
@@ -34,7 +35,7 @@ static WorldSoundKind knockOf(PropKind kind) {
         case PropKind::Can: return WorldSoundKind::HitCan;
         case PropKind::Bottle: return WorldSoundKind::HitBottle;
         case PropKind::Ball: return WorldSoundKind::HitBall;
-        case PropKind::Jeep: return WorldSoundKind::Crash;
+        case PropKind::Jeep: case PropKind::Sedan: return WorldSoundKind::Crash;
         case PropKind::Wrench: return WorldSoundKind::HitCan;
     }
     return WorldSoundKind::HitCrate;
@@ -55,7 +56,6 @@ void Game::playSounds(const PlayerInput& input, float dt) {
     float loudest[32] = {};  // a tumbling crate knocks several corners at once: one sound
     Vec3 where[32];
     const std::vector<PhysicsWorld::Impact> hits = physics_.takeImpacts();
-    dentJeep(hits);
     for (const PhysicsWorld::Impact& hit : hits)
         for (size_t i = 0; i < props_.size() && i < 32; ++i)
             if (props_[i].body == hit.body && online_.isOurs(i) && hit.speed > loudest[i]) { loudest[i] = hit.speed; where[i] = hit.position; }
@@ -63,12 +63,12 @@ void Game::playSounds(const PlayerInput& input, float dt) {
         props_[i].quiet -= dt;
         if (loudest[i] <= 0 || props_[i].quiet > 0) continue;
         props_[i].quiet = 0.07f;
-        if (i == kJeep) {
+        if (isCar(props_[i].kind)) {
             if (loudest[i] < 1.3f) continue;  // cargo shifting about, not a crash
             props_[i].quiet = 0.30f;
-            if (player_.seat()) keyBuzz_[0] = keyBuzz_[1] = clampf(loudest[i] / 8.0f, 0.3f, 1);
+            if (i == kJeep && player_.seat()) keyBuzz_[0] = keyBuzz_[1] = clampf(loudest[i] / 8.0f, 0.3f, 1);
         }
-        ours({knockOf(props_[i].kind), where[i], clampf(loudest[i] / (i == kJeep ? 12.0f : 6.0f), 0.03f, 1)});
+        ours({knockOf(props_[i].kind), where[i], clampf(loudest[i] / (isCar(props_[i].kind) ? 12.0f : 6.0f), 0.03f, 1)});
     }
     for (const WorldSound& s : online_.takeSounds()) show(s);
 
@@ -118,7 +118,7 @@ void Game::update(const PlayerInput& input, float dt) {
         for (Prop& p : props_)
             if (propIsLost(physics_.pose(p.body).position)) {
                 physics_.teleport(p.body, p.home);
-                if (p.kind == PropKind::Jeep) dents_.clear();
+                if (isCar(p.kind)) physics_.setMetal(p.body, {});
             }
 
     AvatarInput body;
@@ -171,8 +171,10 @@ void Game::update(const PlayerInput& input, float dt) {
         props_[nextProp_].sun = sunAt(online_.propPose(nextProp_).position);
         props_[nextProp_].ambient = ambientAt(online_.propPose(nextProp_).position + Vec3{0, 0.1f, 0});
     }
-    for (size_t i = 0; i < props_.size(); ++i) if (i != kJeep) drawProp(i);
+    for (size_t i = 0; i < props_.size(); ++i) if (!isCar(props_[i].kind)) drawProp(i);
+    followCars();
     drawJeep(dt);
+    drawSedans(dt);
     drawOthers(dt);
     drawBoard();
     effects_.update(dt);
@@ -270,7 +272,7 @@ void Game::drawBoard() {
         line(typed_.size() == 6 ? "NOW PRESS JOIN" : "THEN PRESS JOIN", -0.22f, 0.065f, typed_.size() == 6 ? green : dim);
         return;
     }
-    line(std::to_string(int(1.0f / std::max(frameTime_, 0.001f) + 0.5f)) + " FPS - PICTURE " + std::to_string(int(detail_ * 100 + 0.5f)), 0.375f, 0.028f, dim);
+    line(std::to_string(int(1.0f / std::max(frameTime_, 0.001f) + 0.5f)) + " FPS - PICTURE " + std::to_string(int(detail_ * 100 + 0.5f)) + (worstCrumple_ > 0 ? " - CRASH " + std::to_string(int(worstCrumple_ * 10 + 0.5f) / 10) + "." + std::to_string(int(worstCrumple_ * 10 + 0.5f) % 10) + " MS" : ""), 0.375f, 0.028f, dim);
     line("ROOM " + roomText(link_ ? link_->room() : 0), 0.28f, 0.105f, white);
     line("FRIENDS TYPE THIS CODE ON THE KEYPAD", 0.155f, 0.036f, dim);
     if (voice_) {
@@ -307,7 +309,7 @@ static Paint paintOf(PropKind kind) {
         case PropKind::Can: return {0.36f, 0.055f, 0.045f};
         case PropKind::Bottle: return {0.035f, 0.105f, 0.060f};
         case PropKind::Ball: return {0.55f, 0.42f, 0.06f};
-        case PropKind::Jeep: break;  // see jeep.cpp
+        case PropKind::Jeep: case PropKind::Sedan: break;  // see jeep.cpp
         case PropKind::Wrench: return {0.42f, 0.43f, 0.45f, Material::Metal};
     }
     return {};
@@ -350,7 +352,7 @@ void Game::drawProp(size_t index) {
         case PropKind::Ball:
             draw_.add(Shape::Sphere, pose, half, paint);
             break;
-        case PropKind::Jeep: break;
+        case PropKind::Jeep: case PropKind::Sedan: break;
         case PropKind::Wrench:
             draw_.add(Shape::RoundedBox, pose, {0.095f, 0.007f, 0.014f}, paint);
             for (float end : {-1.0f, 1.0f})

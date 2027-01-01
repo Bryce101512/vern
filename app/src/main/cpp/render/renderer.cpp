@@ -31,7 +31,9 @@ static_assert(sizeof(FrameUniforms) == 64 * 4 + 16 * 3);
 
 constexpr uint32_t kBothEyes = 0b11;
 
-constexpr VkDeviceSize kInstanceBytes = DrawList::kMaxInstances * sizeof(Instance);
+constexpr size_t kCarInstances = DrawList::kMaxCars * kCarParts;
+constexpr VkDeviceSize kInstanceBytes = (DrawList::kMaxInstances + kCarInstances) * sizeof(Instance);
+constexpr VkDeviceSize kCarBytes = DrawList::kMaxCars * DrawList::kCarVertices * sizeof(Vertex);
 constexpr VkDeviceSize kShadowBytes = DrawList::kMaxShadows * sizeof(ContactShadow);
 constexpr VkDeviceSize kPuffBytes = DrawList::kMaxPuffs * sizeof(Puff);
 
@@ -251,6 +253,10 @@ bool Renderer::createFrames() {
                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &f.moving))
             return false;
         VK_TRY(vkMapMemory(gpu_.device, f.moving.memory, 0, VK_WHOLE_SIZE, 0, &f.movingMapped));
+        if (!createBuffer(kCarBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+                          VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &f.cars))
+            return false;
+        VK_TRY(vkMapMemory(gpu_.device, f.cars.memory, 0, VK_WHOLE_SIZE, 0, &f.carsMapped));
 
         VkDescriptorSetAllocateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
         set.descriptorPool = descriptorPool_;
@@ -280,6 +286,7 @@ bool Renderer::createPipelines(const ShaderSet& shaders) {
     return createPipeline(shaders.worldVert, shaders.worldFrag, Layout::World, &worldPipeline_) &&
            createPipeline(shaders.skyVert, shaders.skyFrag, Layout::None, &skyPipeline_) &&
            createPipeline(shaders.objectVert, shaders.objectFrag, Layout::Object, &objectPipeline_) &&
+           createPipeline(shaders.objectVert, shaders.objectFrag, Layout::Car, &carPipeline_) &&
            createPipeline(shaders.shadowVert, shaders.shadowFrag, Layout::Shadow, &shadowPipeline_) &&
            createPipeline(shaders.puffVert, shaders.puffFrag, Layout::Puff, &puffPipeline_);
 }
@@ -312,7 +319,8 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, La
     const auto field = [&](uint32_t binding, VkFormat format, size_t offset) {
         attributes.push_back({uint32_t(attributes.size()), binding, format, uint32_t(offset)});
     };
-    if (layout == Layout::World || layout == Layout::Object) {
+    const bool mesh = layout == Layout::Object || layout == Layout::Car;
+    if (layout == Layout::World || mesh) {
         bindings.push_back({0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX});
         field(0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position));
         field(0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(Vertex, normal));
@@ -320,7 +328,7 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, La
     if (layout == Layout::World) {
         field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Vertex, color));
         field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Vertex, surface));
-    } else if (layout == Layout::Object) {
+    } else if (mesh) {
         bindings.push_back({1, sizeof(Instance), VK_VERTEX_INPUT_RATE_INSTANCE});
         for (size_t row = 0; row < 3; ++row) field(1, VK_FORMAT_R32G32B32A32_SFLOAT, row * 4 * sizeof(float));
         field(1, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Instance, color));
@@ -340,7 +348,7 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, La
     vertexInput.pVertexBindingDescriptions = bindings.data();
     vertexInput.vertexAttributeDescriptionCount = uint32_t(attributes.size());
     vertexInput.pVertexAttributeDescriptions = attributes.data();
-    const bool solid = layout == Layout::World || layout == Layout::Object;
+    const bool solid = layout == Layout::World || mesh;
 
     VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
     assembly.topology = layout == Layout::Shadow || layout == Layout::Puff ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
@@ -351,7 +359,7 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, La
 
     VkPipelineRasterizationStateCreateInfo raster{VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO};
     raster.polygonMode = VK_POLYGON_MODE_FILL;
-    raster.cullMode = solid ? VkCullModeFlags(VK_CULL_MODE_BACK_BIT) : VkCullModeFlags(VK_CULL_MODE_NONE);
+    raster.cullMode = solid && layout != Layout::Car ? VkCullModeFlags(VK_CULL_MODE_BACK_BIT) : VkCullModeFlags(VK_CULL_MODE_NONE);
     raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     raster.lineWidth = 1.0f;
 
@@ -417,6 +425,12 @@ bool Renderer::uploadScene(const SceneMesh& scene) {
         const size_t before = shapes.indices.size();
         appendShape(Shape(i), shapes);
         shapes_[i] = {indexCount_ + uint32_t(before), uint32_t(shapes.indices.size() - before), int32_t(scene.vertices.size())};
+    }
+    const CarModel* models[2] = {&jeepModel(), &sedanModel()};
+    for (size_t i = 0; i < 2; ++i) {
+        if (models[i]->skin.size() > DrawList::kCarVertices) { VLOGE("Car %zu has too many vertices", i); return false; }
+        carFirstIndex_[i] = indexCount_ + uint32_t(shapes.indices.size());
+        shapes.indices.insert(shapes.indices.end(), models[i]->triangles.begin(), models[i]->triangles.end());
     }
     const VkDeviceSize sceneVertexBytes = scene.vertices.size() * sizeof(Vertex);
     const VkDeviceSize sceneIndexBytes = scene.indices.size() * sizeof(uint32_t);
@@ -512,6 +526,32 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
         if (instanceCount[i]) std::memcpy(instances + used, list.data(), instanceCount[i] * sizeof(Instance));
         used += instanceCount[i];
     }
+    // Bodywork is copied only when its shape has changed since this frame slot last saw it.
+    struct Panel { uint32_t first, count, instance; int32_t vertices; };
+    Panel panels[kCarInstances];
+    size_t panelCount = 0;
+    for (const CarDraw& car : objects.cars) {
+        if (car.slot >= DrawList::kMaxCars || !car.vertices || car.vertices->size() > DrawList::kCarVertices) continue;
+        const Vec3 reach{2.5f, 2.5f, 2.5f};
+        if (!boxInView(u.viewProj[0], car.pose.position - reach, car.pose.position + reach) &&
+            !boxInView(u.viewProj[1], car.pose.position - reach, car.pose.position + reach)) continue;
+        if (f.carVersion[car.slot] != car.version) {
+            f.carVersion[car.slot] = car.version;
+            std::memcpy(static_cast<Vertex*>(f.carsMapped) + car.slot * DrawList::kCarVertices, car.vertices->data(), car.vertices->size() * sizeof(Vertex));
+        }
+        const CarModel& model = car.model ? sedanModel() : jeepModel();
+        const Vec3 x = rotate(car.pose.rotation, {1, 0, 0}), y = rotate(car.pose.rotation, {0, 1, 0}), z = rotate(car.pose.rotation, {0, 0, 1}), at = car.pose.position;
+        const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
+        for (size_t p = 0; p < kCarParts && panelCount < kCarInstances; ++p) {
+            if (car.hidden[p] || !model.parts[p].count) continue;
+            const Paint& paint = car.paints[p];
+            const uint32_t slot = uint32_t(DrawList::kMaxInstances + panelCount);
+            instances[slot] = {{{x.x, y.x, z.x, at.x}, {x.y, y.y, z.y, at.y}, {x.z, y.z, z.z, at.z}},
+                               {byte(paint.r), byte(paint.g), byte(paint.b), 255},
+                               {byte(car.sun), byte(car.ambient), uint8_t(paint.material), 255}};
+            panels[panelCount++] = {carFirstIndex_[car.model ? 1 : 0] + model.parts[p].first, model.parts[p].count, slot, int32_t(car.slot * DrawList::kCarVertices)};
+        }
+    }
     const uint32_t shadowCount = uint32_t(std::min(objects.shadows.size(), DrawList::kMaxShadows));
     if (shadowCount) std::memcpy(static_cast<char*>(f.movingMapped) + kInstanceBytes, objects.shadows.data(), shadowCount * sizeof(ContactShadow));
     const uint32_t puffCount = uint32_t(std::min(objects.puffs.size(), DrawList::kMaxPuffs));
@@ -549,6 +589,13 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
         if (instanceCount[i])
             vkCmdDrawIndexed(f.commands, shapes_[i].indexCount, instanceCount[i], shapes_[i].firstIndex,
                              shapes_[i].firstVertex, firstInstance[i]);
+    }
+
+    if (panelCount) {
+        vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, carPipeline_);
+        vkCmdBindVertexBuffers(f.commands, 0, 1, &f.cars.handle, offsets);
+        for (size_t i = 0; i < panelCount; ++i) vkCmdDrawIndexed(f.commands, panels[i].count, 1, panels[i].first, panels[i].vertices, panels[i].instance);
+        vkCmdBindVertexBuffers(f.commands, 0, 1, &vertices_.handle, offsets);
     }
 
     vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, worldPipeline_);
@@ -597,11 +644,13 @@ void Renderer::shutdown() {
         vkDestroyFence(d, f.fence, nullptr);
         destroyBuffer(&f.uniforms);
         destroyBuffer(&f.moving);
+        destroyBuffer(&f.cars);
         f = {};
     }
     vkDestroyPipeline(d, worldPipeline_, nullptr);
     vkDestroyPipeline(d, skyPipeline_, nullptr);
     vkDestroyPipeline(d, objectPipeline_, nullptr);
+    vkDestroyPipeline(d, carPipeline_, nullptr);
     vkDestroyPipeline(d, shadowPipeline_, nullptr);
     vkDestroyPipeline(d, puffPipeline_, nullptr);
     vkDestroyPipelineLayout(d, pipelineLayout_, nullptr);

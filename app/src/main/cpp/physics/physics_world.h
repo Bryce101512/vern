@@ -9,6 +9,7 @@
 
 #include "../core/math.h"
 #include "../world/scene.h"
+#include "car_model.h"
 
 namespace vern {
 
@@ -67,6 +68,17 @@ public:
         int wheelsDown = 0;
     };
     BodyId addJeep(Pose pose);
+    BodyId addSedan(Pose pose);  // parked: it can be shoved, rolled and wrecked, but not driven
+
+    // Bodywork. Crumpling is worked out only by whoever runs the car; everyone
+    // else is told its shape.
+    void setCrumple(BodyId id, bool on);
+    const SoftBody& metal(BodyId id) const;
+    const CarModel& carModel(BodyId id) const;
+    void setMetal(BodyId id, const std::vector<Vec3>& moved);  // empty: as new
+    void mendMetal(BodyId id, float amount);
+    float crumpleMicroseconds() const;  // spent on bending metal in the last step
+
     void drive(BodyId id, float throttle, float steer, float brake, float handbrake);  // throttle below 0 is reverse
     VehicleState vehicle(BodyId id) const;
     void setTyreGrip(BodyId id, int wheel, float grip);  // 1 good, less when flat

@@ -36,9 +36,6 @@ public:
         u16(uint16_t(clampf(v.rpm, 0, 9000)));
         u8(uint8_t(v.gear + 1));
         for (float s : v.spring) unit(s * 2.0f);
-        const auto small = [&](Vec3 p, float most) { for (float x : {p.x, p.y, p.z}) u8(uint8_t(int8_t(std::lround(clampf(x / most, -1, 1) * 127.0f)))); };
-        u8(uint8_t(std::min(v.dents.size(), kMaxDents)));
-        for (size_t i = 0; i < std::min(v.dents.size(), kMaxDents); ++i) { small(v.dents[i].at, 2.6f); small(v.dents[i].push, 0.5f); }
     }
     void sounds(const std::vector<WorldSound>& list) {
         u8(uint8_t(list.size()));
@@ -105,10 +102,6 @@ public:
         v.gear = int(u8()) - 1;
         if (v.gear > 8) ok_ = false;
         for (float& s : v.spring) s = unit() * 0.5f;
-        const auto small = [&](float most) { Vec3 p; for (float* x : {&p.x, &p.y, &p.z}) *x = float(int8_t(u8())) / 127.0f * most; return p; };
-        const size_t count = u8();
-        if (count > kMaxDents) ok_ = false;
-        for (size_t i = 0; i < count && ok_; ++i) { Dent d; d.at = small(2.6f); d.push = small(0.5f); v.dents.push_back(d); }
         return v;
     }
     void sounds(std::vector<WorldSound>* list) {
@@ -158,6 +151,7 @@ Bytes encode(const ClientState& m) {
     w.sounds(m.sounds);
     w.car(m.jeep);
     w.unit(m.repair);
+    w.u8(m.repairing);
     return w.out;
 }
 Bytes encode(const Snapshot& m) {
@@ -181,6 +175,40 @@ Bytes encode(const VoicePacket& m) {
     return w.out;
 }
 
+// One bit per node says whether it has moved; three bytes follow for each that has.
+constexpr float kFurthestNode = 1.15f;
+Bytes encode(const CarShape& m) {
+    Writer w(MessageType::CarShape);
+    w.u8(m.prop);
+    const size_t n = std::min(m.moved.size(), kMaxCageNodes);
+    w.u16(uint16_t(n));
+    const auto small = [](float v) { return int8_t(std::lround(clampf(v / kFurthestNode, -1, 1) * 127.0f)); };
+    const auto still = [&](Vec3 v) { return !small(v.x) && !small(v.y) && !small(v.z); };
+    for (size_t i = 0; i < n; i += 8) {
+        uint8_t bits = 0;
+        for (size_t k = 0; k < 8 && i + k < n; ++k) bits |= uint8_t(!still(m.moved[i + k]) << k);
+        w.u8(bits);
+    }
+    for (size_t i = 0; i < n; ++i)
+        if (const Vec3 v = m.moved[i]; !still(v)) for (float x : {v.x, v.y, v.z}) w.u8(uint8_t(small(x)));
+    return w.out;
+}
+
+bool decode(const Bytes& b, CarShape* m) {
+    Reader r(b, MessageType::CarShape);
+    m->prop = r.u8();
+    const size_t n = r.u16();
+    m->moved.clear();
+    if (!r.ok() || n > kMaxCageNodes) return false;
+    std::vector<uint8_t> bits((n + 7) / 8);
+    for (uint8_t& x : bits) x = r.u8();
+    m->moved.resize(n);
+    for (size_t i = 0; i < n && r.ok(); ++i)
+        if (bits[i / 8] >> (i % 8) & 1)
+            for (float* x : {&m->moved[i].x, &m->moved[i].y, &m->moved[i].z}) *x = float(int8_t(r.u8())) / 127.0f * kFurthestNode;
+    return r.done();
+}
+
 bool decode(const Bytes& b, Hello* m) { Reader r(b, MessageType::Hello); m->version = r.u16(); m->token = r.u64(); m->room = r.u32(); return r.done() && m->room < 1000000; }
 bool decode(const Bytes& b, Welcome* m) { Reader r(b, MessageType::Welcome); m->yourId = r.u8(); m->propCount = r.u8(); return r.done() && m->yourId < kMaxPlayers; }
 bool decode(const Bytes& b, Reject* m) { Reader r(b, MessageType::Reject); m->reason = RejectReason(r.u8()); return r.done(); }
@@ -195,6 +223,7 @@ bool decode(const Bytes& b, ClientState* m) {
     r.sounds(&m->sounds);
     m->jeep = r.car();
     m->repair = r.unit();
+    m->repairing = r.u8();
     return r.done();
 }
 bool decode(const Bytes& b, Snapshot* m) {

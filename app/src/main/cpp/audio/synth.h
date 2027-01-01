@@ -14,7 +14,7 @@ enum class Sound : uint8_t {
     StepAsphalt, StepConcrete, StepGrass, StepWater, Land,
     Grab, LadderGrab, LedgeGrab, Throw,
     HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall,
-    Bird, Join, Leave, MicOn, MicOff, Key, Crash, Door, Repair,
+    Bird, Join, Leave, MicOn, MicOff, Key, Crash, Door, Repair, Glass,
     Count
 };
 

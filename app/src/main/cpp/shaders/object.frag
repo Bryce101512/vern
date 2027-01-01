@@ -14,7 +14,7 @@ layout(location = 5) in vec3 inPattern;
 layout(location = 0) out vec4 outColor;
 
 void main() {
-    vec3 c = shadeSurface(inWorld, inPattern, normalize(inNormal), inColor, inLight.x, inLight.y, inMaterial, 0.0,
+    vec3 c = shadeSurface(inWorld, inPattern, normalize(gl_FrontFacing ? inNormal : -inNormal), inColor, inLight.x, inLight.y, inMaterial, 0.0,
                           frame.eye[gl_ViewIndex].xyz, frame.sunAndTime.xyz, frame.sunAndTime.w);
     outColor = vec4(c, 1.0);
 }

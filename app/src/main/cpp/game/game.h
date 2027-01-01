@@ -37,6 +37,7 @@ public:
     std::function<void(uint32_t)> onRoomChanged;  // so the app can remember it
     void setDetail(float d) { detail_ = d; }  // share of full resolution, for the board
     const Effects& effects() const { return effects_; }
+    const CarDamage& carDamage(size_t car = 0) const { return cars_[car].skin.damage(); }
     VehicleNet jeepLook() const { return online_.jeep(); }
     bool showOwnHead = false;  // used by tests to picture the body from outside
 
@@ -61,7 +62,8 @@ private:
     void rideJeep(const PlayerInput& input);
     void getOut(const PlayerInput& input);
     void drawJeep(float dt);
-    void dentJeep(const std::vector<PhysicsWorld::Impact>& hits);
+    void followCars();
+    void drawSedans(float dt);
     void useWrench(float dt);
     float ambientAt(Vec3 point) const;
     float sunAt(Vec3 point) const;
@@ -80,7 +82,14 @@ private:
     float flipped_ = 0;        // seconds the jeep has been lying on its side
     float jeepSun_ = 1, sincePlacard_ = 99;
     Effects effects_;
-    Dents dents_;              // the jeep's, while we run it
+    struct Car {
+        size_t prop = 0;
+        CarSkin skin;
+        CarDamage before;      // to notice what has just broken
+        float smoke = 1;
+    };
+    std::vector<Car> cars_;    // the jeep first
+    float worstCrumple_ = 0;   // milliseconds, for the board
     bool ranJeep_ = false;
     float clank_ = 0;
     Vec3 wrenchWas_;

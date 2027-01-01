@@ -58,7 +58,7 @@ public:
     // The jeep: what we report while we run it, and what to show whoever runs it.
     void setJeep(const VehicleNet& v) { ourJeep_ = v; }
     VehicleNet jeep() const;
-    void mendJeep(float amount) { repair_ += amount; }
+    void mendCar(size_t index, float amount) { repair_ += amount; repairing_ = uint8_t(index); }
     bool takeSeatLost() { return std::exchange(seatLost_, false); }  // someone else sat there first
     const std::vector<std::unique_ptr<Remote>>& others() const { return others_; }
 
@@ -71,7 +71,11 @@ private:
         bool letGo = false;          // told the server it is at rest, awaiting its answer
         Vec3 offset;                 // hides the jump when control changes hands
         Pose shown;
+        bool car = false;
+        uint32_t sentShape = 0;      // version of the bodywork the server has
+        float sinceShape = 0;
     };
+    void sendShapes(float dt, Prop* only = nullptr);
 
     void joinedServer(const Welcome& welcome, const Player& player);
     void leftServer();
@@ -102,6 +106,8 @@ private:
     uint32_t seatSince_ = 0;  // message number that first mentioned the seat we are in
     bool seatLost_ = false;
     float repair_ = 0;
+    uint8_t repairing_ = 0;
+    std::deque<std::pair<double, CarShape>> shapes_;  // bent cars, waiting for the picture to catch up
     std::vector<WorldSound> outbox_, due_;
     std::deque<std::pair<double, WorldSound>> early_;  // waiting for the picture to catch up
     std::vector<VoicePacket> speech_;

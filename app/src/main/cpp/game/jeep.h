@@ -5,6 +5,7 @@
 #include "../net/protocol.h"
 #include "../physics/physics_world.h"
 #include "../render/draw_list.h"
+#include "car_skin.h"
 
 namespace vern {
 
@@ -40,7 +41,8 @@ public:
     bool reverse() const { return reverse_; }
 
     // `state` is what everyone can see of the car; `pose` is where to draw it.
-    void draw(DrawList& out, Pose pose, const VehicleNet& state, float speed, bool occupied[kSeats + 1], float dt);
+    // `metal` is its bodywork, `skin` the sheet metal made from it.
+    void draw(DrawList& out, Pose pose, const VehicleNet& state, const SoftBody& metal, const CarSkin& skin, float speed, bool occupied[kSeats + 1], float dt);
 
     static Pose wheelPose(float angle);  // steering wheel in the car's space: +Z along the column toward the driver
     static constexpr float kWheelRadius = 0.190f;
@@ -59,5 +61,8 @@ private:
     float roll_ = 0;          // how far the road wheels have rolled, for drawing
     bool atLock_ = false;
 };
+
+// A parked car. `slot` is its place in DrawList::cars.
+void drawSedan(DrawList& out, uint8_t slot, Pose pose, const SoftBody& metal, const CarSkin& skin, Paint paint);
 
 }  // namespace vern

@@ -38,6 +38,7 @@ ServerWorld::ServerWorld() {
         Prop p;
         p.home = spec.home;
         p.body = addPropBody(physics_, spec);
+        p.car = isCar(spec.kind);
         props_.push_back(p);
     }
 }
@@ -60,6 +61,8 @@ int ServerWorld::join(uint64_t token, double now) {
     p = Player{};
     p.connected = true;
     p.token = token;
+    for (size_t i = 0; i < props_.size(); ++i)
+        if (props_[i].car && physics_.metal(props_[i].body).isDented()) p.toSee.push_back(uint8_t(i));
     return place;
 }
 
@@ -70,21 +73,53 @@ void ServerWorld::leave(int id, double now) {
     p.keepUntil = now + kKeepPlace;
     if (p.outline != kNoBody) physics_.removeBody(p.outline);
     p.outline = kNoBody;
-    for (Prop& prop : props_) if (prop.owner == id) release(prop);  // it falls, or flies on
+    for (Prop& prop : props_) if (prop.owner == id) { prop.releasedAt = now; release(prop); }  // it falls, or flies on
     if (playerCount() == 0) emptySince_ = now;
     tidy_ = false;
+}
+
+// -------------------------------------------------------------- bent metal
+
+void ServerWorld::showShape(size_t index, int except) {
+    for (int i = 0; i < kMaxPlayers; ++i) {
+        std::vector<uint8_t>& list = players_[i].toSee;
+        if (i != except && players_[i].connected && std::find(list.begin(), list.end(), index) == list.end()) list.push_back(uint8_t(index));
+    }
+}
+
+bool ServerWorld::receiveShape(int id, const CarShape& shape, double now) {
+    if (shape.prop >= props_.size() || !props_[shape.prop].car) return false;
+    Prop& prop = props_[shape.prop];
+    // Only from whoever runs the car, or did until a moment ago.
+    if (prop.owner != id && !(prop.owner == kNobody && prop.lastOwner == id && now - prop.releasedAt < 1.5)) return false;
+    if (!shape.moved.empty() && shape.moved.size() != physics_.metal(prop.body).cage().nodes.size()) return false;
+    physics_.setMetal(prop.body, shape.moved);
+    showShape(shape.prop, id);
+    return true;
+}
+
+std::vector<CarShape> ServerWorld::shapesFor(int id) {
+    std::vector<CarShape> out;
+    for (uint8_t i : std::exchange(players_[id].toSee, {})) {
+        CarShape s;
+        s.prop = i;
+        const SoftBody& metal = physics_.metal(props_[i].body);
+        if (metal.isDented()) for (size_t n = 0; n < metal.cage().nodes.size(); ++n) s.moved.push_back(metal.moved(n));
+        out.push_back(std::move(s));
+    }
+    return out;
 }
 
 // ----------------------------------------------------------------- objects
 
 void ServerWorld::release(Prop& prop) {
+    prop.lastOwner = prop.owner;
     prop.owner = kNobody;
     prop.claim = Claim::None;
     if (&prop == &props_[kJeep]) {  // nobody at the wheel: roll to a stop and stay there
         physics_.drive(prop.body, 0, 0, 0.35f, 1);
         VehicleNet parked;
         parked.wheel = jeep_.wheel;
-        parked.dents = std::move(jeep_.dents);
         jeep_ = std::move(parked);
     }
     physics_.setMotion(prop.body, false, true);  // also wakes it, so the change is sent
@@ -93,7 +128,7 @@ void ServerWorld::release(Prop& prop) {
 bool ServerWorld::mayClaim(int id, const Prop& prop, const PropNet& wanted) const {
     const PlayerNet& me = players_[id].state;
     const Vec3 at = physics_.pose(prop.body).position;
-    if (length(wanted.pose.position - at) > 4.0f) return false;
+    if (length(wanted.pose.position - at) > 4.0f || (prop.car && wanted.claim == Claim::Hold && &prop != &props_[kJeep])) return false;
     if (&prop == &props_[kJeep]) return wanted.claim == Claim::Hold && me.seat == uint8_t(Seat::Driver);
     if (wanted.claim == Claim::Hold) {
         if (prop.owner != kNobody && prop.claim == Claim::Hold) return false;  // already in someone's hand
@@ -106,20 +141,20 @@ bool ServerWorld::mayClaim(int id, const Prop& prop, const PropNet& wanted) cons
     if (prop.owner != kNobody) return false;
     if (length(me.feet - wanted.pose.position) < 3.5f) return true;
     for (const Prop& other : props_)  // knocked over by something this player threw
-        if (other.owner == id && length(physics_.pose(other.body).position - wanted.pose.position) < (&other == &props_[kJeep] ? 4.5f : 2.0f)) return true;
+        if (other.owner == id && length(physics_.pose(other.body).position - wanted.pose.position) < (other.car && prop.car ? 20.0f : other.car ? 4.5f : 2.0f)) return true;  // cars are claimed before they are hit
     return false;
 }
 
 void ServerWorld::applyOwner(Prop& prop, PropNet s, double now, float late) {
     // Messages arrive unevenly. At driving speed even 30 ms is a third of a
     // metre, which a passenger would feel, so move the car to where it is by now.
-    if (&prop == &props_[kJeep]) s.pose = after(s.pose, s.velocity, s.spin, late);
-    const float top = &prop == &props_[kJeep] ? kMaxCarSpeed : kMaxPropSpeed;
+    if (prop.car) s.pose = after(s.pose, s.velocity, s.spin, late);
+    const float top = prop.car ? kMaxCarSpeed : kMaxPropSpeed;
     const float allowed = 1.0f + top * float(std::min(now - prop.heardAt, 1.0));
     if (length(s.pose.position - physics_.pose(prop.body).position) > std::max(allowed, 4.0f)) return;
     prop.heardAt = now;
     prop.heard = s;
-    const bool car = &prop == &props_[kJeep];  // its driver works out the springs and tyres
+    const bool car = prop.car;  // whoever runs it works out the springs, tyres and metal
     physics_.setMotion(prop.body, !car && s.claim == Claim::Hold, !car && s.claim != Claim::Hold);
     physics_.teleport(prop.body, s.pose);
     physics_.setVelocity(prop.body, limit(s.velocity, top), limit(s.spin, 30.0f));
@@ -187,11 +222,13 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
             if (i != id && players_[i].connected && players_[i].toHear.size() < 24) players_[i].toHear.push_back(sound);
     }
 
-    // Mending the jeep with a wrench: only beside it, and only while nobody drives.
-    if (in.repair > 0 && props_[kJeep].owner == kNobody && !p.state.seat &&
-        length(p.state.feet - physics_.pose(props_[kJeep].body).position) < 5.0f) {
-        repairDents(jeep_.dents, std::min(in.repair, 0.10f));
-        props_[kJeep].changedAt = now;
+    // Mending a car with a wrench: only beside it, and only while nobody drives.
+    if (in.repair > 0 && in.repairing < props_.size() && props_[in.repairing].car) {
+        Prop& car = props_[in.repairing];
+        if (car.owner == kNobody && !p.state.seat && length(p.state.feet - physics_.pose(car.body).position) < 5.0f) {
+            physics_.mendMetal(car.body, std::min(in.repair, 0.10f));
+            car.mended = true;
+        }
     }
 
     bool listed[256] = {};
@@ -207,10 +244,10 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
         prop.claim = n.claim;
         applyOwner(prop, n, now, late);
         if (n.id == kJeep) jeep_ = in.jeep;
-        if (n.claim == Claim::None) release(prop);
+        if (n.claim == Claim::None) { prop.releasedAt = now; release(prop); }
     }
     for (size_t i = 0; i < props_.size(); ++i)
-        if (props_[i].owner == id && !listed[i]) release(props_[i]);
+        if (props_[i].owner == id && !listed[i]) { props_[i].releasedAt = now; release(props_[i]); }
 }
 
 void ServerWorld::step(float dt, double now) {
@@ -224,11 +261,22 @@ void ServerWorld::step(float dt, double now) {
     for (Prop& prop : props_)
         if (prop.owner == kNobody && propIsLost(physics_.pose(prop.body).position)) {
             physics_.teleport(prop.body, prop.home);
-            if (&prop == &props_[kJeep]) jeep_.dents.clear();  // a fresh one
+            if (prop.car) { physics_.setMetal(prop.body, {}); showShape(size_t(&prop - props_.data()), -1); }  // a fresh one
+        }
+
+    for (size_t i = 0; i < props_.size(); ++i)
+        if (props_[i].mended && now - props_[i].shownAt > 0.2) {
+            props_[i].mended = false;
+            props_[i].shownAt = now;
+            showShape(i, -1);
         }
 
     if (!tidy_ && playerCount() == 0 && now - emptySince_ > kTidyAfter) {
-        for (Prop& prop : props_) { release(prop); physics_.teleport(prop.body, prop.home); }
+        for (Prop& prop : props_) {
+            release(prop);
+            physics_.teleport(prop.body, prop.home);
+            if (prop.car) physics_.setMetal(prop.body, {});
+        }
         jeep_ = {};
         tidy_ = true;
     }
@@ -261,7 +309,7 @@ Snapshot ServerWorld::snapshotFor(int id, double now, bool everything) {
         }
         // Physics runs in steps, so its answer is up to one step old. For a car being
         // driven, work out exactly where it is at the time written on this message.
-        if (i == kJeep && n.owner != kNobody && now - props_[i].heardAt < 0.25)
+        if (props_[i].car && n.owner != kNobody && now - props_[i].heardAt < 0.25)
             n.pose = after(props_[i].heard.pose, props_[i].heard.velocity, props_[i].heard.spin, float(now - props_[i].heardAt));
         s.props.push_back(n);
     }

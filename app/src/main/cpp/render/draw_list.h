@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../core/math.h"
+#include "../physics/car_model.h"
 #include "../world/scene.h"
 
 namespace vern {
@@ -47,7 +48,21 @@ struct Paint {
     Material material = Material::Plain;
 };
 
+// A car's bodywork: one of the meshes in physics/car_model.h, as bent as it is now.
+struct CarDraw {
+    uint8_t model = 0;       // 0 jeep, 1 sedan
+    uint8_t slot = 0;        // each car on the map keeps its own, so an unchanged shape need not be sent again
+    uint32_t version = 0;
+    const std::vector<Vertex>* vertices = nullptr;
+    Pose pose;
+    float sun = 1, ambient = 1;
+    Paint paints[kCarParts];
+    bool hidden[kCarParts] = {};
+};
+
 struct DrawList {
+    static constexpr size_t kMaxCars = 12;
+    static constexpr size_t kCarVertices = 4096;
     static constexpr size_t kMaxInstances = 4096;
     static constexpr size_t kMaxShadows = 128;
     static constexpr size_t kMaxPuffs = 320;
@@ -55,6 +70,7 @@ struct DrawList {
     std::vector<Instance> shapes[size_t(Shape::Count)];
     std::vector<ContactShadow> shadows;
     std::vector<Puff> puffs;  // furthest first
+    std::vector<CarDraw> cars;
     float sun = 1.0f;      // light applied to whatever is added next
     float ambient = 0.9f;
     Pose space;            // everything added is placed relative to this
@@ -63,6 +79,7 @@ struct DrawList {
         for (auto& s : shapes) s.clear();
         shadows.clear();
         puffs.clear();
+        cars.clear();
         space = {};
     }
 

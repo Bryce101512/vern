@@ -37,7 +37,7 @@ void main() {
 
     outWorld = world;
     outPattern = p * sqrt(size2);
-    outColor = inColor.rgb;
+    outColor = mix(inColor.rgb, vec3(0.16, 0.15, 0.145), max(inNormal.w, 0.0) * 0.8);  // paint rubbed down to bare metal
     outLight = inSurface.xy;
     outMaterial = int(inSurface.z * 255.0 + 0.5);
     gl_Position = frame.viewProj[gl_ViewIndex] * vec4(world, 1.0);

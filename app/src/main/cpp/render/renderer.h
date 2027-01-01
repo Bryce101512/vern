@@ -73,12 +73,15 @@ private:
         VkDescriptorSet descriptors = VK_NULL_HANDLE;
         Buffer moving;  // this frame's instances, then its contact shadows
         void* movingMapped = nullptr;
+        Buffer cars;     // bodywork, a fixed stretch for each car
+        void* carsMapped = nullptr;
+        uint32_t carVersion[DrawList::kMaxCars] = {};
     };
     struct ShapeRange {
         uint32_t firstIndex = 0, indexCount = 0;
         int32_t firstVertex = 0;
     };
-    enum class Layout { None, World, Object, Shadow, Puff };
+    enum class Layout { None, World, Object, Car, Shadow, Puff };
 
     bool findMemory(uint32_t typeBits, VkMemoryPropertyFlags wanted, uint32_t* index) const;
     bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, Buffer* out);
@@ -106,6 +109,8 @@ private:
     VkPipeline worldPipeline_ = VK_NULL_HANDLE;
     VkPipeline skyPipeline_ = VK_NULL_HANDLE;
     VkPipeline objectPipeline_ = VK_NULL_HANDLE;
+    VkPipeline carPipeline_ = VK_NULL_HANDLE;  // the same, but both sides of the metal show
+    uint32_t carFirstIndex_[2] = {};
     VkPipeline shadowPipeline_ = VK_NULL_HANDLE;
     VkPipeline puffPipeline_ = VK_NULL_HANDLE;
     std::vector<Chunk> chunks_;

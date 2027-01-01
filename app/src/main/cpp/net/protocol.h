@@ -10,13 +10,12 @@
 #include <vector>
 
 #include "../core/math.h"
-#include "../game/damage.h"
 
 namespace vern {
 
 // Raise this whenever the format or the prop list changes. The server turns
 // away headsets with a different number and they show "UPDATE NEEDED".
-inline constexpr uint16_t kProtocolVersion = 5;
+inline constexpr uint16_t kProtocolVersion = 6;
 
 inline constexpr int kMaxPlayers = 8;
 inline constexpr uint8_t kNobody = 0xff;
@@ -52,7 +51,6 @@ struct VehicleNet {
     float rpm = 0;       // 0 when switched off
     int gear = 1;
     float spring[4] = {0.31f, 0.31f, 0.31f, 0.31f};
-    Dents dents;
 };
 
 struct PropNet {
@@ -64,8 +62,8 @@ struct PropNet {
 };
 
 // Short sounds caused by a player, heard by everyone.
-enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door, Repair };
-inline constexpr uint8_t kWorldSoundKinds = 13;
+enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door, Repair, Glass };
+inline constexpr uint8_t kWorldSoundKinds = 14;
 struct WorldSound {
     WorldSoundKind kind = WorldSoundKind::Grab;
     Vec3 position;
@@ -89,7 +87,8 @@ struct ClientState {
     std::vector<PropNet> props;  // everything this player controls or has just let go of
     std::vector<WorldSound> sounds;
     VehicleNet jeep;     // read only from whoever drives it
-    float repair = 0;    // share of the jeep's damage this player has just mended
+    float repair = 0;    // share of a car's damage this player has just mended
+    uint8_t repairing = 0;  // which car
 };
 
 struct Snapshot {
@@ -110,7 +109,15 @@ struct VoicePacket {
 };
 inline constexpr size_t kMaxSpeech = 400;
 
-enum class MessageType : uint8_t { Hello = 1, Welcome = 2, Reject = 3, ClientState = 4, Snapshot = 5, Voice = 6 };
+// How a car's metal has been bent: how far each node of its cage has moved.
+// Sent only while the shape is changing. Empty means as new.
+struct CarShape {
+    uint8_t prop = 0;
+    std::vector<Vec3> moved;
+};
+inline constexpr size_t kMaxCageNodes = 512;
+
+enum class MessageType : uint8_t { Hello = 1, Welcome = 2, Reject = 3, ClientState = 4, Snapshot = 5, Voice = 6, CarShape = 7 };
 
 Bytes encode(const Hello&);
 Bytes encode(const Welcome&);
@@ -118,6 +125,7 @@ Bytes encode(const Reject&);
 Bytes encode(const ClientState&);
 Bytes encode(const Snapshot&);
 Bytes encode(const VoicePacket&);
+Bytes encode(const CarShape&);
 
 // Each returns false if the bytes are not a well-formed message of that type.
 bool decode(const Bytes&, Hello*);
@@ -126,6 +134,7 @@ bool decode(const Bytes&, Reject*);
 bool decode(const Bytes&, ClientState*);
 bool decode(const Bytes&, Snapshot*);
 bool decode(const Bytes&, VoicePacket*);
+bool decode(const Bytes&, CarShape*);
 
 VehicleNet blend(const VehicleNet& a, const VehicleNet& b, float t);
 PlayerNet blend(const PlayerNet& a, const PlayerNet& b, float t);

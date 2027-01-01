@@ -64,12 +64,14 @@ It behaves like a car: the steering wheel turns 450 degrees each way, the front 
 to 35 degrees, and the wheel straightens itself as you roll. Tyres slide if you ask too much of them and
 grip less on grass. If it ends up on its roof, stay in the driver's seat for two seconds.
 
-**Crashes** bend the jeep where it was hit. A crushed front weakens the engine, which smokes, then
-burns; a bent front pulls to one side; a hard hit on a wheel flattens the tyre. It always keeps
-enough power to limp home. To mend it, get out and work a wrench against the body. There is
-one on the table at the start and one in the garage (east, on the industrial lane).
+**Crashes** crumple the metal where it was hit, by as much as the speed deserves. Nine parked cars
+around the city crumple too: try them. A crushed front weakens the engine, which smokes, then
+burns; a bent front pulls to one side; a hard hit on a wheel flattens the tyre. Glass breaks and
+bumpers come off. The jeep always keeps enough power to limp home. To mend a car, work a wrench
+against its body. There is one on the table at the start and one in the garage (east, on the
+industrial lane). After a crash the board shows the most time the metal took in one frame.
 
-![A wrecked jeep](docs/damage.png)
+![The jeep and a parked car after a crash](docs/damage.png)
 
 To climb over a wall or barrier, grab its top edge and pull down. Things to try: the
 table in front of you, the crates, the barrier, and the ladder to the red building's roof.

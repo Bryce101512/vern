@@ -102,10 +102,27 @@ Not in yet: hiding what is behind a building, and foveated rendering.
 
 ## How damage works
 
-Every hard knock leaves a **dent**: a place, a direction and a depth, at most eight of them
-(`game/damage.cpp`). Panels near a dent are drawn in pieces that follow the metal; engine power,
-steering pull and flat tyres are worked out from the same dents. A dent is six bytes, so all players
-see the same wreck. Smoke, dust, sparks and debris (`game/effects.cpp`) are made by each
+Each car's bodywork is a **cage** of 300 to 450 points joined by 1,300 to 2,300 beams
+(`physics/car_model.cpp`), the idea BeamNG uses. A beam holds its length up to a certain force and
+beyond that gives way for good.
+
+- **Only while crashing.** Otherwise the cage sleeps and costs nothing: the car is an ordinary rigid
+  body. A hit faster than 1.4 m/s wakes it (`physics/soft_body.cpp`), and only the third of the car
+  around the hit is worked out, ten small steps a frame. It sleeps again once the metal is still.
+- **The metal does the stopping.** The rigid contact is switched off and the force in the beams slows
+  the cabin. Two crumpling cars share one force between them.
+- **Afterwards** the boxes the physics uses are refitted to the crushed shape.
+- **Drawing:** every corner of the sheet metal follows the four nearest points (`game/car_skin.cpp`), plus
+  small creases and worn paint where the metal is strained. It is sent to the GPU only when it changes.
+- **Consequences** (engine, steering pull, tyres, broken glass, lost bumpers) are read from the shape.
+- **Online:** the headset running a car works out its crash and sends the shape, about 1 KB, up to eight
+  times a second while it changes. A parked car is taken over just before it is hit, so one headset
+  works out both sides. The server keeps the shapes for people who join later.
+
+On the development PC one crashing car takes about 0.3 ms a frame and two about 0.7, with peaks up to
+about 1.5. A Quest 3 has not been measured yet; the board shows its figure.
+
+Smoke, dust, sparks and debris (`game/effects.cpp`) are made by each
 headset from what it knows has happened, and drawn as cards in one GPU call.
 
 ## How the jeep works
