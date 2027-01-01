@@ -219,6 +219,7 @@ It redeploys on every push, which drops players for a moment; they reconnect by 
 | Private rooms on a real server: two rooms at once, full rooms, guessing codes | Pass |
 | Sound: direction, distance, walls, echoes, loudness, voice quality under an uneven network (`tests/test_sound.cpp`) | Pass, measured by computer, not by ear |
 | Matches: taking flags, score and clock, getting up armed, changing sides, and bots fighting for two minutes and making way for a friend (`tests/test_online.cpp`) | Pass |
+| Grenades, smoke and rockets: throwing, fuses, damage by distance, cover, bent cars, both players seeing the same blast, and refusing made-up ones (`tests/test_game.cpp`, `tests/test_online.cpp`) | Pass |
 | Encrypted connection with the headset's own network code, including refusing fake servers | Pass |
 | The whole app on a simulated headset and software GPU, with memory checking | 1,500 frames, no leaks; also pause/resume, lost tracking, no floor data, unsupported headset |
 | Built into a signed APK by GitHub | See the Actions tab |

@@ -154,6 +154,22 @@ headset from what it knows has happened, and drawn as cards in one GPU call.
   it cannot fire that fast, and that there is no wall between, and only then takes health away.
 - **Health** is kept by the server. Hurt and knocked-out views are a tint in the shaders (`withMood` in `frame.glsl`).
 
+## How explosions work
+
+`game/blast.h` holds the numbers and the effect on objects, and is shared with the server. A grenade is an
+ordinary prop, so throwing, bouncing, handing over and smoothing all come from the prop code. Its state byte
+says how far along it is (on the chest, pin in, pin out, lit, smoking). Each player owns three of them; unused
+ones wait out of sight. The thrower's headset moves it and the **server** runs the fuse and decides the blast.
+
+A rocket is a shot like any other: every headset flies its own copy. The one who fired it reports where it
+ended, and `net/server_blasts.cpp` checks that such a rocket was fired and could have got there.
+
+A blast is one small message. The server works out who is hurt (distance, and whether they are in view) and
+pushes whatever nobody is running; each headset pushes and dents what it runs itself. Cars are bent in one go
+by `PhysicsWorld::dent` instead of by the crash simulation, which keeps an explosion cheap. Smoke clouds are not
+particles but the same seventeen soft balls on every headset, so nobody sees through a cloud that blinds
+someone else. Inside one, the shaders hide the view by distance.
+
 ## How matches work
 
 - **The rules** (`net/match.cpp`) know only who stands where. The server runs them and sends the result with every snapshot: owner and
