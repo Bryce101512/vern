@@ -10,7 +10,7 @@ namespace vern {
 namespace {
 
 constexpr size_t kMaxMessage = 64 * 1024;
-constexpr size_t kMaxWaiting = 90;  // about three seconds of traffic
+constexpr size_t kMaxWaiting = 300;  // a few seconds of traffic
 
 uint64_t randomNumber() {
     std::random_device device;

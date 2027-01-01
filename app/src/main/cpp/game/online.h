@@ -11,6 +11,7 @@
 
 #include <deque>
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "../net/net_client.h"
@@ -36,6 +37,12 @@ public:
     bool mayGrab(BodyId body) const;
     void finish(float dt, const Player& player);
 
+    // Sounds: ours go out with the next message, theirs come back when it is time to hear them.
+    void send(const WorldSound& s) { if (joined_ && outbox_.size() < 8) outbox_.push_back(s); }
+    std::vector<WorldSound> takeSounds() { return std::exchange(due_, {}); }
+    void sendSpeech(const Bytes& speech) { if (joined_) link_->send(encode(VoicePacket{kNobody, speech})); }
+    std::vector<VoicePacket> takeSpeech() { return std::exchange(speech_, {}); }
+
     LinkStatus status() const { return link_ ? link_->status() : LinkStatus::Off; }
     bool joined() const { return joined_; }
     int myId() const { return joined_ ? myId_ : 0; }
@@ -57,6 +64,7 @@ private:
     void joinedServer(const Welcome& welcome, const Player& player);
     void leftServer();
     void accept(Player& player);
+    bool fillIn(Snapshot* s) const;
     void take(Prop& prop, Claim claim);
     void giveUp(Prop& prop);
     const PropNet* newest(size_t index) const;
@@ -75,6 +83,9 @@ private:
     uint32_t sequence_ = 0;
     double clock_ = 0, offset_ = 0;  // our time minus server time
     float sinceSent_ = 0;
+    std::vector<WorldSound> outbox_, due_;
+    std::deque<std::pair<double, WorldSound>> early_;  // waiting for the picture to catch up
+    std::vector<VoicePacket> speech_;
     // Which two snapshots to draw between, worked out once per frame.
     size_t before_ = 0, after_ = 0;
     float between_ = 0, beyond_ = 0;

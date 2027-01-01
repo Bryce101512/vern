@@ -50,6 +50,7 @@ struct SceneMesh {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
     std::vector<Solid> solids;  // the ground itself (y = 0) is not listed
+    std::vector<Vec3> trees;    // middle of each crown, for the sound of leaves
 };
 
 // The table near the starting point. Loose objects are placed on it by the game.

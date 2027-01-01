@@ -20,6 +20,7 @@ VERN/
     world/                        map geometry, baked light, solid boxes
     physics/                      rigid bodies and the walking capsule (Jolt)
     player/                       movement, hands, climbing, visible body
+    audio/                        sound synthesis, 3D mixer, voice, AAudio device
     game/                         ties the above together, loose objects, online sync
     net/                          messages, WebSocket, TLS, and the server's shared world
     render/                       Vulkan renderer, and the list of things to draw
@@ -37,7 +38,8 @@ VERN/
 `core`, `world`, `physics`, `player` and `game` never include Vulkan or OpenXR. That
 is what makes `tests/test_game.cpp` possible: it plays the game with scripted hands.
 
-Folders to add when their phase starts: `audio/` and `assets/`. `cmake/jolt.cmake` downloads Jolt Physics 5.7.0 (MIT licence) at build time.
+Folder to add when its phase starts: `assets/`. `cmake/` downloads Jolt Physics 5.7.0 (MIT licence) and the
+Opus voice codec 1.5.2 (BSD licence) at build time.
 
 ## One frame
 
@@ -78,6 +80,19 @@ Known limits, to revisit before combat: WebSocket runs over TCP, so one lost pac
 the next ones; hits will need a faster UDP transport, a host that supports it, and rewinding
 for lag. Anyone with the APK can join; there are no accounts or private rooms yet.
 
+## How sound works
+
+- **The mixer** runs on Android's audio thread and talks to the game only through lock-free
+  queues. Each source reaches the two ears with its own delay, loudness and brightness.
+- **Surroundings** are measured by one ray per frame: nearby walls raise the echo and set
+  how late it arrives. Rays to each sound decide how much walls muffle it.
+- **Every sound is synthesised** at start-up, so there are no audio files yet. Recordings
+  can replace any of them in `SoundBank` later.
+- **Shared sounds:** the headset that causes a knock, throw or climb plays it at once and
+  sends it to the others. Footsteps come from each avatar's own feet.
+- **Voice** is Opus at 24 kbit/s in 20 ms packets, sent only while you speak. Receivers
+  collect 70 ms before playing and skip ahead after a stall.
+
 ## Choices already made for Quest 3
 
 | Choice | Why |
@@ -102,8 +117,8 @@ the real map in Phase 3, when there is something to measure.
 | Models, textures | glTF via cgltf; KTX2 with ASTC compression | 3 |
 | Level of detail | meshoptimizer | 3 |
 | Network transport | WebSocket over the system's TLS (**in use**); a UDP transport for combat | networking, 6 |
-| Spatial sound | Steam Audio, with Oboe for output | 6 to 8 |
-| Voice chat | Opus | networking |
+| Spatial sound | Our own mixer over AAudio (**in use**); Steam Audio if maps need more | 6 to 8 |
+| Voice chat | Opus (**in use**) | networking |
 
 All are open source. Licences and versions get checked again when each is added.
 
@@ -120,7 +135,7 @@ distortion should stay out of the headset view because it causes motion sickness
 
 1. Foundation (done)
 2. Player: hands, body, movement, grabbing (done)
-3. **Two-player networking prototype (this stage)**
+3. Two-player networking prototype (done), then **voice chat and sound (this stage)**
 4. Raven City map, streaming, level of detail, foveation
 5. Jeep, then other ground vehicles
 6. Helicopter, then planes

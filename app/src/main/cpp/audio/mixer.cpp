@@ -1,0 +1,350 @@
+#include "mixer.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace vern {
+namespace {
+
+constexpr int kBlock = 64;
+constexpr float kRate = float(kSampleRate);
+constexpr float kSoundSpeed = 343.0f;
+constexpr int kVoices = 40;
+constexpr float kRadioNear = 24.0f, kRadioFar = 34.0f;  // metres over which speech becomes radio
+
+float coefficient(float hz) { return 1.0f - std::exp(-6.2831853f * std::min(hz, 20000.0f) / kRate); }
+
+struct Random {
+    uint32_t s = 0x9e3779b9u;
+    float next() { s ^= s << 13; s ^= s >> 17; s ^= s << 5; return float(int32_t(s)) / 2147483648.0f; }
+};
+
+// Places one mono source in the space around the head.
+class Placed {
+public:
+    void reset() { *this = Placed{}; }
+    // gain: loudness at one metre. rolloff: how fast it fades (1 is natural).
+    void aim(const Pose& head, Vec3 position, float gain, float rolloff, float blocked) {
+        const Vec3 local = rotate(conjugate(head.rotation), position - head.position);
+        const float d = std::max(length(local), 0.05f);
+        const Vec3 dir = local * (1.0f / d);
+        const float loud = gain * std::pow(1.0f / std::max(d, 1.0f), rolloff) * mixf(1.0f, 0.32f, blocked);
+        const float close = clampf(d / 0.3f, 0, 1);  // sounds at your own head have no side
+        const float behind = clampf(dir.z, 0, 1);
+        const float side = std::asin(clampf(dir.x, -1, 1)) * close;
+        const float lag = 0.0875f / kSoundSpeed * (std::fabs(side) + std::sin(std::fabs(side))) * kRate;
+        for (int e = 0; e < 2; ++e) {
+            const float toward = (e ? dir.x : -dir.x) * close;
+            goalDelay_[e] = toward < 0 ? lag : 0.0f;
+            goalGain_[e] = loud * mixf(0.42f, 1.0f, toward * 0.5f + 0.5f) * mixf(1.0f, 0.86f, behind);
+            float hz = 2400.0f * std::pow(18000.0f / 2400.0f, clampf((toward + 0.75f) / 1.2f, 0, 1));
+            hz *= mixf(1.0f, 0.50f, behind) * std::exp(-d / 140.0f);
+            hz = mixf(hz, std::min(hz, 750.0f), blocked);
+            goalCut_[e] = coefficient(std::max(hz, 250.0f));
+        }
+        blocked_ = blocked;
+        send_ = gain * std::pow(1.0f / std::max(d, 1.0f), rolloff * 0.55f) * 0.5f * mixf(1.0f, 0.6f, blocked);
+        if (fresh_) {
+            for (int e = 0; e < 2; ++e) { gain_[e] = goalGain_[e]; delay_[e] = goalDelay_[e]; cut_[e] = goalCut_[e]; }
+            fresh_ = false;
+        }
+    }
+    void add(const float* in, float* out, float* echo) {
+        float stepGain[2], stepDelay[2], stepCut[2];
+        for (int e = 0; e < 2; ++e) {
+            stepGain[e] = (goalGain_[e] - gain_[e]) / kBlock;
+            stepDelay[e] = (goalDelay_[e] - delay_[e]) / kBlock;
+            stepCut[e] = (goalCut_[e] - cut_[e]) / kBlock;
+        }
+        for (int i = 0; i < kBlock; ++i) {
+            line_[at_ & 63] = in[i];
+            for (int e = 0; e < 2; ++e) {
+                gain_[e] += stepGain[e];
+                delay_[e] += stepDelay[e];
+                cut_[e] += stepCut[e];
+                const int whole = int(delay_[e]);
+                const float part = delay_[e] - float(whole);
+                const float a = line_[(at_ - unsigned(whole)) & 63], b = line_[(at_ - unsigned(whole) - 1) & 63];
+                low_[e] += cut_[e] * (a + (b - a) * part - low_[e]);
+                low2_[e] += cut_[e] * (low_[e] - low2_[e]);  // walls get the steeper of the two curves
+                out[i * 2 + e] += mixf(low_[e], low2_[e], blocked_) * gain_[e];
+            }
+            echo[i] += in[i] * send_;
+            ++at_;
+        }
+    }
+
+private:
+    bool fresh_ = true;
+    unsigned at_ = 0;
+    std::array<float, 64> line_{};
+    float gain_[2] = {}, delay_[2] = {}, cut_[2] = {}, low_[2] = {}, low2_[2] = {};
+    float goalGain_[2] = {}, goalDelay_[2] = {}, goalCut_[2] = {};
+    float send_ = 0, blocked_ = 0;
+};
+
+// The street answering back: one clear slap from the nearest walls, then a
+// short wash of later reflections.
+class Echo {
+public:
+    void run(const float* in, float* out, const Surroundings& s) {
+        wet_ += (s.enclosure * 0.34f - wet_) * 0.01f;
+        const float goal = clampf(2.0f * s.wallDistance / kSoundSpeed, 0.012f, 0.16f) * kRate;
+        for (int i = 0; i < kBlock; ++i) {
+            slapDelay_ += (goal - slapDelay_) * 0.0002f;
+            early_[at_ % kEarly] = in[i];
+            const float left = tap(slapDelay_), right = tap(slapDelay_ * 1.31f + 37.0f);
+            slapLow_[0] += 0.30f * (left - slapLow_[0]);
+            slapLow_[1] += 0.30f * (right - slapLow_[1]);
+
+            float taps[8], sum = 0;
+            for (int k = 0; k < 8; ++k) { taps[k] = lines_[k][at_ % kLengths[k]]; sum += taps[k]; }
+            sum *= 0.25f;
+            const float feed = (slapLow_[0] + slapLow_[1]) * 0.35f;
+            for (int k = 0; k < 8; ++k) {
+                damp_[k] += 0.34f * (taps[k] - sum - damp_[k]);
+                lines_[k][at_ % kLengths[k]] = damp_[k] * kKeep[k] + feed + 1e-20f;
+            }
+            out[i * 2] += wet_ * (slapLow_[0] * 0.9f + taps[0] + taps[2] + taps[4] + taps[6]);
+            out[i * 2 + 1] += wet_ * (slapLow_[1] * 0.9f + taps[1] + taps[3] + taps[5] + taps[7]);
+            ++at_;
+        }
+    }
+
+private:
+    static constexpr unsigned kEarly = 12000;
+    static constexpr unsigned kLengths[8] = {1867, 2053, 2251, 2399, 2687, 2957, 3253, 3581};
+    static constexpr float kKeep[8] = {0.80f, 0.785f, 0.77f, 0.755f, 0.735f, 0.715f, 0.695f, 0.67f};
+    float tap(float delay) const {
+        const unsigned d = unsigned(delay);
+        const float part = delay - float(d);
+        const float a = early_[(at_ + kEarly * 4 - d) % kEarly], b = early_[(at_ + kEarly * 4 - d - 1) % kEarly];
+        return a + (b - a) * part;
+    }
+    unsigned at_ = kEarly;
+    float wet_ = 0, slapDelay_ = 2000, slapLow_[2] = {}, damp_[8] = {};
+    std::array<float, kEarly> early_{};
+    std::array<std::array<float, 3600>, 8> lines_{};
+};
+
+}  // namespace
+
+struct Mixer::Impl {
+    enum class Kind : uint8_t { Play, Listener, Surroundings, Speaker };
+    struct Command {
+        Kind kind;
+        Sound sound;
+        int index;
+        PlayOptions options;
+        Pose head;
+        Surroundings around;
+    };
+    struct Voice {
+        const std::vector<float>* wave = nullptr;
+        double at = 0;
+        int wait = 0;             // sound has not reached us yet
+        PlayOptions options;
+        Placed placed;
+    };
+    struct Speaker {
+        Ring<float> speech{32768};
+        bool talking = false;
+        Vec3 position;
+        float blocked = 0, radio = 0;
+        Placed placed;
+        float high = 0, highIn = 0, low1 = 0, low2 = 0;
+    };
+
+    SoundBank bank;
+    Ring<Command> commands{1024};
+    Voice voices[kVoices];
+    Speaker speakers[kMaxSpeakers];
+    Pose head;
+    Surroundings around;
+    Echo echo;
+    Random random;
+    Placed leaves;
+    float windSlow = 0, windGoal = 0.5f, windLow[2] = {}, windMid[2] = {}, hum[2] = {}, leafLow = 0, leafIn = 0;
+    int gustIn = 0;
+    float limiter = 1;
+    float block[kBlock * 2] = {};
+    int blockAt = kBlock;
+    uint32_t pick = 1;
+
+    void accept(const Command& c);
+    void renderBlock();
+    void ambience(float* out, float* echoIn);
+    void speak(Speaker& s, float* out, float* echoIn);
+};
+
+Mixer::Mixer() : impl_(std::make_unique<Impl>()) {}
+Mixer::~Mixer() = default;
+
+// ------------------------------------------------------------- game thread
+
+void Mixer::setListener(Pose head) {
+    Impl::Command c{};
+    c.kind = Impl::Kind::Listener;
+    c.head = head;
+    impl_->commands.push(c);
+}
+void Mixer::setSurroundings(const Surroundings& s) {
+    Impl::Command c{};
+    c.kind = Impl::Kind::Surroundings;
+    c.around = s;
+    impl_->commands.push(c);
+}
+void Mixer::play(Sound sound, const PlayOptions& options) {
+    Impl::Command c{};
+    c.kind = Impl::Kind::Play;
+    c.sound = sound;
+    c.options = options;
+    impl_->commands.push(c);
+}
+void Mixer::setSpeaker(int speaker, Vec3 position, float blocked) {
+    Impl::Command c{};
+    c.kind = Impl::Kind::Speaker;
+    c.index = speaker;
+    c.options.position = position;
+    c.options.blocked = blocked;
+    if (speaker >= 0 && speaker < kMaxSpeakers) impl_->commands.push(c);
+}
+void Mixer::pushSpeech(int speaker, const float* samples, int count) {
+    if (speaker >= 0 && speaker < kMaxSpeakers) impl_->speakers[speaker].speech.push(samples, size_t(count));
+}
+
+// ------------------------------------------------------------ audio thread
+
+void Mixer::Impl::accept(const Command& c) {
+    switch (c.kind) {
+        case Kind::Listener: head = c.head; break;
+        case Kind::Surroundings: around = c.around; break;
+        case Kind::Speaker:
+            speakers[c.index].position = c.options.position;
+            speakers[c.index].blocked = c.options.blocked;
+            break;
+        case Kind::Play: {
+            Voice* slot = nullptr;  // a free one, or whichever is nearest its end
+            double least = 1e18;
+            for (Voice& v : voices) {
+                if (!v.wave) { slot = &v; break; }
+                const double left = double(v.wave->size()) - v.at;
+                if (left < least) { least = left; slot = &v; }
+            }
+            pick = pick * 1664525u + 1013904223u;
+            slot->wave = &bank.get(c.sound, int((pick >> 16) % uint32_t(bank.variants(c.sound))));
+            slot->at = 0;
+            slot->options = c.options;
+            slot->wait = c.options.inHead ? 0 : int(length(c.options.position - head.position) / kSoundSpeed * kRate);
+            slot->placed.reset();
+            break;
+        }
+    }
+}
+
+void Mixer::Impl::ambience(float* out, float* echoIn) {
+    if (--gustIn <= 0) {
+        gustIn = 150 + int((random.next() * 0.5f + 0.5f) * 1800);
+        windGoal = 0.25f + 0.75f * (random.next() * 0.5f + 0.5f);
+    }
+    windSlow += (windGoal * around.wind - windSlow) * 0.0016f;
+    const float strength = windSlow * windSlow;
+    const float cut = coefficient(180.0f + 700.0f * windSlow), cut2 = coefficient(900.0f + 1500.0f * windSlow), deep = coefficient(70.0f);
+    float rustle[kBlock];
+    for (int i = 0; i < kBlock; ++i) {
+        for (int e = 0; e < 2; ++e) {
+            const float n = random.next();
+            windLow[e] += cut * (n - windLow[e]);
+            windMid[e] += cut2 * (n - windMid[e]);
+            hum[e] += deep * (n - hum[e]);
+            out[i * 2 + e] += windLow[e] * strength * 0.30f + (windMid[e] - windLow[e]) * strength * 0.020f + hum[e] * 0.050f * around.city;
+        }
+        const float n = random.next();
+        leafLow += 0.55f * (n - leafLow);
+        const float high = leafLow - leafIn;
+        leafIn += 0.18f * (leafLow - leafIn);
+        rustle[i] = high * (0.15f + strength);
+    }
+    if (around.leavesGain > 0.001f) {
+        leaves.aim(head, around.leaves, around.leavesGain * 0.20f, 0.9f, 0);
+        leaves.add(rustle, out, echoIn);
+    }
+}
+
+void Mixer::Impl::speak(Speaker& s, float* out, float* echoIn) {
+    // Speech arrives in uneven lumps. Collect a little before starting, and if
+    // too much piles up after a stall, skip ahead rather than lag behind.
+    const size_t ready = s.speech.size();
+    if (!s.talking && ready >= size_t(kRate * 0.07f)) s.talking = true;
+    if (s.talking && ready > size_t(kRate * 0.45f)) s.speech.skip(ready - size_t(kRate * 0.12f));
+    if (!s.talking) return;
+    float in[kBlock] = {};
+    if (s.speech.pop(in, kBlock) < size_t(kBlock)) s.talking = false;  // end of a sentence, or a gap
+
+    const float d = length(s.position - head.position);
+    s.radio += (smooth01((d - kRadioNear) / (kRadioFar - kRadioNear)) - s.radio) * 0.05f;
+    s.placed.aim(head, s.position, 1.8f * (1.0f - s.radio), 0.75f, s.blocked);
+    s.placed.add(in, out, echoIn);
+    if (s.radio < 0.01f) return;
+    const float lowCut = coefficient(2900.0f), highCut = coefficient(380.0f);
+    for (int i = 0; i < kBlock; ++i) {  // narrow, slightly overdriven, in both ears
+        s.high += highCut * (in[i] - s.high);
+        s.low1 += lowCut * (in[i] - s.high - s.low1);
+        s.low2 += lowCut * (s.low1 - s.low2);
+        const float v = std::tanh(s.low2 * 5.0f) * 0.20f * s.radio + random.next() * 0.0035f * s.radio;
+        out[i * 2] += v;
+        out[i * 2 + 1] += v;
+    }
+}
+
+void Mixer::Impl::renderBlock() {
+    Command c;
+    while (commands.pop(&c, 1)) accept(c);
+    std::fill(std::begin(block), std::end(block), 0.0f);
+    float echoIn[kBlock] = {};
+
+    for (Voice& v : voices) {
+        if (!v.wave) continue;
+        if (v.wait > 0) { v.wait -= kBlock; continue; }
+        float in[kBlock] = {};
+        const std::vector<float>& w = *v.wave;
+        for (int i = 0; i < kBlock && v.at + 1 < double(w.size()); ++i) {
+            const size_t k = size_t(v.at);
+            in[i] = w[k] + (w[k + 1] - w[k]) * float(v.at - double(k));
+            v.at += double(v.options.pitch);
+        }
+        if (v.options.inHead) {
+            for (int i = 0; i < kBlock; ++i) { block[i * 2] += in[i] * v.options.gain; block[i * 2 + 1] += in[i] * v.options.gain; }
+        } else {
+            v.placed.aim(head, v.options.position, v.options.gain, 1.0f, v.options.blocked);
+            v.placed.add(in, block, echoIn);
+        }
+        if (v.at + 1 >= double(w.size())) v.wave = nullptr;
+    }
+    for (Speaker& s : speakers) speak(s, block, echoIn);
+    ambience(block, echoIn);
+    echo.run(echoIn, block, around);
+
+    // Turn down sudden peaks instead of letting them distort.
+    float peak = 0;
+    for (float x : block) peak = std::max(peak, std::fabs(x));
+    const float wanted = peak > 0.85f ? 0.85f / peak : 1.0f;
+    const float from = limiter;
+    limiter = wanted < limiter ? wanted : limiter + (wanted - limiter) * 0.008f;
+    for (int i = 0; i < kBlock * 2; ++i) {
+        const float g = wanted < from ? wanted : mixf(from, limiter, float(i) / (kBlock * 2));
+        block[i] = clampf(block[i] * g, -1, 1);
+    }
+}
+
+void Mixer::render(float* out, int frames) {
+    Impl& m = *impl_;
+    for (int i = 0; i < frames; ++i) {
+        if (m.blockAt >= kBlock) { m.renderBlock(); m.blockAt = 0; }
+        out[i * 2] = m.block[m.blockAt * 2];
+        out[i * 2 + 1] = m.block[m.blockAt * 2 + 1];
+        ++m.blockAt;
+    }
+}
+
+}  // namespace vern

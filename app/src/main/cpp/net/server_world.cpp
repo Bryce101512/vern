@@ -1,6 +1,7 @@
 #include "server_world.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "../game/props.h"
 
@@ -67,7 +68,7 @@ void ServerWorld::leave(int id, double now) {
 void ServerWorld::release(Prop& prop) {
     prop.owner = kNobody;
     prop.claim = Claim::None;
-    physics_.setMotion(prop.body, false, true);
+    physics_.setMotion(prop.body, false, true);  // also wakes it, so the change is sent
 }
 
 bool ServerWorld::mayClaim(int id, const Prop& prop, const PropNet& wanted) const {
@@ -119,6 +120,14 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
     }
     if (!p.placed) return;
 
+    int allowance = 8;
+    for (WorldSound sound : in.sounds) {
+        if (allowance-- == 0) break;
+        if (length(sound.position - p.state.feet) > 60.0f) continue;
+        for (int i = 0; i < kMaxPlayers; ++i)
+            if (i != id && players_[i].connected && players_[i].toHear.size() < 24) players_[i].toHear.push_back(sound);
+    }
+
     bool listed[256] = {};
     for (const PropNet& n : in.props) {
         if (n.id >= props_.size()) continue;
@@ -142,6 +151,9 @@ void ServerWorld::step(float dt, double now) {
         if (p.connected && p.placed)
             physics_.moveOutline(p.outline, p.state.feet, p.state.head.position.y - p.state.feet.y + 0.12f, dt);
     physics_.step(dt);
+    physics_.takeImpacts();  // sounds are made by the headsets
+    for (Prop& prop : props_)
+        if (prop.owner != kNobody || !physics_.asleep(prop.body)) prop.changedAt = now;
     for (Prop& prop : props_)
         if (prop.owner == kNobody && propIsLost(physics_.pose(prop.body).position)) physics_.teleport(prop.body, prop.home);
 
@@ -151,13 +163,16 @@ void ServerWorld::step(float dt, double now) {
     }
 }
 
-Snapshot ServerWorld::snapshotFor(int id, double now) const {
+Snapshot ServerWorld::snapshotFor(int id, double now, bool everything) {
     Snapshot s;
     s.timeMs = uint32_t(uint64_t(now * 1000.0));
     s.ack = players_[id].sequence;
     for (int i = 0; i < kMaxPlayers; ++i)
         if (i != id && players_[i].connected && players_[i].placed) s.players.push_back({uint8_t(i), players_[i].state});
+    s.sounds = std::exchange(players_[id].toHear, {});
     for (size_t i = 0; i < props_.size(); ++i) {
+        // Keep mentioning things for a moment after they stop, so the last word is where they rest.
+        if (!everything && now - props_[i].changedAt > 0.25) continue;
         PropNet n;
         n.id = uint8_t(i);
         n.claim = props_[i].claim;

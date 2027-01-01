@@ -46,6 +46,7 @@ void Player::takeAway(BodyId body) {
 
 void Player::update(const PlayerInput& input, float dt, PhysicsWorld& physics, const MayGrab& mayGrab) {
     for (HandState& h : hands_) h.buzz = 0;
+    sounds_.clear();
     if (firstFrame_) {  // start with the head exactly over the spawn point
         firstFrame_ = false;
         placeRig(input, dt, physics, false);
@@ -97,8 +98,12 @@ void Player::update(const PlayerInput& input, float dt, PhysicsWorld& physics, c
         // Then the stick or the climbing arms, which carry the whole rig along.
         physics.walk(walk, dt);
         origin_ = origin_ + flat(physics.walkerFeet() - feet_);
+        const float drop = (feet_.y - physics.walkerFeet().y) / dt;
         feet_ = physics.walkerFeet();
+        const bool wasInAir = !onGround_;
         onGround_ = physics.onGround();
+        if (wasInAir && onGround_ && falling_ > 1.2f) sounds_.push_back({WorldSoundKind::Land, feet_, clampf(falling_ / 7.0f, 0.15f, 1)});
+        falling_ = onGround_ ? 0 : std::max(0.0f, drop);
         placeRig(input, dt, physics, onGround_ && !hanging);
         if (hanging) tryStartVault(input, physics);
     }
@@ -226,6 +231,7 @@ void Player::updateGrips(float dt, PhysicsWorld& physics, const MayGrab& mayGrab
             g.objectInHand = inverse(h.pose) * physics.pose(body);
             heavyActive_ = false;
             h.buzz = 0.5f;
+            sounds_.push_back({WorldSoundKind::Grab, h.pose.position, 0.7f});
             continue;
         }
         if (!pressed) continue;  // still reaching, but only for objects
@@ -237,6 +243,7 @@ void Player::updateGrips(float dt, PhysicsWorld& physics, const MayGrab& mayGrab
             g.pulledFrom = h.pose.position.y - origin_.y;
             lastClimbHand_ = i;
             h.buzz = 0.4f;
+            sounds_.push_back({ladder ? WorldSoundKind::LadderGrab : WorldSoundKind::LedgeGrab, h.pose.position, 0.7f});
         }
     }
     if (!hands_[lastClimbHand_].climbing && hands_[1 - lastClimbHand_].climbing) {
@@ -264,6 +271,7 @@ void Player::letGo(int i, PhysicsWorld& physics, bool thrown) {
     if (time > 0) v = (g.trail[0] - g.trail[last]) * (1.0f / time);
     const float speed = length(v);
     if (speed > kMaxThrow) v = v * (kMaxThrow / speed);
+    if (speed > 2.5f) sounds_.push_back({WorldSoundKind::Throw, hands_[i].pose.position, clampf(speed / 10.0f, 0.2f, 1)});
     physics.setVelocity(body, v, rotate(hands_[i].pose.rotation, Vec3{1, 0, 0}) * (-speed * 0.8f));
 }
 

@@ -18,6 +18,7 @@ struct AvatarInput {
     bool onGround = true;
     int side = 0;          // 0 Westland, 1 Eastmark
     Paint light;           // small lamp on the back of the left glove
+    Paint micLight;
     bool showLight = false;
     bool showHead = false; // false for yourself, or you would see inside your own face
 };
@@ -26,6 +27,8 @@ class Avatar {
 public:
     void update(const AvatarInput& in, float dt);
     void draw(const AvatarInput& in, DrawList& out) const;
+    // True once each time a foot comes down. `where` is that foot.
+    bool takeStep(Vec3* where) { const bool s = stepped_; stepped_ = false; *where = stepAt_; return s; }
 
 private:
     void updateFeet(const AvatarInput& in, float dt);
@@ -36,6 +39,8 @@ private:
     float prone_ = 0;              // 0 upright, 1 lying down
     Vec3 foot_[2], stepFrom_[2];
     int stepping_ = -1;
+    bool stepped_ = false;
+    Vec3 stepAt_;
     float stepTime_ = 0, stepLength_ = 0.3f, still_ = 0;
 };
 

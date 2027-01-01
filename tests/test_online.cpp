@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <deque>
 #include <string>
+#include <utility>
 
 #include "../app/src/main/cpp/game/game.h"
 #include "../app/src/main/cpp/net/server_world.h"
@@ -35,6 +36,7 @@ struct FakeLink final : Link {
     World* world = nullptr;
     Pipe up, down;
     LinkStatus state = LinkStatus::Connecting;
+    int heard[kWorldSoundKinds] = {};  // what the server has passed on
     LinkStatus status() const override { return state; }
     bool receive(Bytes* m) override;
     void send(Bytes m) override;
@@ -46,6 +48,7 @@ struct Person {
     PlayerInput in;
     int id = -1;
     uint64_t token = 0;
+    bool fresh = true;
     Vec3 head() const { return game.player().head().position; }
 };
 
@@ -74,6 +77,7 @@ struct World {
         p.id = server.join(p.token, now);
         p.link.state = LinkStatus::Online;
         p.link.up = {}; p.link.down = {};
+        p.fresh = true;
         p.link.down.put(encode(Welcome{uint8_t(p.id), uint8_t(server.propCount())}), now, lag());
     }
     void disconnect(int i) {
@@ -91,7 +95,7 @@ struct World {
         while (serverStep + 1.0 / 60 <= now) { serverStep += 1.0 / 60; server.step(1.0f / 60, now); }
         if (now >= snapshotAt) {
             snapshotAt += 1.0 / 30;
-            for (Person& p : people) if (p.id >= 0) p.link.down.put(encode(server.snapshotFor(p.id, now)), now, lag());
+            for (Person& p : people) if (p.id >= 0) p.link.down.put(encode(server.snapshotFor(p.id, now, std::exchange(p.fresh, false))), now, lag());
         }
         for (Person& p : people) p.game.update(p.in, kDt);
     }
@@ -108,7 +112,12 @@ struct World {
     void stand(int who, Vec3 tracking) { people[who].in.head.position = tracking; run(0.4f); }
 };
 
-bool FakeLink::receive(Bytes* m) { return state == LinkStatus::Online && down.take(m, world->now); }
+bool FakeLink::receive(Bytes* m) {
+    if (state != LinkStatus::Online || !down.take(m, world->now)) return false;
+    Snapshot s;
+    if (decode(*m, &s)) for (const WorldSound& x : s.sounds) ++heard[int(x.kind)];
+    return true;
+}
 void FakeLink::send(Bytes m) { if (state == LinkStatus::Online) up.put(std::move(m), world->now, world->lag()); }
 
 constexpr size_t kCan = 2, kBall = 5, kCrateTop = 8;
@@ -264,6 +273,27 @@ static void dropout() {
     EXPECT(w.disagreement(kBall) < 0.05f);
 }
 
+static void soundsTravel() {
+    World w;
+    w.stand(0, {-1.15f, 1.6f, -1.55f});
+    w.reach(0, 1, {-1.14f, 0.85f, -2.15f}, 0.5f);
+    w.people[0].in.hands[1].grip = 1;
+    const int(&heard)[kWorldSoundKinds] = w.people[1].link.heard;
+    w.run(0.3f);
+    w.reach(0, 1, {-0.9f, 1.35f, -1.9f}, 0.4f);
+    for (int i = 0; i < 10; ++i) { w.people[0].in.hands[1].pose.position = w.people[0].in.hands[1].pose.position + Vec3{0.005f, 0.02f, -0.05f}; w.tick(); }
+    w.people[0].in.hands[1].grip = 0;
+    w.run(3);
+    std::printf("  the other player hears: grab %d, throw %d, bounces %d\n", heard[int(WorldSoundKind::Grab)], heard[int(WorldSoundKind::Throw)], heard[int(WorldSoundKind::HitBall)]);
+    EXPECT(heard[int(WorldSoundKind::Grab)] == 1 && heard[int(WorldSoundKind::Throw)] == 1);
+    EXPECT(heard[int(WorldSoundKind::HitBall)] >= 1 && heard[int(WorldSoundKind::HitBall)] < 15);
+    w.run(8);
+    size_t quiet = 0;
+    for (int i = 0; i < 90; ++i) { w.tick(); quiet = std::max(quiet, encode(w.server.snapshotFor(w.people[1].id, w.now, false)).size()); }
+    std::printf("  a quiet moment costs %zu bytes per snapshot\n", quiet);
+    EXPECT(quiet < 130);
+}
+
 static void badNetwork() {
     World w;
     w.delay = 0.12f;
@@ -333,7 +363,7 @@ int main() {
     struct { const char* name; void (*run)(); } tests[] = {
         {"websocket", webSocket}, {"see each other", seeEachOther}, {"smooth movement", smoothMotion}, {"throw", throwToFriend},
         {"catch", catchBall}, {"grab the same thing, hand it over", fightOverCan}, {"walk into crates", knockOver},
-        {"dropout and return", dropout}, {"bad network", badNetwork}, {"cheating and garbage", cheating}};
+        {"dropout and return", dropout}, {"sounds travel", soundsTravel}, {"bad network", badNetwork}, {"cheating and garbage", cheating}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

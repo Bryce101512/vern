@@ -5,7 +5,8 @@ Native VR combat game for Meta Quest 3. C++20, OpenXR and Vulkan. No game engine
 **Current stage: two-player prototype.** You and up to seven others share the first
 street block of Raven City. Everyone sees each other's head, hands, body and movement,
 and every loose object is shared: pick it up, throw it, catch it, hand it over or knock it down. A dedicated server hosts the world.
-There are no weapons, drivable vehicles, sound or voice chat yet.
+You can talk to each other, and the street has sound. There are no weapons or drivable
+vehicles yet.
 
 ![Computer preview of the starting view](docs/preview.png)
 
@@ -23,6 +24,7 @@ There are no weapons, drivable vehicles, sound or voice chat yet.
 | B, hold | Lie down / get up |
 | Grip | Grab an object, a ladder or a ledge. Let go while moving your hand to throw |
 | Grip with both hands | Carry one object together |
+| X | Mute or unmute your microphone |
 | Trigger | Closes the index finger (used for more in later phases) |
 
 To climb over a wall or barrier, grab its top edge and pull down. Things to try: the
@@ -41,10 +43,22 @@ left glove and the board next to the table show the connection:
 | Amber | Connecting. The free server sleeps after 15 idle minutes and takes about a minute to wake |
 | Red | Playing alone. It keeps trying, and your game carries on |
 
+The second lamp shows your microphone: white while you are being heard, blue when it is
+on but quiet, red when muted or not allowed.
+
 Odd-numbered players are Westland (olive), even-numbered are Eastmark (blue).
 
 **To test it alone:** open the repository's *Actions* tab, choose *Send test player* and
-press *Run workflow*. A waving player joins you for ten minutes.
+press *Run workflow*. A waving player joins you for ten minutes. Say something, pause, and
+it repeats what you said, which tests voice chat.
+
+### Voice
+
+The first time, Android asks whether VERN may use the microphone. Voices come from where
+the other player stands and fade with distance; beyond about 30 metres they switch to
+radio. **Anyone with the APK can join and hear you**, because there are no private rooms
+yet, so mute when you do not want that. The server passes speech on and never stores it.
+The microphone is closed whenever you take the headset off.
 
 The server is the program in `server/`, built by the `Dockerfile` and hosted on Render.
 It redeploys on every push, which drops players for a moment; they reconnect by themselves.
@@ -56,6 +70,7 @@ It redeploys on every push, which drops players for a moment; they reconnect by 
 | Matrix, world and shadow tests (`tests/test_core.cpp`) | Pass |
 | Scripted play: walking, kerbs, walls, turning, jumping, stances, throwing, two-handed carry, ladder to the roof, vaulting (`tests/test_game.cpp`) | Pass |
 | Two players with network delay: seeing each other, throwing, catching, grabbing the same object, handing over, dropouts, garbage data (`tests/test_online.cpp`) | Pass |
+| Sound: direction, distance, walls, echoes, loudness, voice quality under an uneven network (`tests/test_sound.cpp`) | Pass, measured by computer, not by ear |
 | Encrypted connection with the headset's own network code, including refusing fake servers | Pass |
 | The whole app on a simulated headset and software GPU, with memory checking | 1,500 frames, no leaks; also pause/resume, lost tracking, no floor data, unsupported headset |
 | Built into a signed APK by GitHub | See the Actions tab |

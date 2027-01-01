@@ -45,6 +45,8 @@ struct Connection {
     bool upgraded = false, closing = false;
     int player = -1;
     double openedAt = 0, heardAt = 0;
+    double speechAllowance = 50, speechAt = 0;
+    bool needsEverything = true;
     std::string head;
     ws::Parser parser{kMaxMessage};
     std::vector<uint8_t> unsent;
@@ -66,6 +68,7 @@ private:
     bool readFrom(Connection& c);          // false: drop it
     bool handleHead(Connection& c);
     bool handleMessage(Connection& c, const Bytes& m);
+    void relay(Connection& from, VoicePacket voice);
     bool flush(Connection& c);
     void drop(Connection& c);
 
@@ -132,6 +135,11 @@ bool Server::handleHead(Connection& c) {
 
 bool Server::handleMessage(Connection& c, const Bytes& m) {
     if (c.player >= 0) {
+        VoicePacket voice;
+        if (decode(m, &voice)) {
+            relay(c, std::move(voice));
+            return true;
+        }
         ClientState state;
         if (!decode(m, &state)) return false;
         world_.receive(c.player, state, now());
@@ -160,6 +168,19 @@ bool Server::handleMessage(Connection& c, const Bytes& m) {
     c.push(encode(Welcome{uint8_t(id), uint8_t(world_.propCount())}));
     std::printf("Player %d joined, %d here\n", id + 1, world_.playerCount());
     return true;
+}
+
+// Speech goes straight on to everyone else, waiting for nothing.
+void Server::relay(Connection& from, VoicePacket voice) {
+    const double t = now();
+    from.speechAllowance = std::min(50.0, from.speechAllowance + (t - from.speechAt) * 60.0);  // normal speech is 50 a second
+    from.speechAt = t;
+    if (from.speechAllowance < 1.0) return;
+    from.speechAllowance -= 1.0;
+    voice.player = uint8_t(from.player);
+    const Bytes message = encode(voice);
+    for (auto& c : connections_)
+        if (c.get() != &from && c->player >= 0 && !c->closing && c->unsent.size() < 16384) c->push(message);
 }
 
 bool Server::readFrom(Connection& c) {
@@ -249,7 +270,11 @@ void Server::run() {
         for (auto& c : connections_) {
             if (c->fd < 0) continue;
             // If the last ones are still queued, this player's network is slow: skip, do not pile up.
-            if (snapshot && c->player >= 0 && c->unsent.size() < 8192) c->push(encode(world_.snapshotFor(c->player, stepped)));
+            if (snapshot && c->player >= 0) {
+                if (c->unsent.size() < 8192) c->push(encode(world_.snapshotFor(c->player, stepped, c->needsEverything)));
+                // Changes may have gone by while skipping, so the next one starts afresh.
+                c->needsEverything = c->unsent.size() >= 8192;
+            }
             if (!flush(*c)) drop(*c);
         }
         std::erase_if(connections_, [](const auto& c) { return c->fd < 0; });

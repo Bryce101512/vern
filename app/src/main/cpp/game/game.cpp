@@ -18,6 +18,61 @@ void Game::start(const SceneMesh& scene, Link* link, unsigned spawn) {
         bodies.push_back(props_.back().body);
     }
     online_.start(link, &physics_, bodies);
+    sound_.start(mixer_, &physics_, scene.trees);
+}
+
+void Game::addSound(Mixer* mixer, Microphone* microphone) {
+    mixer_ = mixer;
+    voice_ = std::make_unique<VoiceChat>(mixer, microphone);
+}
+
+static WorldSoundKind knockOf(PropKind kind) {
+    switch (kind) {
+        case PropKind::Crate: return WorldSoundKind::HitCrate;
+        case PropKind::AmmoBox: return WorldSoundKind::HitAmmoBox;
+        case PropKind::Can: return WorldSoundKind::HitCan;
+        case PropKind::Bottle: return WorldSoundKind::HitBottle;
+        case PropKind::Ball: return WorldSoundKind::HitBall;
+    }
+    return WorldSoundKind::HitCrate;
+}
+
+// Everything we cause is heard here at once and sent to the others. What they
+// cause arrives the same way, so both sides hear the same world.
+void Game::playSounds(const PlayerInput& input, float dt) {
+    sound_.update(player_.head(), dt);
+    const auto ours = [&](const WorldSound& s) { sound_.worldSound(s); online_.send(s); };
+    for (const WorldSound& s : player_.sounds()) ours(s);
+
+    float loudest[32] = {};  // a tumbling crate knocks several corners at once: one sound
+    Vec3 where[32];
+    for (const PhysicsWorld::Impact& hit : physics_.takeImpacts())
+        for (size_t i = 0; i < props_.size() && i < 32; ++i)
+            if (props_[i].body == hit.body && online_.isOurs(i) && hit.speed > loudest[i]) { loudest[i] = hit.speed; where[i] = hit.position; }
+    for (size_t i = 0; i < props_.size() && i < 32; ++i) {
+        props_[i].quiet -= dt;
+        if (loudest[i] <= 0 || props_[i].quiet > 0) continue;
+        props_[i].quiet = 0.07f;
+        ours({knockOf(props_[i].kind), where[i], clampf(loudest[i] / 6.0f, 0.03f, 1)});
+    }
+    for (const WorldSound& s : online_.takeSounds()) sound_.worldSound(s);
+
+    Vec3 foot;
+    if (avatar_.takeStep(&foot)) sound_.footstep(foot, length(player_.velocity()), true);
+    for (auto& o : online_.others()) {
+        if (o->avatar.takeStep(&foot)) sound_.footstep(foot, length(o->state.velocity), false);
+        sound_.speaker(o->id, o->state.head.position + Vec3{0, -0.08f, 0});
+    }
+    const size_t players = online_.others().size();
+    if (players != playersBefore_) sound_.notice(players > playersBefore_ ? Sound::Join : Sound::Leave);
+    playersBefore_ = players;
+
+    if (!voice_) return;
+    if (input.mute && !muteWasDown_) voice_->toggleMute();
+    muteWasDown_ = input.mute;
+    for (const VoicePacket& v : online_.takeSpeech()) voice_->hear(v.player, v.speech);
+    voice_->update(dt);
+    voice_->capture(players > 0, [this](const Bytes& speech) { online_.sendSpeech(speech); });
 }
 
 float Game::sunAt(Vec3 point) const {
@@ -56,7 +111,13 @@ void Game::update(const PlayerInput& input, float dt) {
     body.light = {0.9f, 0.06f, 0.03f, Material::Glow};  // red: playing alone
     if (online_.status() == LinkStatus::Online) body.light = {0.08f, 0.9f, 0.15f, Material::Glow};
     else if (online_.status() == LinkStatus::Connecting || online_.status() == LinkStatus::Waking) body.light = {1.0f, 0.50f, 0.05f, Material::Glow};
+    const MicState mic = voice_ ? voice_->mic() : MicState::Unavailable;
+    body.micLight = mic == MicState::Talking ? Paint{0.9f, 0.95f, 1.0f, Material::Glow}
+                    : mic == MicState::Quiet ? Paint{0.10f, 0.25f, 0.55f, Material::Glow}
+                                             : Paint{0.9f, 0.06f, 0.03f, Material::Glow};
     avatar_.update(body, dt);
+
+    playSounds(input, dt);
 
     draw_.clear();
     const Vec3 chest = player_.head().position + Vec3{0, -0.35f, 0};
@@ -111,6 +172,14 @@ void Game::drawOthers(float dt) {
             const float size = 0.055f + length(away) * 0.004f;
             const Paint color = in.side ? Paint{0.35f, 0.60f, 1.0f, Material::Glow} : Paint{0.75f, 0.85f, 0.35f, Material::Glow};
             drawText(draw_, "PLAYER " + std::to_string(o->id + 1), tag, right, {0, 1, 0}, size, color);
+            if (voice_ && voice_->isTalking(o->id)) {  // three bouncing bars beside the name
+                for (int k = 0; k < 3; ++k) {
+                    talk_ += dt * 3.0f;
+                    const float h = size * (0.35f + 0.55f * std::fabs(std::sin(talk_ * 2.1f + float(k) * 1.9f)));
+                    draw_.add(Shape::Cube, tag + right * (size * (4.3f + 0.45f * float(k))), right * (size * 0.13f), Vec3{0, h * 0.5f, 0},
+                              cross(right, {0, 1, 0}) * (size * 0.05f), {0.9f, 0.95f, 1.0f, Material::Glow});
+                }
+            }
         }
         draw_.shadow(n.feet + Vec3{0, 0.012f, 0}, 0.46f, 0.38f, rotate(yawRotation(yawOf(n.head.rotation)), {1, 0, 0}), n.onGround ? 0.55f : 0.2f);
     }
@@ -124,12 +193,19 @@ void Game::drawBoard() {
     const Paint white{0.75f, 0.78f, 0.76f, Material::Glow}, dim{0.30f, 0.33f, 0.33f, Material::Glow};
     const Paint green{0.10f, 0.85f, 0.20f, Material::Glow}, amber{1.0f, 0.50f, 0.06f, Material::Glow}, red{0.95f, 0.10f, 0.06f, Material::Glow};
     line("RAVEN CITY", 0.25f, 0.13f, white);
+    if (voice_) {
+        switch (voice_->mic()) {
+            case MicState::Unavailable: line("MIC NOT ALLOWED", -0.365f, 0.045f, dim); break;
+            case MicState::Muted: line("MIC MUTED - PRESS X TO TALK", -0.365f, 0.045f, red); break;
+            default: line("MIC ON - PRESS X TO MUTE", -0.365f, 0.045f, green); break;
+        }
+    }
     switch (online_.status()) {
         case LinkStatus::Online: {
             const size_t count = online_.others().size() + 1;
             line("ONLINE", 0.03f, 0.11f, green);
             line(count == 1 ? "WAITING FOR PLAYERS" : std::to_string(count) + " PLAYERS HERE", -0.14f, 0.065f, white);
-            line(std::string("YOU ARE PLAYER ") + std::to_string(online_.myId() + 1) + (online_.myId() & 1 ? " - EASTMARK" : " - WESTLAND"), -0.29f, 0.045f, dim);
+            line(std::string("YOU ARE PLAYER ") + std::to_string(online_.myId() + 1) + (online_.myId() & 1 ? " - EASTMARK" : " - WESTLAND"), -0.265f, 0.045f, dim);
             break;
         }
         case LinkStatus::Connecting:

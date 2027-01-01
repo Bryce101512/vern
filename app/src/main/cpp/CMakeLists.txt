@@ -40,17 +40,26 @@ find_package(OpenXR REQUIRED CONFIG)
 # --- Physics ---
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cmake/jolt.cmake")
 
+# --- Voice ---
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cmake/opus.cmake")
+
 # --- The game ---
 add_library(vern SHARED
+    audio/device.cpp
+    audio/mixer.cpp
+    audio/synth.cpp
+    audio/voice_chat.cpp
     game/game.cpp
     game/online.cpp
     game/props.cpp
+    game/soundscape.cpp
     net/net_client.cpp
     net/protocol.cpp
     net/tls_stream.cpp
     net/websocket.cpp
     physics/physics_world.cpp
     platform/main_android.cpp
+    platform/mic_permission.cpp
     player/avatar.cpp
     player/player.cpp
     render/renderer.cpp
@@ -63,6 +72,6 @@ add_library(vern SHARED
     ${SHADER_OUTPUTS})
 target_include_directories(vern PRIVATE "${SHADER_OUT}")
 target_compile_options(vern PRIVATE -Wall -Wextra -Wno-missing-field-initializers -fno-exceptions -fno-rtti)
-target_link_libraries(vern PRIVATE native_app_glue OpenXR::openxr_loader Jolt vulkan android log)
+target_link_libraries(vern PRIVATE native_app_glue OpenXR::openxr_loader Jolt Opus::opus vulkan aaudio android log)
 # Keep the entry point Android looks up by name.
 target_link_options(vern PRIVATE -Wl,-u,ANativeActivity_onCreate)

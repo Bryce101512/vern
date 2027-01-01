@@ -6,6 +6,7 @@
 
 #include "../net/server_address.h"
 #include "../net/tls_stream.h"
+#include "../platform/mic_permission.h"
 
 namespace vern {
 namespace {
@@ -31,6 +32,8 @@ bool XrApp::hasExtension(const char* name) const {
 // ---------------------------------------------------------------- start-up
 
 bool XrApp::init(JavaVM* vm, jobject activity) {
+    vm_ = vm;
+    activity_ = activity;
     return createInstance(vm, activity) && createVulkanDevice() && createSession() && createSwapchain(vm) &&
            input_.init(instance_, session_);
 }
@@ -231,6 +234,9 @@ bool XrApp::createSwapchain(JavaVM* vm) {
 
     const SceneMesh scene = buildRavenCityBlock();
     game_ = std::make_unique<Game>();
+    mixer_ = std::make_unique<Mixer>();
+    audio_ = std::make_unique<AudioDevice>(mixer_.get(), &microphone_);
+    game_->addSound(mixer_.get(), &microphone_);
     net_ = std::make_unique<NetClient>([vm] { return makeTlsStream(vm); }, kServerHost, kServerPort);
     game_->start(scene, net_.get(), std::random_device{}());
     return renderer_.init(gpu_, VkFormat(colorFormat_), {info.width, info.height}, targets, builtinShaders(), scene);
@@ -285,8 +291,23 @@ void XrApp::pollEvents() {
     }
 }
 
+// Opens the microphone once the player has said yes to Android's question.
+void XrApp::lookAfterAudio(float dt) {
+    audio_->poll();
+    micCheck_ -= dt;
+    if (microphone_.working || micCheck_ > 0) return;
+    micCheck_ = 1.0f;
+    if (micAllowed(vm_, activity_)) {
+        audio_->startMicrophone();
+    } else if (focused_ && !askedForMic_) {
+        askedForMic_ = true;
+        askForMic(vm_, activity_);
+    }
+}
+
 void XrApp::onSessionState(XrSessionState state) {
     VLOGI("Session state -> %d", int(state));
+    focused_ = state == XR_SESSION_STATE_FOCUSED;
     switch (state) {
         case XR_SESSION_STATE_READY: {
             auto begin = xrStruct<XrSessionBeginInfo>(XR_TYPE_SESSION_BEGIN_INFO);
@@ -301,11 +322,14 @@ void XrApp::onSessionState(XrSessionState state) {
             statsStart_ = 0;
             chooseRefreshRate();
             net_->setActive(true);
+            audio_->startSpeakers();
+            micCheck_ = 0;
             break;
         }
         case XR_SESSION_STATE_STOPPING:
             sessionRunning_ = false;
             net_->setActive(false);  // headset taken off: let the server rest
+            audio_->stop();          // and never listen while nobody is wearing it
             xrEndSession(session_);
             break;
         case XR_SESSION_STATE_EXITING:
@@ -359,7 +383,9 @@ bool XrApp::renderFrame() {
             // After a pause the clock jumps; never simulate more than a twentieth of a second at once.
             const double passed = lastUpdate_ ? double(state.predictedDisplayTime - lastUpdate_) * 1e-9 : 1.0 / 90.0;
             lastUpdate_ = state.predictedDisplayTime;
-            game_->update(input, clampf(float(passed), 0.002f, 0.05f));
+            const float dt = clampf(float(passed), 0.002f, 0.05f);
+            lookAfterAudio(dt);
+            game_->update(input, dt);
             for (int i = 0; i < 2; ++i)
                 if (game_->player().hand(i).buzz > 0) input_.buzz(session_, i, game_->player().hand(i).buzz);
 
@@ -424,8 +450,11 @@ void XrApp::countFrame(XrTime displayTime) {
 
 void XrApp::shutdown() {
     renderer_.shutdown();
+    if (audio_) audio_->stop();
     game_.reset();
     net_.reset();
+    audio_.reset();
+    mixer_.reset();
     input_.shutdown();
     if (swapchain_ != XR_NULL_HANDLE) xrDestroySwapchain(swapchain_);
     if (worldSpace_ != XR_NULL_HANDLE) xrDestroySpace(worldSpace_);
@@ -433,7 +462,13 @@ void XrApp::shutdown() {
     if (gpu_.device != VK_NULL_HANDLE) vkDestroyDevice(gpu_.device, nullptr);
     if (vkInstance_ != VK_NULL_HANDLE) vkDestroyInstance(vkInstance_, nullptr);
     if (instance_ != XR_NULL_HANDLE) xrDestroyInstance(instance_);
-    *this = XrApp{};
+    swapchain_ = XR_NULL_HANDLE;
+    worldSpace_ = XR_NULL_HANDLE;
+    session_ = XR_NULL_HANDLE;
+    gpu_ = {};
+    vkInstance_ = VK_NULL_HANDLE;
+    instance_ = XR_NULL_HANDLE;
+    sessionRunning_ = false;
 }
 
 }  // namespace vern

@@ -29,6 +29,10 @@ public:
         u8(moving);
         if (moving) { vec(p.velocity); vec(p.spin); }
     }
+    void sounds(const std::vector<WorldSound>& list) {
+        u8(uint8_t(list.size()));
+        for (const WorldSound& s : list) { u8(uint8_t(s.kind)); vec(s.position); unit(s.strength); }
+    }
 private:
     void raw(uint64_t v, int bytes) { for (int i = 0; i < bytes; ++i) out.push_back(uint8_t(v >> (8 * i))); }
 };
@@ -80,6 +84,25 @@ public:
         if (u8()) { p.velocity = vec(); p.spin = vec(); }
         return p;
     }
+    void sounds(std::vector<WorldSound>* list) {
+        list->clear();
+        const int n = u8();
+        for (int i = 0; i < n && ok_; ++i) {
+            const uint8_t kind = u8();
+            if (kind >= kWorldSoundKinds) ok_ = false;
+            WorldSound s;
+            s.kind = WorldSoundKind(kind);
+            s.position = vec();
+            s.strength = unit();
+            list->push_back(s);
+        }
+    }
+    Bytes rest() {
+        if (!ok_) return {};
+        Bytes b(data_.begin() + long(at_), data_.end());
+        at_ = data_.size();
+        return b;
+    }
 private:
     uint64_t raw(size_t bytes) {
         if (!ok_ || data_.size() - at_ < bytes) { ok_ = false; return 0; }
@@ -104,6 +127,7 @@ Bytes encode(const ClientState& m) {
     w.player(m.me);
     w.u8(uint8_t(m.props.size()));
     for (const PropNet& p : m.props) w.prop(p);
+    w.sounds(m.sounds);
     return w.out;
 }
 Bytes encode(const Snapshot& m) {
@@ -114,6 +138,14 @@ Bytes encode(const Snapshot& m) {
     for (const auto& p : m.players) { w.u8(p.id); w.player(p.state); }
     w.u8(uint8_t(m.props.size()));
     for (const PropNet& p : m.props) w.prop(p);
+    w.sounds(m.sounds);
+    return w.out;
+}
+
+Bytes encode(const VoicePacket& m) {
+    Writer w(MessageType::Voice);
+    w.u8(m.player);
+    w.out.insert(w.out.end(), m.speech.begin(), m.speech.end());
     return w.out;
 }
 
@@ -127,6 +159,7 @@ bool decode(const Bytes& b, ClientState* m) {
     const int n = r.u8();
     m->props.clear();
     for (int i = 0; i < n && r.ok(); ++i) m->props.push_back(r.prop());
+    r.sounds(&m->sounds);
     return r.done();
 }
 bool decode(const Bytes& b, Snapshot* m) {
@@ -143,7 +176,15 @@ bool decode(const Bytes& b, Snapshot* m) {
     }
     const int props = r.u8();
     for (int i = 0; i < props && r.ok(); ++i) m->props.push_back(r.prop());
+    r.sounds(&m->sounds);
     return r.done();
+}
+
+bool decode(const Bytes& b, VoicePacket* m) {
+    Reader r(b, MessageType::Voice);
+    m->player = r.u8();
+    m->speech = r.rest();
+    return r.done() && !m->speech.empty() && m->speech.size() <= kMaxSpeech;
 }
 
 Pose blend(const Pose& a, const Pose& b, float t) {

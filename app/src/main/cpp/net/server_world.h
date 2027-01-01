@@ -19,7 +19,8 @@ public:
     void leave(int id, double now);
     void receive(int id, const ClientState& state, double now);
     void step(float dt, double now);
-    Snapshot snapshotFor(int id, double now) const;
+    // `everything` includes objects that have not moved, for someone who just arrived.
+    Snapshot snapshotFor(int id, double now, bool everything = true);
 
     int playerCount() const;
     int propCount() const { return int(props_.size()); }
@@ -32,13 +33,14 @@ private:
         uint32_t sequence = 0;
         PlayerNet state;
         BodyId outline = kNoBody;
+        std::vector<WorldSound> toHear;
     };
     struct Prop {
         BodyId body = kNoBody;
         Pose home;
         uint8_t owner = kNobody;
         Claim claim = Claim::None;
-        double heardAt = 0;
+        double heardAt = 0, changedAt = 0;
     };
 
     bool mayClaim(int id, const Prop& prop, const PropNet& wanted) const;

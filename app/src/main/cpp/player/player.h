@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../core/math.h"
+#include "../net/protocol.h"
 #include "../physics/physics_world.h"
 
 namespace vern {
@@ -33,6 +34,7 @@ struct PlayerInput {
     bool jump = false;           // buttons: true while held down
     bool stance = false;
     bool sprint = false;
+    bool mute = false;
 };
 
 enum class Stance { Stand, Crouch, Prone };
@@ -62,6 +64,7 @@ public:
     Vec3 velocity() const { return velocity_; }
     Stance stance() const { return stance_; }
     bool onGround() const { return onGround_; }
+    const std::vector<WorldSound>& sounds() const { return sounds_; }  // made this frame
     bool climbing() const { return hands_[0].climbing || hands_[1].climbing || vaultTime_ >= 0; }
 
 private:
@@ -89,6 +92,8 @@ private:
     Vec3 headOffset(const PlayerInput& input) const;
 
     std::vector<Solid> solids_;
+    std::vector<WorldSound> sounds_;
+    float falling_ = 0;      // downward speed last frame
     Vec3 origin_;
     float yaw_ = 0;
     Vec3 feet_;              // where the collision capsule stands

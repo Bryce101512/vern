@@ -152,7 +152,11 @@ void Avatar::updateFeet(const AvatarInput& in, float dt) {
             const float t = std::min(1.0f, stepTime_ / stepLength_);
             foot_[i] = mix(stepFrom_[i], ideal[i], smooth01(t));
             foot_[i].y += std::sin(t * kPi) * clampf(0.05f + speed * 0.03f, 0.05f, 0.17f);
-            if (t >= 1.0f) stepping_ = -1;
+            if (t >= 1.0f) {
+                stepping_ = -1;
+                stepped_ = true;
+                stepAt_ = foot_[i];
+            }
         } else {
             foot_[i].y = in.groundY;
             if (length(foot_[i] - ideal[i]) > 1.2f) foot_[i] = ideal[i];  // teleported
@@ -197,7 +201,8 @@ void Avatar::draw(const AvatarInput& in, DrawList& out) const {
             drawHand(handAxes(in.hands[i], i), in.grip[i], in.trigger[i], out);
             if (i == 0 && in.showLight) {
                 const HandAxes h = handAxes(in.hands[i], i);
-                out.ball(h.at(-0.045f, 0.0f, -0.046f), 0.0075f, in.light);
+                out.ball(h.at(-0.045f, 0.012f, -0.046f), 0.0075f, in.light);
+                out.ball(h.at(-0.045f, -0.012f, -0.046f), 0.0075f, in.micLight);
             }
         } else {
             out.ball(wrist + Vec3{0, -0.06f, 0}, 0.045f, kGlove);

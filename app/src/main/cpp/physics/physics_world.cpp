@@ -12,6 +12,7 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/ObjectLayerPairFilterTable.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
@@ -23,6 +24,7 @@
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
+#include <utility>
 
 namespace vern {
 namespace {
@@ -68,7 +70,22 @@ class LooseObjects final : public JPH::ObjectLayerFilter {
 
 }  // namespace
 
+// Runs inside step(), on the same thread, because we use one physics thread.
+class KnockListener final : public JPH::ContactListener {
+public:
+    std::vector<PhysicsWorld::Impact> knocks;
+    void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& m, JPH::ContactSettings&) override {
+        const JPH::RVec3 at = m.GetWorldSpaceContactPointOn1(0);
+        const float speed = std::fabs((b.GetPointVelocity(at) - a.GetPointVelocity(at)).Dot(m.mWorldSpaceNormal));
+        if (speed < 0.35f || knocks.size() > 64) return;
+        for (const JPH::Body* body : {&a, &b})
+            if (body->GetObjectLayer() == layer::Moving || body->GetObjectLayer() == layer::Held)
+                knocks.push_back({body->GetID().GetIndexAndSequenceNumber(), fromJolt(JPH::Vec3(at)), speed});
+    }
+};
+
 struct PhysicsWorld::Impl {
+    KnockListener knocks;
     JPH::BroadPhaseLayerInterfaceTable phases{layer::Count, phase::Count};
     JPH::ObjectLayerPairFilterTable pairs{layer::Count};
     std::unique_ptr<JPH::ObjectVsBroadPhaseLayerFilterTable> layerVsPhase;
@@ -123,6 +140,7 @@ PhysicsWorld::PhysicsWorld() {
     tuned.mSpeculativeContactDistance = 0.01f;
     tuned.mUseBodyPairContactCache = false;
     w.system.SetPhysicsSettings(tuned);
+    w.system.SetContactListener(&w.knocks);
 }
 
 PhysicsWorld::~PhysicsWorld() = default;
@@ -342,6 +360,8 @@ bool PhysicsWorld::walkerFits(Vec3 feet, float height) const {
 bool PhysicsWorld::onGround() const {
     return impl_->walker->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
 }
+
+std::vector<PhysicsWorld::Impact> PhysicsWorld::takeImpacts() { return std::exchange(impl_->knocks.knocks, {}); }
 
 void PhysicsWorld::step(float dt) { impl_->system.Update(dt, 1, &impl_->scratch, &impl_->jobs); }
 

@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+#include "../audio/device.h"
 #include "../game/game.h"
 #include "../net/net_client.h"
 #include "../render/renderer.h"
@@ -30,6 +31,7 @@ private:
     bool createSwapchain(JavaVM* vm);
     void chooseRefreshRate();
     void onSessionState(XrSessionState state);
+    void lookAfterAudio(float dt);
     void countFrame(XrTime displayTime);
     bool hasExtension(const char* name) const;
     template <typename Fn>
@@ -50,6 +52,9 @@ private:
     GraphicsDevice gpu_;
     Renderer renderer_;
     XrInput input_;
+    Microphone microphone_;
+    std::unique_ptr<Mixer> mixer_;
+    std::unique_ptr<AudioDevice> audio_;
     std::unique_ptr<NetClient> net_;
     std::unique_ptr<Game> game_;
 
@@ -57,6 +62,10 @@ private:
     bool hasPerfSettings_ = false;
     bool sessionRunning_ = false;
     bool quit_ = false;
+    JavaVM* vm_ = nullptr;
+    jobject activity_ = nullptr;
+    bool focused_ = false, askedForMic_ = false;
+    float micCheck_ = 0;
 
     XrTime firstTime_ = 0;
     XrTime lastUpdate_ = 0;

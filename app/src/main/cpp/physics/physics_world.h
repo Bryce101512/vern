@@ -71,6 +71,10 @@ public:
 
     void step(float dt);
 
+    // New knocks since the last call: a loose body met something at this speed.
+    struct Impact { BodyId body; Vec3 position; float speed; };
+    std::vector<Impact> takeImpacts();
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

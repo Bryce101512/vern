@@ -1,5 +1,7 @@
 #include "scene.h"
 
+#include "surface.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -497,6 +499,13 @@ void addCheckpoint(Builder& b) {
 
 Vec3 sunDirection() { return normalize(Vec3{0.52f, 0.60f, 0.42f}); }
 
+Surface surfaceAt(Vec3 p) {
+    if (p.y > 0.08f) return Surface::Concrete;  // pavements, roofs, barriers
+    const bool mainRoad = std::fabs(p.x) < 4.5f && std::fabs(p.z) < 70.0f;
+    const bool crossRoad = p.z > -46.0f && p.z < -36.0f && std::fabs(p.x) < 90.0f;
+    return mainRoad || crossRoad ? Surface::Asphalt : Surface::Grass;
+}
+
 SceneMesh buildRavenCityBlock(bool bakeLight) {
     Builder b;
     b.mesh.vertices.reserve(90000);
@@ -536,7 +545,10 @@ SceneMesh buildRavenCityBlock(bool bakeLight) {
     const float trees[][3] = {{11.5f, -2.5f, 7.5f}, {17.0f, -6.5f, 9.0f}, {12.5f, -9.5f, 6.5f}, {20.5f, 1.0f, 8.0f},
                               {-10.5f, -11.5f, 6.0f}, {-26.0f, -12.0f, 9.0f}, {27.0f, -11.0f, 9.5f},
                               {7.2f, 2.5f, 5.5f}, {-7.2f, -33.0f, 5.5f}, {24.0f, -4.0f, 10.0f}};
-    for (const auto& t : trees) addTree(b, t[0], t[1], t[2], seed++);
+    for (const auto& t : trees) {
+        addTree(b, t[0], t[1], t[2], seed++);
+        b.mesh.trees.push_back({t[0], t[2] * 0.7f, t[1]});
+    }
 
     addParkedJeep(b, 3.05f, -8.2f);
     addCheckpoint(b);

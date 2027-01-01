@@ -1,0 +1,31 @@
+// VERN ships no recordings yet: every sound is calculated when the game starts.
+// Struck objects are modelled as a few ringing tones plus a burst of noise,
+// which is roughly how real ones work.
+#pragma once
+
+#include <cstdint>
+#include <vector>
+
+namespace vern {
+
+inline constexpr int kSampleRate = 48000;
+
+enum class Sound : uint8_t {
+    StepAsphalt, StepConcrete, StepGrass, Land,
+    Grab, LadderGrab, LedgeGrab, Throw,
+    HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall,
+    Bird, Join, Leave, MicOn, MicOff,
+    Count
+};
+
+class SoundBank {
+public:
+    SoundBank();
+    int variants(Sound s) const { return int(sounds_[size_t(s)].size()); }
+    const std::vector<float>& get(Sound s, int variant) const { return sounds_[size_t(s)][size_t(variant)]; }
+
+private:
+    std::vector<std::vector<float>> sounds_[size_t(Sound::Count)];
+};
+
+}  // namespace vern

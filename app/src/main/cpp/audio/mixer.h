@@ -1,0 +1,56 @@
+// Turns sounds placed in the world into what each ear hears. Works on plain
+// numbers, so tests can listen to it without any audio hardware.
+//
+// Each source reaches the two ears at slightly different times, loudnesses and
+// brightnesses, which is how people tell direction. Distance thins the highs,
+// walls muffle, and buildings around you answer with an echo.
+#pragma once
+
+#include <array>
+#include <memory>
+
+#include "../core/math.h"
+#include "ring.h"
+#include "synth.h"
+
+namespace vern {
+
+inline constexpr int kMaxSpeakers = 8;  // players who can talk
+
+struct PlayOptions {
+    Vec3 position;
+    float gain = 1, pitch = 1;
+    float blocked = 0;        // 0 in the open, 1 fully behind a wall
+    bool inHead = false;      // interface sounds: no position
+};
+
+struct Surroundings {
+    float enclosure = 0;      // 0 open field, 1 buildings all round
+    float wallDistance = 20;  // metres, sets how late the echo is
+    float wind = 0.5f;        // 0 to 1
+    float city = 1;           // distant rumble, 0 to 1
+    Vec3 leaves;              // nearest tree
+    float leavesGain = 0;
+};
+
+class Mixer {
+public:
+    Mixer();
+    ~Mixer();
+
+    // From the game thread.
+    void setListener(Pose head);
+    void setSurroundings(const Surroundings& s);
+    void play(Sound sound, const PlayOptions& options);
+    void setSpeaker(int speaker, Vec3 position, float blocked);
+    void pushSpeech(int speaker, const float* samples, int count);  // mono, 48 kHz
+
+    // From the audio thread. Interleaved left and right.
+    void render(float* out, int frames);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+}  // namespace vern

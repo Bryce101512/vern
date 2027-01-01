@@ -5,6 +5,10 @@
     <!-- Multiplayer. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Voice chat. Android asks the player before the microphone can be used. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
     <!-- VR only, with full 6DoF head tracking. -->
     <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" android:version="1" />
     <uses-feature android:name="android.hardware.vulkan.version" android:required="true" android:version="0x00401000" />

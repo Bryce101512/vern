@@ -66,6 +66,8 @@ void Online::joinedServer(const Welcome& welcome, const Player& player) {
     myId_ = welcome.yourId;
     history_.clear();
     times_.clear();
+    early_.clear();
+    outbox_.clear();
     sequence_ = 0;
     others_.clear();
     for (Prop& p : props_) {
@@ -100,6 +102,25 @@ void Online::accept(Player& player) {
     }
 }
 
+// Snapshots mention only what changed. Copy the rest from the previous one.
+bool Online::fillIn(Snapshot* s) const {
+    std::vector<PropNet> all;
+    if (!history_.empty()) {
+        all = history_.back().props;
+        for (PropNet& p : all) p.velocity = p.spin = {};
+    } else if (s->props.size() != props_.size()) {
+        return false;
+    } else {
+        all.resize(props_.size());
+    }
+    for (const PropNet& p : s->props) {
+        if (p.id >= all.size()) return false;
+        all[p.id] = p;
+    }
+    s->props = std::move(all);
+    return true;
+}
+
 void Online::begin(float dt, Player& player) {
     clock_ += dt;
     if (!link_) return;
@@ -113,14 +134,20 @@ void Online::begin(float dt, Player& player) {
             joinedServer(welcome, player);
             continue;
         }
+        VoicePacket voice;
+        if (joined_ && decode(message, &voice)) {
+            speech_.push_back(std::move(voice));
+            continue;
+        }
         Snapshot s;
-        if (!joined_ || !decode(message, &s) || s.props.size() != props_.size()) continue;
+        if (!joined_ || !decode(message, &s) || !fillIn(&s)) continue;
         const double time = s.timeMs * 0.001;
         if (!times_.empty() && time <= times_.back()) continue;
         // Learn the clock difference from the fastest messages; late ones are just late.
         const double difference = clock_ - time;
         if (times_.empty() || difference < offset_) offset_ = difference;
         else offset_ += std::min((difference - offset_) * 0.01, 0.002);
+        for (const WorldSound& sound : s.sounds) early_.push_back({time, sound});
         history_.push_back(std::move(s));
         times_.push_back(time);
         if (history_.size() > kHistory) { history_.pop_front(); times_.pop_front(); }
@@ -128,7 +155,12 @@ void Online::begin(float dt, Player& player) {
     }
     if (!joined_ || history_.empty()) return;
 
-    sample(clock_ - offset_ - kDelay, &before_, &after_, &between_, &beyond_);
+    const double shown = clock_ - offset_ - kDelay;
+    while (!early_.empty() && early_.front().first <= shown) {
+        due_.push_back(early_.front().second);
+        early_.pop_front();
+    }
+    sample(shown, &before_, &after_, &between_, &beyond_);
     for (size_t i = 0; i < props_.size(); ++i) {
         Prop& p = props_[i];
         if (p.ours) continue;
@@ -277,6 +309,7 @@ void Online::finish(float dt, const Player& player) {
         s.props.push_back(n);
         p.shown = n.pose;
     }
+    s.sounds = std::exchange(outbox_, {});
     link_->send(encode(s));
 }
 
