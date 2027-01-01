@@ -1,0 +1,83 @@
+// Keeps this headset's copy of the world in step with the server.
+//
+// Each loose object is run by one side at a time:
+//   ours    - held, thrown or knocked by us. Our physics moves it with no delay
+//             and we report where it goes.
+//   theirs  - run by another player or the server. We show it a tenth of a
+//             second in the past, gliding between the positions we receive.
+// Taking something makes it ours immediately; if the server answers that someone
+// else was first, we give it back.
+#pragma once
+
+#include <deque>
+#include <memory>
+#include <vector>
+
+#include "../net/net_client.h"
+#include "../player/avatar.h"
+#include "../player/player.h"
+
+namespace vern {
+
+class Online {
+public:
+    struct Remote {
+        int id = 0;
+        PlayerNet state;      // where to draw them this frame
+        Avatar avatar;
+        BodyId outline = kNoBody;
+        float sun = 1.0f;
+    };
+
+    void start(Link* link, PhysicsWorld* physics, std::vector<BodyId> props);
+
+    // Call in this order every frame: begin, player update, physics step, finish.
+    void begin(float dt, Player& player);
+    bool mayGrab(BodyId body) const;
+    void finish(float dt, const Player& player);
+
+    LinkStatus status() const { return link_ ? link_->status() : LinkStatus::Off; }
+    bool joined() const { return joined_; }
+    int myId() const { return joined_ ? myId_ : 0; }
+    std::vector<std::unique_ptr<Remote>>& others() { return others_; }
+    Pose propPose(size_t index) const;   // where to draw an object
+    bool isOurs(size_t index) const { return props_[index].ours; }
+
+private:
+    struct Prop {
+        BodyId body = kNoBody;
+        bool ours = true;            // offline, everything is ours
+        Claim claim = Claim::None;
+        uint32_t claimedAt = 0;      // message number that first claimed it
+        bool letGo = false;          // told the server it is at rest, awaiting its answer
+        Vec3 offset;                 // hides the jump when control changes hands
+        Pose shown;
+    };
+
+    void joinedServer(const Welcome& welcome, const Player& player);
+    void leftServer();
+    void accept(Player& player);
+    void take(Prop& prop, Claim claim);
+    void giveUp(Prop& prop);
+    const PropNet* newest(size_t index) const;
+    void sample(double time, size_t* before, size_t* after, float* t, float* beyond) const;
+    Pose propAt(size_t index) const;
+    void updateOthers(float dt);
+
+    Link* link_ = nullptr;
+    PhysicsWorld* physics_ = nullptr;
+    std::vector<Prop> props_;
+    std::vector<std::unique_ptr<Remote>> others_;
+    std::deque<Snapshot> history_;   // oldest first
+    std::deque<double> times_;       // server time of each, in seconds
+    bool joined_ = false;
+    int myId_ = 0;
+    uint32_t sequence_ = 0;
+    double clock_ = 0, offset_ = 0;  // our time minus server time
+    float sinceSent_ = 0;
+    // Which two snapshots to draw between, worked out once per frame.
+    size_t before_ = 0, after_ = 0;
+    float between_ = 0, beyond_ = 0;
+};
+
+}  // namespace vern

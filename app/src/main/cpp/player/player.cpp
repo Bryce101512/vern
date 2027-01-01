@@ -35,7 +35,16 @@ void Player::spawn(Vec3 feet, float yaw, PhysicsWorld& physics, const std::vecto
 // Where the head is relative to the rig, turned into world directions.
 Vec3 Player::headOffset(const PlayerInput& input) const { return rotate(yawRotation(yaw_), input.head.position); }
 
-void Player::update(const PlayerInput& input, float dt, PhysicsWorld& physics) {
+void Player::takeAway(BodyId body) {
+    for (int i = 0; i < 2; ++i) {
+        if (hands_[i].held != body) continue;
+        hands_[i].held = kNoBody;
+        grips_[i].reaching = true;
+    }
+    heavyActive_ = false;
+}
+
+void Player::update(const PlayerInput& input, float dt, PhysicsWorld& physics, const MayGrab& mayGrab) {
     for (HandState& h : hands_) h.buzz = 0;
     if (firstFrame_) {  // start with the head exactly over the spawn point
         firstFrame_ = false;
@@ -45,7 +54,7 @@ void Player::update(const PlayerInput& input, float dt, PhysicsWorld& physics) {
     updateStance(input, dt);
     updateTurn(input);
     placeHands(input);
-    updateGrips(dt, physics);
+    updateGrips(dt, physics, mayGrab);
 
     if (!updateVault(input, dt, physics)) {
         WalkInput walk;
@@ -184,7 +193,7 @@ const Solid* Player::findHold(Vec3 p, bool* ladder) const {
     return best;
 }
 
-void Player::updateGrips(float dt, PhysicsWorld& physics) {
+void Player::updateGrips(float dt, PhysicsWorld& physics, const MayGrab& mayGrab) {
     for (int i = 0; i < 2; ++i) {
         HandState& h = hands_[i];
         Grip& g = grips_[i];
@@ -200,19 +209,26 @@ void Player::updateGrips(float dt, PhysicsWorld& physics) {
         if (!squeezed) {
             if (h.held != kNoBody) letGo(i, physics, h.tracked);
             h.climbing = false;
+            g.reaching = false;
             continue;
         }
-        if (!pressed) continue;
+        if (h.held != kNoBody || h.climbing || (!pressed && !g.reaching)) continue;
 
         const BodyId body = physics.nearestBody(h.pose.position, kGrabRadius);
+        if (body != kNoBody && mayGrab && !mayGrab(body)) {
+            g.reaching = true;
+            continue;
+        }
         if (body != kNoBody) {
+            g.reaching = false;
             h.held = body;
-            physics.setHeld(body, true);
+            physics.setMotion(body, true, false);
             g.objectInHand = inverse(h.pose) * physics.pose(body);
             heavyActive_ = false;
             h.buzz = 0.5f;
             continue;
         }
+        if (!pressed) continue;  // still reaching, but only for objects
         bool ladder = false;
         if (const Solid* s = findHold(h.pose.position, &ladder)) {
             h.climbing = true;
@@ -237,7 +253,7 @@ void Player::letGo(int i, PhysicsWorld& physics, bool thrown) {
         grips_[1 - i].objectInHand = inverse(hands_[1 - i].pose) * physics.pose(body);
         return;
     }
-    physics.setHeld(body, false);
+    physics.setMotion(body, false, true);
     if (!thrown) return;
     // Throw with the hand's average speed over the last few frames.
     Grip& g = grips_[i];

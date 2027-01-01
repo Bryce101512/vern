@@ -1,0 +1,26 @@
+// The loose objects in the map. Shared by the game and the server, which must
+// agree on how many there are, in what order, and where they start.
+#pragma once
+
+#include <vector>
+
+#include "../core/math.h"
+#include "../physics/physics_world.h"
+
+namespace vern {
+
+enum class PropKind : uint8_t { Crate, AmmoBox, Can, Ball, Bottle };
+
+struct PropSpec {
+    PropKind kind;
+    Pose home;
+};
+
+const std::vector<PropSpec>& ravenCityProps();
+Vec3 propHalfSize(PropKind kind);
+BodyId addPropBody(PhysicsWorld& physics, const PropSpec& spec);
+
+// Has it left the playable area?
+bool propIsLost(Vec3 position);
+
+}  // namespace vern

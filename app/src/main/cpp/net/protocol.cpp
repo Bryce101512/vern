@@ -1,0 +1,171 @@
+#include "protocol.h"
+
+#include <cstring>
+
+namespace vern {
+namespace {
+
+class Writer {
+public:
+    Bytes out;
+    explicit Writer(MessageType type) { u8(uint8_t(type)); }
+    void u8(uint8_t v) { out.push_back(v); }
+    void u16(uint16_t v) { raw(v, 2); }
+    void u32(uint32_t v) { raw(v, 4); }
+    void u64(uint64_t v) { raw(v, 8); }
+    void f32(float v) { uint32_t b; std::memcpy(&b, &v, 4); u32(b); }
+    void unit(float v) { u8(uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f)); }
+    void vec(Vec3 v) { f32(v.x); f32(v.y); f32(v.z); }
+    void quat(Quat q) { for (float v : {q.x, q.y, q.z, q.w}) u16(uint16_t(int16_t(clampf(v, -1, 1) * 32767.0f))); }
+    void pose(const Pose& p) { vec(p.position); quat(p.rotation); }
+    void player(const PlayerNet& p) {
+        u8(uint8_t((p.onGround ? 1 : 0) | (p.hands[0].tracked ? 2 : 0) | (p.hands[1].tracked ? 4 : 0)));
+        vec(p.feet); vec(p.velocity); pose(p.head);
+        for (const HandNet& h : p.hands) if (h.tracked) { pose(h.pose); unit(h.grip); unit(h.trigger); }
+    }
+    void prop(const PropNet& p) {
+        u8(p.id); u8(uint8_t(p.claim)); u8(p.owner); pose(p.pose);
+        const bool moving = length(p.velocity) + length(p.spin) > 1e-4f;
+        u8(moving);
+        if (moving) { vec(p.velocity); vec(p.spin); }
+    }
+private:
+    void raw(uint64_t v, int bytes) { for (int i = 0; i < bytes; ++i) out.push_back(uint8_t(v >> (8 * i))); }
+};
+
+class Reader {
+public:
+    Reader(const Bytes& b, MessageType type) : data_(b) { ok_ = u8() == uint8_t(type) && ok_; }
+    bool done() const { return ok_ && at_ == data_.size(); }
+    bool ok() const { return ok_; }
+    void fail() { ok_ = false; }
+    uint8_t u8() { return uint8_t(raw(1)); }
+    uint16_t u16() { return uint16_t(raw(2)); }
+    uint32_t u32() { return uint32_t(raw(4)); }
+    uint64_t u64() { return raw(8); }
+    float f32() {
+        const uint32_t b = u32();
+        float v;
+        std::memcpy(&v, &b, 4);
+        if (!std::isfinite(v) || std::fabs(v) > 1e5f) { ok_ = false; return 0; }
+        return v;
+    }
+    float unit() { return float(u8()) / 255.0f; }
+    Vec3 vec() { Vec3 v; v.x = f32(); v.y = f32(); v.z = f32(); return v; }
+    Quat quat() {
+        float v[4];
+        for (float& x : v) x = float(int16_t(u16())) / 32767.0f;
+        return normalize(Quat{v[0], v[1], v[2], v[3]});
+    }
+    Pose pose() { Pose p; p.position = vec(); p.rotation = quat(); return p; }
+    PlayerNet player() {
+        PlayerNet p;
+        const uint8_t flags = u8();
+        p.onGround = flags & 1;
+        p.feet = vec(); p.velocity = vec(); p.head = pose();
+        for (int i = 0; i < 2; ++i) {
+            p.hands[i].tracked = flags & (2 << i);
+            if (p.hands[i].tracked) { p.hands[i].pose = pose(); p.hands[i].grip = unit(); p.hands[i].trigger = unit(); }
+        }
+        return p;
+    }
+    PropNet prop() {
+        PropNet p;
+        p.id = u8();
+        const uint8_t claim = u8();
+        if (claim > 2) ok_ = false;
+        p.claim = Claim(claim);
+        p.owner = u8();
+        p.pose = pose();
+        if (u8()) { p.velocity = vec(); p.spin = vec(); }
+        return p;
+    }
+private:
+    uint64_t raw(size_t bytes) {
+        if (!ok_ || data_.size() - at_ < bytes) { ok_ = false; return 0; }
+        uint64_t v = 0;
+        for (size_t i = 0; i < bytes; ++i) v |= uint64_t(data_[at_ + i]) << (8 * i);
+        at_ += bytes;
+        return v;
+    }
+    const Bytes& data_;
+    size_t at_ = 0;
+    bool ok_ = true;
+};
+
+}  // namespace
+
+Bytes encode(const Hello& m) { Writer w(MessageType::Hello); w.u16(m.version); w.u64(m.token); return w.out; }
+Bytes encode(const Welcome& m) { Writer w(MessageType::Welcome); w.u8(m.yourId); w.u8(m.propCount); return w.out; }
+Bytes encode(const Reject& m) { Writer w(MessageType::Reject); w.u8(uint8_t(m.reason)); return w.out; }
+Bytes encode(const ClientState& m) {
+    Writer w(MessageType::ClientState);
+    w.u32(m.sequence);
+    w.player(m.me);
+    w.u8(uint8_t(m.props.size()));
+    for (const PropNet& p : m.props) w.prop(p);
+    return w.out;
+}
+Bytes encode(const Snapshot& m) {
+    Writer w(MessageType::Snapshot);
+    w.u32(m.timeMs);
+    w.u32(m.ack);
+    w.u8(uint8_t(m.players.size()));
+    for (const auto& p : m.players) { w.u8(p.id); w.player(p.state); }
+    w.u8(uint8_t(m.props.size()));
+    for (const PropNet& p : m.props) w.prop(p);
+    return w.out;
+}
+
+bool decode(const Bytes& b, Hello* m) { Reader r(b, MessageType::Hello); m->version = r.u16(); m->token = r.u64(); return r.done(); }
+bool decode(const Bytes& b, Welcome* m) { Reader r(b, MessageType::Welcome); m->yourId = r.u8(); m->propCount = r.u8(); return r.done() && m->yourId < kMaxPlayers; }
+bool decode(const Bytes& b, Reject* m) { Reader r(b, MessageType::Reject); m->reason = RejectReason(r.u8()); return r.done(); }
+bool decode(const Bytes& b, ClientState* m) {
+    Reader r(b, MessageType::ClientState);
+    m->sequence = r.u32();
+    m->me = r.player();
+    const int n = r.u8();
+    m->props.clear();
+    for (int i = 0; i < n && r.ok(); ++i) m->props.push_back(r.prop());
+    return r.done();
+}
+bool decode(const Bytes& b, Snapshot* m) {
+    Reader r(b, MessageType::Snapshot);
+    m->timeMs = r.u32();
+    m->ack = r.u32();
+    m->players.clear();
+    m->props.clear();
+    const int players = r.u8();
+    for (int i = 0; i < players && r.ok(); ++i) {
+        const uint8_t id = r.u8();
+        if (id >= kMaxPlayers) r.fail();
+        m->players.push_back({id, r.player()});
+    }
+    const int props = r.u8();
+    for (int i = 0; i < props && r.ok(); ++i) m->props.push_back(r.prop());
+    return r.done();
+}
+
+Pose blend(const Pose& a, const Pose& b, float t) {
+    const Quat p = a.rotation;
+    Quat q = b.rotation;
+    if (p.x * q.x + p.y * q.y + p.z * q.z + p.w * q.w < 0) q = {-q.x, -q.y, -q.z, -q.w};
+    return {mix(a.position, b.position, t),
+            normalize(Quat{mixf(p.x, q.x, t), mixf(p.y, q.y, t), mixf(p.z, q.z, t), mixf(p.w, q.w, t)})};
+}
+
+PlayerNet blend(const PlayerNet& a, const PlayerNet& b, float t) {
+    PlayerNet r = t < 0.5f ? a : b;
+    r.feet = mix(a.feet, b.feet, t);
+    r.velocity = mix(a.velocity, b.velocity, t);
+    r.head = blend(a.head, b.head, t);
+    for (int i = 0; i < 2; ++i) {
+        if (!a.hands[i].tracked || !b.hands[i].tracked) continue;
+        r.hands[i].pose = blend(a.hands[i].pose, b.hands[i].pose, t);
+        r.hands[i].grip = mixf(a.hands[i].grip, b.hands[i].grip, t);
+        r.hands[i].trigger = mixf(a.hands[i].trigger, b.hands[i].trigger, t);
+    }
+    return r;
+}
+
+}  // namespace vern

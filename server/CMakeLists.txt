@@ -1,0 +1,17 @@
+# The dedicated server. Builds on any Linux machine:
+#   cmake -S server -B build-server && cmake --build build-server && PORT=10000 build-server/vern_server
+cmake_minimum_required(VERSION 3.20)
+project(vern_server CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/jolt.cmake)
+
+set(SRC ${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main/cpp)
+add_executable(vern_server main.cpp
+    ${SRC}/game/props.cpp ${SRC}/net/protocol.cpp ${SRC}/net/server_world.cpp ${SRC}/net/websocket.cpp
+    ${SRC}/physics/physics_world.cpp ${SRC}/world/scene.cpp)
+target_compile_options(vern_server PRIVATE -Wall -Wextra)
+target_link_libraries(vern_server PRIVATE Jolt)

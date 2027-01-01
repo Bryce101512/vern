@@ -1,0 +1,343 @@
+// Two headsets and the real server logic, joined by a pretend network with
+// delay and jitter, played with scripted hands.
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <string>
+
+#include "../app/src/main/cpp/game/game.h"
+#include "../app/src/main/cpp/net/server_world.h"
+#include "../app/src/main/cpp/net/websocket.h"
+
+using namespace vern;
+
+static int failures = 0;
+#define EXPECT(cond) \
+    do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++failures; } } while (0)
+static constexpr float kDt = 1.0f / 90.0f;
+static const SceneMesh& scene() { static const SceneMesh s = buildRavenCityBlock(false); return s; }
+
+// One direction of a TCP connection: late, uneven, but always in order.
+struct Pipe {
+    std::deque<std::pair<double, Bytes>> queue;
+    double last = 0;
+    void put(Bytes b, double now, double delay) { last = std::max(last, now + delay); queue.push_back({last, std::move(b)}); }
+    bool take(Bytes* b, double now) {
+        if (queue.empty() || queue.front().first > now) return false;
+        *b = std::move(queue.front().second);
+        queue.pop_front();
+        return true;
+    }
+};
+
+struct World;
+struct FakeLink final : Link {
+    World* world = nullptr;
+    Pipe up, down;
+    LinkStatus state = LinkStatus::Connecting;
+    LinkStatus status() const override { return state; }
+    bool receive(Bytes* m) override;
+    void send(Bytes m) override;
+};
+
+struct Person {
+    FakeLink link;
+    Game game;
+    PlayerInput in;
+    int id = -1;
+    uint64_t token = 0;
+    Vec3 head() const { return game.player().head().position; }
+};
+
+struct World {
+    ServerWorld server;
+    Person people[2];
+    double now = 1, serverStep = 1, snapshotAt = 1;
+    float delay = 0.04f, jitter = 0.03f;
+    uint32_t dice = 7;
+
+    World() {
+        for (int i = 0; i < 2; ++i) {
+            Person& p = people[i];
+            p.link.world = this;
+            p.token = 100 + uint64_t(i);
+            p.in.head.position = {0, 1.65f, 0};
+            for (int h = 0; h < 2; ++h) p.in.hands[h] = {true, {{h ? 0.2f : -0.2f, 1.1f, -0.3f}, {}}, 0, 0};
+            p.game.start(scene(), &p.link, unsigned(i));
+            connect(i);
+        }
+        run(1);
+    }
+    double lag() { dice = dice * 1664525u + 1013904223u; return delay + jitter * double(dice >> 16) / 65536.0; }
+    void connect(int i) {
+        Person& p = people[i];
+        p.id = server.join(p.token, now);
+        p.link.state = LinkStatus::Online;
+        p.link.up = {}; p.link.down = {};
+        p.link.down.put(encode(Welcome{uint8_t(p.id), uint8_t(server.propCount())}), now, lag());
+    }
+    void disconnect(int i) {
+        server.leave(people[i].id, now);
+        people[i].link.state = LinkStatus::Connecting;
+        people[i].id = -1;
+    }
+    void tick() {
+        now += kDt;
+        for (Person& p : people) {
+            Bytes m;
+            ClientState s;
+            while (p.id >= 0 && p.link.up.take(&m, now)) { EXPECT(decode(m, &s)); server.receive(p.id, s, now); }
+        }
+        while (serverStep + 1.0 / 60 <= now) { serverStep += 1.0 / 60; server.step(1.0f / 60, now); }
+        if (now >= snapshotAt) {
+            snapshotAt += 1.0 / 30;
+            for (Person& p : people) if (p.id >= 0) p.link.down.put(encode(server.snapshotFor(p.id, now)), now, lag());
+        }
+        for (Person& p : people) p.game.update(p.in, kDt);
+    }
+    void run(float seconds) { for (int i = 0, n = int(seconds / kDt + 0.5f); i < n; ++i) tick(); }
+    // Smoothly moves one person's hand to a place in the world.
+    void reach(int who, int hand, Vec3 world, float seconds) {
+        Person& p = people[who];
+        const Vec3 from = p.in.hands[hand].pose.position, to = (inverse(p.game.player().rig()) * Pose{world, {}}).position;
+        const int n = std::max(1, int(seconds / kDt));
+        for (int i = 1; i <= n; ++i) { p.in.hands[hand].pose.position = mix(from, to, float(i) / n); tick(); }
+    }
+    Vec3 prop(int who, size_t i) const { return people[who].game.propPose(i).position; }
+    float disagreement(size_t i) const { return length(prop(0, i) - prop(1, i)); }
+    void stand(int who, Vec3 tracking) { people[who].in.head.position = tracking; run(0.4f); }
+};
+
+bool FakeLink::receive(Bytes* m) { return state == LinkStatus::Online && down.take(m, world->now); }
+void FakeLink::send(Bytes m) { if (state == LinkStatus::Online) up.put(std::move(m), world->now, world->lag()); }
+
+constexpr size_t kCan = 2, kBall = 5, kCrateTop = 8;
+
+static void seeEachOther() {
+    World w;
+    for (int i = 0; i < 2; ++i) {
+        EXPECT(w.people[i].game.online().joined());
+        EXPECT(w.people[i].game.online().others().size() == 1);
+    }
+    EXPECT(w.people[0].id != w.people[1].id);
+    w.people[1].in.moveY = 1;
+    w.run(1.5f);
+    const auto& seen = w.people[0].game.online().others()[0]->state;
+    const float behind = length(seen.head.position - w.people[1].head());
+    std::printf("  walking player is shown %.2f m behind\n", behind);
+    EXPECT(behind < 0.75f);
+    w.people[1].in.moveY = 0;
+    w.people[1].in.hands[1].pose.position = {0.5f, 1.9f, -0.3f};  // wave
+    w.people[1].in.hands[1].grip = 1;
+    w.run(1);
+    const auto& still = w.people[0].game.online().others()[0]->state;
+    EXPECT(length(still.head.position - w.people[1].head()) < 0.02f);
+    EXPECT(length(still.hands[1].pose.position - w.people[1].game.player().hand(1).pose.position) < 0.02f);
+    EXPECT(still.hands[1].grip > 0.95f);
+}
+
+static void smoothMotion() {
+    World w;
+    w.jitter = 0.05f;
+    w.people[1].in.moveY = 1;
+    w.run(0.8f);
+    float worst = 0;
+    Vec3 last = w.people[0].game.online().others()[0]->state.head.position;
+    for (int i = 0; i < 60; ++i) {
+        w.tick();
+        const Vec3 at = w.people[0].game.online().others()[0]->state.head.position;
+        worst = std::max(worst, length(at - last));
+        last = at;
+    }
+    std::printf("  biggest single-frame jump of a walking player: %.3f m (even pace is 0.027)\n", worst);
+    EXPECT(worst < 0.10f);
+}
+
+static void throwToFriend() {
+    World w;
+    w.stand(0, {-1.15f, 1.6f, -1.55f});
+    w.reach(0, 1, {-1.14f, 1.2f, -2.0f}, 0.3f);
+    w.reach(0, 1, {-1.14f, 0.85f, -2.15f}, 0.3f);
+    w.people[0].in.hands[1].grip = 1;
+    w.run(0.2f);
+    const BodyId ball = w.people[0].game.propBody(kBall);
+    EXPECT(w.people[0].game.player().hand(1).held == ball);
+    w.reach(0, 1, {-0.9f, 1.35f, -1.9f}, 0.5f);
+    w.run(0.5f);
+    std::printf("  held ball: the two headsets differ by %.3f m\n", w.disagreement(kBall));
+    EXPECT(w.disagreement(kBall) < 0.03f);
+    // Underarm throw down the street.
+    Person& p = w.people[0];
+    for (int i = 0; i < 10; ++i) { p.in.hands[1].pose.position = p.in.hands[1].pose.position + Vec3{0.005f, 0.02f, -0.05f}; w.tick(); }
+    p.in.hands[1].grip = 0;
+    w.run(0.15f);
+    EXPECT(w.people[0].game.physics().velocity(ball).z < -3.0f);
+    float worst = 0;
+    for (int i = 0; i < 60; ++i) { w.tick(); worst = std::max(worst, w.disagreement(kBall)); }
+    std::printf("  in flight: at most %.2f m apart (it is moving at about 5 m/s)\n", worst);
+    EXPECT(worst < 1.6f);
+    w.run(12);
+    std::printf("  at rest: %.3f m apart, %.1f m away\n", w.disagreement(kBall), -w.prop(0, kBall).z);
+    EXPECT(w.disagreement(kBall) < 0.01f && w.prop(0, kBall).z < -4.0f);
+    EXPECT(!w.people[0].game.online().isOurs(kBall));  // handed back to the server
+}
+
+static void catchBall() {
+    World w;
+    w.stand(0, {-1.15f, 1.6f, -1.55f});
+    w.reach(0, 1, {-1.14f, 0.85f, -2.15f}, 0.5f);
+    w.people[0].in.hands[1].grip = 1;
+    w.run(0.3f);
+    w.reach(0, 1, {-0.7f, 1.4f, -1.7f}, 0.4f);
+    w.run(0.3f);
+    // Dropped by one, caught by the other on the way down.
+    const Vec3 start = w.prop(1, kBall);
+    Person& b = w.people[1];
+    b.in.head.position = {-1.9f, 1.6f, -1.2f};
+    w.run(0.3f);
+    w.reach(1, 0, start + Vec3{0, -0.45f, 0}, 0.3f);
+    w.people[0].in.hands[1].grip = 0;
+    bool caught = false;
+    for (int i = 0; i < 80 && !caught; ++i) {
+        w.tick();
+        if (length(w.prop(1, kBall) - b.game.player().hand(0).pose.position) < 0.12f) { b.in.hands[0].grip = 1; caught = true; }
+    }
+    EXPECT(caught);
+    w.run(0.6f);
+    EXPECT(b.game.player().hand(0).held == b.game.propBody(kBall));
+    EXPECT(length(w.prop(0, kBall) - b.game.player().hand(0).pose.position) < 0.12f);  // the thrower sees it in their hand
+}
+
+static void fightOverCan() {
+    World w;
+    w.stand(0, {-1.9f, 1.6f, -1.6f});
+    w.stand(1, {-2.5f, 1.6f, -1.55f});
+    w.reach(0, 1, {-1.60f, 0.86f, -2.28f}, 0.4f);
+    w.reach(1, 1, {-1.60f, 0.86f, -2.28f}, 0.4f);
+    w.people[0].in.hands[1].grip = w.people[1].in.hands[1].grip = 1;  // the very same moment
+    w.run(0.6f);
+    const auto holds = [&](int i) { return w.people[i].game.player().hand(1).held == w.people[i].game.propBody(kCan); };
+    std::printf("  both grabbed at once: first holds it %d, second %d\n", holds(0), holds(1));
+    EXPECT(holds(0) != holds(1));
+    const int winner = holds(0) ? 0 : 1;
+    // Passing it over: the other keeps the grip closed, the winner lets go.
+    w.people[winner].in.hands[1].grip = 0;
+    w.run(0.6f);
+    EXPECT(!holds(winner) && holds(1 - winner));
+    EXPECT(w.disagreement(kCan) < 0.05f);
+}
+
+static void knockOver() {
+    World w;
+    const Vec3 before = w.prop(1, kCrateTop);
+    w.stand(0, {-2.72f, 1.6f, -2.9f});
+    w.people[0].in.moveY = 1;
+    w.run(2.5f);
+    w.people[0].in.moveY = 0;
+    w.run(8);
+    std::printf("  crate walked into: moved %.2f m, headsets differ by %.3f m\n", length(w.prop(1, kCrateTop) - before), w.disagreement(kCrateTop));
+    for (size_t i = 0; i < 10; ++i) EXPECT(w.disagreement(i) < 0.02f);
+    float moved = 0;
+    for (size_t i = 6; i < 9; ++i) moved = std::max(moved, length(w.prop(1, i) - ravenCityProps()[i].home.position));
+    EXPECT(moved > 0.15f);
+}
+
+static void dropout() {
+    World w;
+    w.stand(0, {-1.15f, 1.6f, -1.55f});
+    w.reach(0, 1, {-1.14f, 0.85f, -2.15f}, 0.5f);
+    w.people[0].in.hands[1].grip = 1;
+    w.run(0.3f);
+    w.reach(0, 1, {-0.3f, 1.5f, -1.6f}, 0.4f);
+    w.run(0.4f);
+    const int id = w.people[0].id;
+    w.disconnect(0);
+    w.run(4);
+    EXPECT(w.people[1].game.online().others().empty());
+    EXPECT(w.prop(1, kBall).y < 0.1f);  // the server let it fall
+    EXPECT(!w.people[0].game.online().joined());
+    EXPECT(w.people[0].game.player().hand(1).held != kNoBody);  // alone, play goes on
+    w.connect(0);
+    w.run(1);
+    EXPECT(w.people[0].id == id && w.people[0].game.online().joined());
+    EXPECT(w.people[1].game.online().others().size() == 1);
+    EXPECT(w.disagreement(kBall) < 0.05f);
+}
+
+static void badNetwork() {
+    World w;
+    w.delay = 0.12f;
+    w.jitter = 0.12f;
+    w.stand(0, {-1.15f, 1.6f, -1.55f});
+    w.reach(0, 1, {-1.14f, 0.85f, -2.15f}, 0.5f);
+    w.people[0].in.hands[1].grip = 1;
+    w.run(0.3f);
+    EXPECT(w.people[0].game.player().hand(1).held != kNoBody);
+    w.reach(0, 1, {-0.7f, 1.4f, -1.7f}, 0.4f);
+    w.run(1.5f);
+    EXPECT(w.people[0].game.player().hand(1).held != kNoBody);
+    EXPECT(w.disagreement(kBall) < 0.04f);
+}
+
+static void cheating() {
+    ServerWorld s;
+    const int a = s.join(1, 1), b = s.join(2, 1);
+    ClientState m;
+    m.sequence = 1;
+    m.me.head.position = {0, 1.6f, 0};
+    s.receive(a, m, 1);
+    m.me.feet = {50, 0, 0}; m.me.head.position = {50, 1.6f, 0};
+    s.receive(a, m, 1.05);
+    EXPECT(s.snapshotFor(b, 1.1).players.at(0).state.feet.x < 1);  // teleporting is ignored
+    PropNet far; far.id = 0; far.claim = Claim::Hold; far.pose.position = {30, 1, 0};
+    m.me.feet = {}; m.me.head.position = {0, 1.6f, 0}; m.props = {far};
+    s.receive(a, m, 1.2);
+    EXPECT(s.snapshotFor(b, 1.2).props[0].owner == kNobody);  // no grabbing from across the map
+    far.id = 200; m.props = {far};
+    s.receive(a, m, 1.3);
+    // Garbage never decodes, and never crashes.
+    uint32_t r = 1;
+    const Bytes good = encode(m);
+    for (int i = 0; i < 20000; ++i) {
+        Bytes junk = good;
+        for (int k = 0; k < 4; ++k) { r = r * 1664525u + 1013904223u; junk[(r >> 8) % junk.size()] = uint8_t(r >> 24); }
+        if (i % 3 == 0) junk.resize((r >> 4) % junk.size());
+        ClientState out; Snapshot snap; Hello h;
+        if (decode(junk, &out)) s.receive(a, out, 2 + i * 0.01);
+        decode(junk, &snap); decode(junk, &h);
+    }
+    s.step(1.0f / 60, 300);
+    for (const PropNet& p : s.snapshotFor(b, 300).props) EXPECT(std::isfinite(p.pose.position.x));
+    for (int i = 0; i < kMaxPlayers - 2; ++i) EXPECT(s.join(50 + uint64_t(i), 300) >= 0);
+    EXPECT(s.join(999, 300) == -1);  // full
+}
+
+static void webSocket() {
+    EXPECT(ws::acceptKey("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");  // example from the standard
+    for (size_t size : {size_t(0), size_t(5), size_t(125), size_t(126), size_t(70000)}) {
+        Bytes data(size);
+        for (size_t i = 0; i < size; ++i) data[i] = uint8_t(i * 7);
+        const Bytes f = ws::frame(ws::Op::Binary, data.data(), size, 0x12345678);
+        ws::Parser parser(100000);
+        ws::Op op;
+        Bytes out;
+        for (size_t at = 0; at < f.size(); at += 1000) {
+            EXPECT(!parser.next(&op, &out));
+            parser.feed(f.data() + at, std::min<size_t>(1000, f.size() - at));
+        }
+        EXPECT(parser.next(&op, &out) && op == ws::Op::Binary && out == data);
+    }
+}
+
+int main() {
+    struct { const char* name; void (*run)(); } tests[] = {
+        {"websocket", webSocket}, {"see each other", seeEachOther}, {"smooth movement", smoothMotion}, {"throw", throwToFriend},
+        {"catch", catchBall}, {"grab the same thing, hand it over", fightOverCan}, {"walk into crates", knockOver},
+        {"dropout and return", dropout}, {"bad network", badNetwork}, {"cheating and garbage", cheating}};
+    for (const auto& t : tests) {
+        const int before = failures;
+        t.run();
+        std::printf("%s %s\n", failures == before ? "pass" : "FAIL", t.name);
+    }
+    return failures ? EXIT_FAILURE : EXIT_SUCCESS;
+}

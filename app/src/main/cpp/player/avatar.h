@@ -16,6 +16,9 @@ struct AvatarInput {
     float groundY = 0;     // height of the feet
     Vec3 velocity;
     bool onGround = true;
+    int side = 0;          // 0 Westland, 1 Eastmark
+    Paint light;           // small lamp on the back of the left glove
+    bool showLight = false;
     bool showHead = false; // false for yourself, or you would see inside your own face
 };
 

@@ -1,0 +1,34 @@
+# Sends pretend players to the live server, so you can test multiplayer alone
+# and check that the server works. Start it from the Actions tab.
+name: Send test player
+on:
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: How many minutes to stay
+        default: "10"
+      players:
+        description: How many players
+        default: "1"
+jobs:
+  play:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build
+        run: |
+          cmake -S tests -B build-tests -DVERN_LIVE_CLIENT=ON
+          cmake --build build-tests --target live_client -j 4
+      - name: Play
+        env:
+          MINUTES: ${{ inputs.minutes }}
+          PLAYERS: ${{ inputs.players }}
+        run: |
+          HOST=$(sed -n 's/.*kServerHost = "\(.*\)".*/\1/p' app/src/main/cpp/net/server_address.h)
+          echo "Joining $HOST"
+          build-tests/live_client "$HOST" 443 "$(awk "BEGIN{print $MINUTES * 60}")" "$PLAYERS"

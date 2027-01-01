@@ -486,6 +486,10 @@ void addCheckpoint(Builder& b) {
     b.cylinder({-4.3f, 0, -16.0f}, {-4.3f, 3.0f, -16.0f}, 0.05f, 0.05f, 8, kSteel, Material::Metal);
     b.box({-4.38f, 3.0f, -16.08f}, {-4.22f, 3.2f, -15.92f}, {1.0f, 0.16f, 0.03f}, Material::Emissive);
     addTable(b, kTableLo, kTableHi);
+    // Status board: the game writes on it.
+    b.box({kBoard.x - 0.80f, kBoard.y - 0.42f, kBoard.z - 0.08f}, {kBoard.x + 0.80f, kBoard.y + 0.42f, kBoard.z}, {0.030f, 0.034f, 0.036f}, Material::Plain, 0.4f);
+    for (int s = -1; s <= 1; s += 2)
+        b.cylinder({kBoard.x + s * 0.6f, 0, kBoard.z - 0.04f}, {kBoard.x + s * 0.6f, kBoard.y - 0.42f, kBoard.z - 0.04f}, 0.03f, 0.03f, 8, kSteel, Material::Metal, false);
     addLadder(b, -9.6f, -31.0f + 6 * kBayWidth, 4 * kStorey + 0.9f);  // up the red building
 }
 
@@ -493,7 +497,7 @@ void addCheckpoint(Builder& b) {
 
 Vec3 sunDirection() { return normalize(Vec3{0.52f, 0.60f, 0.42f}); }
 
-SceneMesh buildRavenCityBlock() {
+SceneMesh buildRavenCityBlock(bool bakeLight) {
     Builder b;
     b.mesh.vertices.reserve(90000);
     b.mesh.indices.reserve(420000);
@@ -536,7 +540,7 @@ SceneMesh buildRavenCityBlock() {
 
     addParkedJeep(b, 3.05f, -8.2f);
     addCheckpoint(b);
-    b.bakeLight();
+    if (bakeLight) b.bakeLight();
     return std::move(b.mesh);
 }
 

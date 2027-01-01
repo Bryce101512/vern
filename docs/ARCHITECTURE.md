@@ -20,11 +20,14 @@ VERN/
     world/                        map geometry, baked light, solid boxes
     physics/                      rigid bodies and the walking capsule (Jolt)
     player/                       movement, hands, climbing, visible body
-    game/                         ties the above together, owns loose objects
+    game/                         ties the above together, loose objects, online sync
+    net/                          messages, WebSocket, TLS, and the server's shared world
     render/                       Vulkan renderer, and the list of things to draw
     xr/                           OpenXR session, head pose, controllers
     platform/                     Android entry point
     shaders/                      GLSL, compiled to SPIR-V during the build
+  server/                         dedicated server (Linux)
+  Dockerfile                      how Render builds it
   tests/                          tests that run on any computer
   scripts/                        install-and-run helpers
   docs/
@@ -34,8 +37,7 @@ VERN/
 `core`, `world`, `physics`, `player` and `game` never include Vulkan or OpenXR. That
 is what makes `tests/test_game.cpp` possible: it plays the game with scripted hands.
 
-Folders to add when their phase starts: `audio/`, `net/`, `assets/` and a top-level
-`server/`. `cmake/jolt.cmake` downloads Jolt Physics 5.7.0 (MIT licence) at build time.
+Folders to add when their phase starts: `audio/` and `assets/`. `cmake/jolt.cmake` downloads Jolt Physics 5.7.0 (MIT licence) at build time.
 
 ## One frame
 
@@ -56,6 +58,25 @@ to 45 cm past it (so you can peek over cover) but never into a wall.
 The body is estimated from three tracked points: head and two hands. Arms and legs are
 solved as two-part limbs, and feet stay planted until a step is needed. It is drawn from
 about 200 stretched copies of four simple shapes, in four GPU calls.
+
+## How multiplayer works
+
+Headsets connect to the server by encrypted WebSocket, so it works from any home network
+and nobody's Wi-Fi hosts the game. Each headset sends its state 30 times a second and
+receives a snapshot of everything 30 times a second.
+
+- **You** are simulated by your own headset, so moving never waits for the network. The
+  server ignores impossible moves.
+- **Objects** are run by one side at a time. What you hold, throw or knock over is run by
+  your headset and reported. Everything else is run by the server or another player and
+  shown a tenth of a second in the past, which hides uneven delivery.
+- **The server decides who controls what.** A hand beats a throw, and the first hand wins.
+  A headset takes an object at once and gives it back if the server says someone was first.
+- **Dropouts:** the server finishes your throw and keeps your player number for 30 seconds.
+
+Known limits, to revisit before combat: WebSocket runs over TCP, so one lost packet delays
+the next ones; hits will need a faster UDP transport, a host that supports it, and rewinding
+for lag. Anyone with the APK can join; there are no accounts or private rooms yet.
 
 ## Choices already made for Quest 3
 
@@ -80,19 +101,13 @@ the real map in Phase 3, when there is something to measure.
 | Physics, vehicles, ragdolls | Jolt Physics (**in use**) | 2 to 4 |
 | Models, textures | glTF via cgltf; KTX2 with ASTC compression | 3 |
 | Level of detail | meshoptimizer | 3 |
-| Network transport | ENet first, behind our own interface, so an encrypted transport can replace it | networking |
+| Network transport | WebSocket over the system's TLS (**in use**); a UDP transport for combat | networking, 6 |
 | Spatial sound | Steam Audio, with Oboe for output | 6 to 8 |
 | Voice chat | Opus | networking |
 
 All are open source. Licences and versions get checked again when each is added.
 
-## Two things in the brief to decide
-
-**Networking should move earlier.** The brief puts multiplayer vehicles in Phase 4
-and combat in Phase 6, but networking in Phase 7. Server-authoritative movement,
-vehicles and hits are hard to add afterwards. Recommendation: build a two-player
-prototype (head and hands only) straight after Phase 2, and network each system
-as it is made.
+## One thing in the brief to decide
 
 **Full Battlefield scale will not fit in a standalone headset.** Quest 3 has a
 mobile chip that must draw two high-resolution views 72 to 90 times a second. Plan for small
@@ -104,8 +119,8 @@ distortion should stay out of the headset view because it causes motion sickness
 ## Roadmap
 
 1. Foundation (done)
-2. **Player: hands, body, movement, grabbing (this stage)**
-3. *Recommended insert: two-player networking prototype*
+2. Player: hands, body, movement, grabbing (done)
+3. **Two-player networking prototype (this stage)**
 4. Raven City map, streaming, level of detail, foveation
 5. Jeep, then other ground vehicles
 6. Helicopter, then planes

@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     android:installLocation="auto">
 
+    <!-- Multiplayer. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- VR only, with full 6DoF head tracking. -->
     <uses-feature android:name="android.hardware.vr.headtracking" android:required="true" android:version="1" />
     <uses-feature android:name="android.hardware.vulkan.version" android:required="true" android:version="0x00401000" />

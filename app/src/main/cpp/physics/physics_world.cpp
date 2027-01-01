@@ -28,7 +28,7 @@ namespace vern {
 namespace {
 
 namespace layer {
-constexpr JPH::ObjectLayer Static = 0, Moving = 1, Held = 2, Walker = 3, Count = 4;
+constexpr JPH::ObjectLayer Static = 0, Moving = 1, Held = 2, Walker = 3, Outline = 4, Count = 5;
 }
 namespace phase {
 constexpr JPH::BroadPhaseLayer Static{0}, Moving{1};
@@ -61,6 +61,11 @@ JPH::RefConst<JPH::Shape> walkerShape(float height) {
                                            new JPH::CapsuleShape(half, kWalkerRadius));
 }
 
+// Things a hand can take, as opposed to other players.
+class LooseObjects final : public JPH::ObjectLayerFilter {
+    bool ShouldCollide(JPH::ObjectLayer l) const override { return l == layer::Moving || l == layer::Held; }
+};
+
 }  // namespace
 
 struct PhysicsWorld::Impl {
@@ -77,7 +82,7 @@ struct PhysicsWorld::Impl {
     JPH::BodyInterface& bodies() { return system.GetBodyInterface(); }
     const JPH::BodyInterface& bodies() const { return system.GetBodyInterface(); }
 
-    BodyId add(JPH::Shape* shape, Pose pose, float mass) {
+    BodyId add(JPH::Shape* shape, Pose pose, float mass, float rolling = 0.25f) {
         JPH::BodyCreationSettings s(shape, toJolt(pose.position), toJolt(pose.rotation), JPH::EMotionType::Dynamic,
                                     layer::Moving);
         s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
@@ -85,7 +90,7 @@ struct PhysicsWorld::Impl {
         s.mMotionQuality = JPH::EMotionQuality::LinearCast;  // thrown things must not pass through walls
         s.mFriction = 0.6f;
         s.mRestitution = 0.25f;
-        s.mAngularDamping = 0.25f;
+        s.mAngularDamping = rolling;
         return bodies().CreateAndAddBody(s, JPH::EActivation::Activate).GetIndexAndSequenceNumber();
     }
 };
@@ -98,6 +103,9 @@ PhysicsWorld::PhysicsWorld() {
     w.phases.MapObjectToBroadPhaseLayer(layer::Moving, phase::Moving);
     w.phases.MapObjectToBroadPhaseLayer(layer::Held, phase::Moving);
     w.phases.MapObjectToBroadPhaseLayer(layer::Walker, phase::Moving);
+    w.phases.MapObjectToBroadPhaseLayer(layer::Outline, phase::Moving);
+    w.pairs.EnableCollision(layer::Outline, layer::Moving);
+    w.pairs.EnableCollision(layer::Outline, layer::Walker);
     w.pairs.EnableCollision(layer::Static, layer::Moving);
     w.pairs.EnableCollision(layer::Static, layer::Held);
     w.pairs.EnableCollision(layer::Static, layer::Walker);
@@ -108,6 +116,13 @@ PhysicsWorld::PhysicsWorld() {
     w.layerVsPhase = std::make_unique<JPH::ObjectVsBroadPhaseLayerFilterTable>(w.phases, phase::Count, w.pairs, layer::Count);
     w.system.Init(2048, 0, 4096, 2048, w.phases, *w.layerVsPhase, w.pairs);
     w.system.SetGravity(JPH::Vec3(0, -kGravity, 0));
+    // Jolt's defaults suit metre-sized things. Ours fit in a hand: allow less
+    // overlap, and recompute contacts each step or a slow ball never stops.
+    JPH::PhysicsSettings tuned = w.system.GetPhysicsSettings();
+    tuned.mPenetrationSlop = 0.004f;
+    tuned.mSpeculativeContactDistance = 0.01f;
+    tuned.mUseBodyPairContactCache = false;
+    w.system.SetPhysicsSettings(tuned);
 }
 
 PhysicsWorld::~PhysicsWorld() = default;
@@ -132,10 +147,10 @@ BodyId PhysicsWorld::addBox(Vec3 half, Pose pose, float mass) {
     return impl_->add(new JPH::BoxShape(toJolt(half), 0.15f * std::min({half.x, half.y, half.z})), pose, mass);
 }
 BodyId PhysicsWorld::addCylinder(float radius, float halfHeight, Pose pose, float mass) {
-    return impl_->add(new JPH::CylinderShape(halfHeight, radius, 0.1f * std::min(radius, halfHeight)), pose, mass);
+    return impl_->add(new JPH::CylinderShape(halfHeight, radius, 0.1f * std::min(radius, halfHeight)), pose, mass, 0.9f);
 }
 BodyId PhysicsWorld::addSphere(float radius, Pose pose, float mass) {
-    return impl_->add(new JPH::SphereShape(radius), pose, mass);
+    return impl_->add(new JPH::SphereShape(radius), pose, mass, 2.6f);  // or it would roll forever
 }
 
 Pose PhysicsWorld::pose(BodyId id) const {
@@ -153,10 +168,54 @@ void PhysicsWorld::teleport(BodyId id, Pose pose) {
                                            JPH::EActivation::Activate);
     setVelocity(id, {}, {});
 }
-void PhysicsWorld::setHeld(BodyId id, bool held) {
-    impl_->bodies().SetObjectLayer(JPH::BodyID(id), held ? layer::Held : layer::Moving);
-    impl_->bodies().SetGravityFactor(JPH::BodyID(id), held ? 0.0f : 1.0f);
-    impl_->bodies().ActivateBody(JPH::BodyID(id));
+Vec3 PhysicsWorld::spin(BodyId id) const { return fromJolt(impl_->bodies().GetAngularVelocity(JPH::BodyID(id))); }
+bool PhysicsWorld::asleep(BodyId id) const { return !impl_->bodies().IsActive(JPH::BodyID(id)); }
+bool PhysicsWorld::touching(BodyId a, BodyId b) const {
+    return impl_->system.WereBodiesInContact(JPH::BodyID(a), JPH::BodyID(b));
+}
+std::vector<BodyId> PhysicsWorld::walkerTouches() const {
+    std::vector<BodyId> out;
+    if (!impl_->walker) return out;
+    for (const auto& c : impl_->walker->GetActiveContacts())
+        if (c.mHadCollision && !c.mBodyB.IsInvalid()) out.push_back(c.mBodyB.GetIndexAndSequenceNumber());
+    return out;
+}
+
+void PhysicsWorld::setMotion(BodyId id, bool held, bool gravity) {
+    const JPH::BodyID body(id);
+    const JPH::ObjectLayer wanted = held ? layer::Held : layer::Moving;
+    if (impl_->bodies().GetObjectLayer(body) != wanted) impl_->bodies().SetObjectLayer(body, wanted);
+    const float factor = gravity ? 1.0f : 0.0f;
+    if (impl_->bodies().GetGravityFactor(body) != factor) {
+        impl_->bodies().SetGravityFactor(body, factor);
+        impl_->bodies().ActivateBody(body);
+    }
+}
+
+void PhysicsWorld::place(BodyId id, Pose pose) {
+    const JPH::BodyID body(id);
+    if (impl_->bodies().IsActive(body)) impl_->bodies().SetLinearAndAngularVelocity(body, JPH::Vec3::sZero(), JPH::Vec3::sZero());
+    impl_->bodies().SetPositionAndRotationWhenChanged(body, toJolt(pose.position), toJolt(pose.rotation), JPH::EActivation::DontActivate);
+}
+
+BodyId PhysicsWorld::addOutline(Vec3 feet, float height) {
+    JPH::BodyCreationSettings s(walkerShape(height), toJolt(feet), JPH::Quat::sIdentity(), JPH::EMotionType::Kinematic, layer::Outline);
+    s.mFriction = 0.5f;
+    return impl_->bodies().CreateAndAddBody(s, JPH::EActivation::Activate).GetIndexAndSequenceNumber();
+}
+
+void PhysicsWorld::moveOutline(BodyId id, Vec3 feet, float height, float dt) {
+    const JPH::BodyID body(id);
+    const float tall = impl_->bodies().GetShape(body)->GetLocalBounds().GetSize().GetY();
+    if (std::fabs(tall - std::clamp(height, 0.5f, 2.2f)) > 0.08f)
+        impl_->bodies().SetShape(body, walkerShape(std::clamp(height, 0.5f, 2.2f)), false, JPH::EActivation::Activate);
+    if (length(feet - pose(id).position) > 1.5f) teleport(id, {feet, {}});
+    else impl_->bodies().MoveKinematic(body, toJolt(feet), JPH::Quat::sIdentity(), dt);
+}
+
+void PhysicsWorld::removeBody(BodyId id) {
+    impl_->bodies().RemoveBody(JPH::BodyID(id));
+    impl_->bodies().DestroyBody(JPH::BodyID(id));
 }
 
 void PhysicsWorld::driveTo(BodyId id, Pose target, float maxSpeed, float dt) {
@@ -183,7 +242,7 @@ BodyId PhysicsWorld::nearestBody(Vec3 point, float radius) const {
     JPH::ClosestHitCollisionCollector<JPH::CollideShapeCollector> hit;
     impl_->system.GetNarrowPhaseQuery().CollideShape(
         &probe, JPH::Vec3::sReplicate(1.0f), JPH::RMat44::sTranslation(toJolt(point)), settings, JPH::RVec3::sZero(), hit,
-        JPH::SpecifiedBroadPhaseLayerFilter(phase::Moving));
+        JPH::SpecifiedBroadPhaseLayerFilter(phase::Moving), LooseObjects());
     return hit.HadHit() ? hit.mHit.mBodyID2.GetIndexAndSequenceNumber() : kNoBody;
 }
 

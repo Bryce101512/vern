@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../game/game.h"
+#include "../net/net_client.h"
 #include "../render/renderer.h"
 #include "xr_common.h"
 #include "xr_input.h"
@@ -26,7 +27,7 @@ private:
     bool createInstance(JavaVM* vm, jobject activity);
     bool createVulkanDevice();
     bool createSession();
-    bool createSwapchain();
+    bool createSwapchain(JavaVM* vm);
     void chooseRefreshRate();
     void onSessionState(XrSessionState state);
     void countFrame(XrTime displayTime);
@@ -49,6 +50,7 @@ private:
     GraphicsDevice gpu_;
     Renderer renderer_;
     XrInput input_;
+    std::unique_ptr<NetClient> net_;
     std::unique_ptr<Game> game_;
 
     bool hasRefreshRate_ = false;

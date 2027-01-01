@@ -1,0 +1,283 @@
+#include "online.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "props.h"
+
+namespace vern {
+namespace {
+
+constexpr double kDelay = 0.10;          // how far in the past others are shown
+constexpr float kMaxGuess = 0.12f;       // how long to continue a motion when messages are late
+constexpr size_t kHistory = 40;
+
+}  // namespace
+
+void Online::start(Link* link, PhysicsWorld* physics, std::vector<BodyId> props) {
+    link_ = link;
+    physics_ = physics;
+    for (BodyId body : props) {
+        Prop p;
+        p.body = body;
+        p.shown = physics->pose(body);
+        props_.push_back(p);
+    }
+}
+
+const PropNet* Online::newest(size_t index) const {
+    if (history_.empty() || index >= history_.back().props.size()) return nullptr;
+    return &history_.back().props[index];
+}
+
+// --------------------------------------------------------------- who runs it
+
+void Online::take(Prop& p, Claim claim) {
+    if (!p.ours || p.letGo) {
+        p.claimedAt = sequence_ + 1;
+        physics_->setMotion(p.body, claim == Claim::Hold, claim != Claim::Hold);
+    }
+    p.ours = true;
+    p.letGo = false;
+    p.claim = claim;
+    p.offset = {};
+}
+
+void Online::giveUp(Prop& p) {
+    p.ours = false;
+    p.letGo = false;
+    p.claim = Claim::None;
+}
+
+bool Online::mayGrab(BodyId body) const {
+    if (!joined_) return true;
+    for (size_t i = 0; i < props_.size(); ++i) {
+        if (props_[i].body != body) continue;
+        const PropNet* n = newest(i);
+        return props_[i].ours || !n || n->claim != Claim::Hold || n->owner == myId_;
+    }
+    return true;
+}
+
+// -------------------------------------------------------------- connection
+
+void Online::joinedServer(const Welcome& welcome, const Player& player) {
+    joined_ = true;
+    myId_ = welcome.yourId;
+    history_.clear();
+    times_.clear();
+    sequence_ = 0;
+    others_.clear();
+    for (Prop& p : props_) {
+        giveUp(p);
+        for (int h = 0; h < 2; ++h) if (player.hand(h).held == p.body) take(p, Claim::Hold);
+    }
+}
+
+void Online::leftServer() {
+    joined_ = false;
+    history_.clear();
+    times_.clear();
+    for (auto& o : others_) if (o->outline != kNoBody) physics_->removeBody(o->outline);
+    others_.clear();
+    for (Prop& p : props_) {  // carry on alone with everything where it was
+        if (!p.ours || p.letGo) physics_->setMotion(p.body, false, true);
+        p.ours = true;
+        p.letGo = false;
+        p.offset = {};
+    }
+}
+
+void Online::accept(Player& player) {
+    const Snapshot& s = history_.back();
+    for (size_t i = 0; i < props_.size() && i < s.props.size(); ++i) {
+        Prop& p = props_[i];
+        if (!p.ours || int32_t(s.ack - p.claimedAt) < 0) continue;  // the server has not seen our claim yet
+        if (s.props[i].owner == myId_) continue;
+        if (!p.letGo) player.takeAway(p.body);  // someone else was first
+        giveUp(p);
+        p.offset = p.shown.position - s.props[i].pose.position;
+    }
+}
+
+void Online::begin(float dt, Player& player) {
+    clock_ += dt;
+    if (!link_) return;
+    if (joined_ && link_->status() != LinkStatus::Online) leftServer();
+
+    Bytes message;
+    while (link_->receive(&message)) {
+        Welcome welcome;
+        if (decode(message, &welcome)) {
+            if (joined_) leftServer();
+            joinedServer(welcome, player);
+            continue;
+        }
+        Snapshot s;
+        if (!joined_ || !decode(message, &s) || s.props.size() != props_.size()) continue;
+        const double time = s.timeMs * 0.001;
+        if (!times_.empty() && time <= times_.back()) continue;
+        // Learn the clock difference from the fastest messages; late ones are just late.
+        const double difference = clock_ - time;
+        if (times_.empty() || difference < offset_) offset_ = difference;
+        else offset_ += std::min((difference - offset_) * 0.01, 0.002);
+        history_.push_back(std::move(s));
+        times_.push_back(time);
+        if (history_.size() > kHistory) { history_.pop_front(); times_.pop_front(); }
+        accept(player);
+    }
+    if (!joined_ || history_.empty()) return;
+
+    sample(clock_ - offset_ - kDelay, &before_, &after_, &between_, &beyond_);
+    for (size_t i = 0; i < props_.size(); ++i) {
+        Prop& p = props_[i];
+        if (p.ours) continue;
+        const PropNet* n = newest(i);
+        if (!n) continue;
+        Pose target = propAt(i);
+        // Glide into place after a hand-over, unless it went somewhere else entirely.
+        if (length(p.offset) > 3.0f) p.offset = {};
+        p.offset = p.offset * (1.0f - easing(9.0f, dt));
+        target.position = target.position + p.offset;
+        p.shown = target;
+        physics_->setMotion(p.body, n->claim == Claim::Hold, false);
+        physics_->place(p.body, target);
+    }
+    updateOthers(dt);
+}
+
+// ----------------------------------------------------------------- drawing
+
+void Online::sample(double time, size_t* before, size_t* after, float* t, float* beyond) const {
+    size_t i = times_.size() - 1;
+    while (i > 0 && times_[i] > time) --i;
+    *before = i;
+    *after = std::min(i + 1, times_.size() - 1);
+    *beyond = 0;
+    if (*after == i) {
+        *t = 0;
+        *beyond = float(std::clamp(time - times_[i], 0.0, double(kMaxGuess)));
+    } else {
+        *t = float(std::clamp((time - times_[i]) / (times_[*after] - times_[i]), 0.0, 1.0));
+    }
+}
+
+Pose Online::propAt(size_t i) const {
+    const PropNet &a = history_[before_].props[i], &b = history_[after_].props[i];
+    Pose p = blend(a.pose, b.pose, between_);
+    if (a.claim != Claim::None) p.position = p.position + b.velocity * beyond_;
+    return p;
+}
+
+Pose Online::propPose(size_t i) const { return props_[i].ours ? physics_->pose(props_[i].body) : props_[i].shown; }
+
+void Online::updateOthers(float dt) {
+    const auto find = [](const Snapshot& s, int id) -> const PlayerNet* {
+        for (const auto& p : s.players) if (p.id == id) return &p.state;
+        return nullptr;
+    };
+    const Snapshot &a = history_[before_], &b = history_[after_];
+    for (const auto& p : b.players) {  // newcomers
+        const bool known = std::any_of(others_.begin(), others_.end(), [&](const auto& o) { return o->id == p.id; });
+        if (known) continue;
+        auto o = std::make_unique<Remote>();
+        o->id = p.id;
+        o->state = p.state;
+        o->outline = physics_->addOutline(p.state.feet, 1.7f);
+        others_.push_back(std::move(o));
+    }
+    for (size_t i = 0; i < others_.size();) {
+        Remote& o = *others_[i];
+        const PlayerNet *from = find(a, o.id), *to = find(b, o.id);
+        if (!from && !to) {  // gone
+            physics_->removeBody(o.outline);
+            others_.erase(others_.begin() + long(i));
+            continue;
+        }
+        o.state = from && to ? blend(*from, *to, between_) : to ? *to : *from;
+        const Vec3 drift = o.state.velocity * beyond_;
+        o.state.feet = o.state.feet + drift;
+        o.state.head.position = o.state.head.position + drift;
+        for (HandNet& h : o.state.hands) h.pose.position = h.pose.position + drift;
+        physics_->moveOutline(o.outline, o.state.feet, o.state.head.position.y - o.state.feet.y + 0.12f, dt);
+
+        AvatarInput in;
+        in.head = o.state.head;
+        for (int h = 0; h < 2; ++h) {
+            in.hands[h] = o.state.hands[h].pose;
+            in.handTracked[h] = o.state.hands[h].tracked;
+            in.grip[h] = o.state.hands[h].grip;
+            in.trigger[h] = o.state.hands[h].trigger;
+        }
+        in.groundY = o.state.feet.y;
+        in.velocity = o.state.velocity;
+        in.onGround = o.state.onGround;
+        in.showHead = true;
+        in.side = o.id & 1;
+        o.avatar.update(in, dt);
+        ++i;
+    }
+}
+
+// ----------------------------------------------------------------- sending
+
+void Online::finish(float dt, const Player& player) {
+    if (!joined_ || history_.empty()) return;
+
+    // What did we take hold of, let go of, or bump into this frame?
+    for (Prop& p : props_) {
+        const bool held = player.hand(0).held == p.body || player.hand(1).held == p.body;
+        if (held) { if (!p.ours || p.letGo || p.claim != Claim::Hold) take(p, Claim::Hold); }
+        else if (p.ours && p.claim == Claim::Hold) p.claim = Claim::Touch;  // thrown or dropped
+    }
+    const auto free = [&](size_t i) {
+        const PropNet* n = newest(i);
+        return (!props_[i].ours || props_[i].letGo) && n && (n->owner == kNobody || n->owner == myId_);
+    };
+    if (length(player.velocity()) > 0.2f)
+    for (BodyId body : physics_->walkerTouches())
+        for (size_t i = 0; i < props_.size(); ++i)
+            if (props_[i].body == body && free(i)) take(props_[i], Claim::Touch);
+    for (size_t k = 0; k < props_.size(); ++k) {
+        if (!props_[k].ours || props_[k].letGo || physics_->asleep(props_[k].body)) continue;
+        for (size_t i = 0; i < props_.size(); ++i)
+            if (i != k && free(i) && physics_->touching(props_[k].body, props_[i].body) &&
+                length(physics_->velocity(props_[i].body)) > 0.05f) take(props_[i], Claim::Touch);
+    }
+
+    sinceSent_ += dt;
+    if (sinceSent_ < kSendInterval) return;
+    sinceSent_ = std::fmod(sinceSent_, kSendInterval);
+
+    ClientState s;
+    s.sequence = ++sequence_;
+    s.me.head = player.head();
+    s.me.feet = player.feet();
+    s.me.velocity = player.velocity();
+    s.me.onGround = player.onGround() && !player.climbing();
+    for (int i = 0; i < 2; ++i) {
+        const HandState& h = player.hand(i);
+        s.me.hands[i] = {h.tracked, h.pose, h.grip, h.trigger};
+    }
+    for (size_t i = 0; i < props_.size(); ++i) {
+        Prop& p = props_[i];
+        if (!p.ours) continue;
+        PropNet n;
+        n.id = uint8_t(i);
+        n.pose = physics_->pose(p.body);
+        if (p.claim == Claim::Touch && !p.letGo && (physics_->asleep(p.body) || propIsLost(n.pose.position))) {
+            p.letGo = true;  // at rest: hand it back
+            p.claimedAt = s.sequence;
+        }
+        n.claim = p.letGo ? Claim::None : p.claim;
+        if (!p.letGo) {
+            n.velocity = physics_->velocity(p.body);
+            n.spin = physics_->spin(p.body);
+        }
+        s.props.push_back(n);
+        p.shown = n.pose;
+    }
+    link_->send(encode(s));
+}
+
+}  // namespace vern

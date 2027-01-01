@@ -10,20 +10,37 @@ endif()
 include(../cmake/jolt.cmake)
 
 set(SRC ../app/src/main/cpp)
+find_package(Threads REQUIRED)
 add_library(vern_logic STATIC
-    ${SRC}/game/game.cpp ${SRC}/physics/physics_world.cpp ${SRC}/player/avatar.cpp ${SRC}/player/player.cpp
+    ${SRC}/game/game.cpp ${SRC}/game/online.cpp ${SRC}/game/props.cpp
+    ${SRC}/net/net_client.cpp ${SRC}/net/plain_stream.cpp ${SRC}/net/protocol.cpp ${SRC}/net/server_world.cpp ${SRC}/net/websocket.cpp
+    ${SRC}/render/text.cpp ${SRC}/physics/physics_world.cpp ${SRC}/player/avatar.cpp ${SRC}/player/player.cpp
     ${SRC}/world/scene.cpp)
-target_link_libraries(vern_logic PUBLIC Jolt)
+target_link_libraries(vern_logic PUBLIC Jolt Threads::Threads)
 add_executable(test_core test_core.cpp)
 add_executable(test_game test_game.cpp)
-foreach(target vern_logic test_core test_game)
+add_executable(test_online test_online.cpp)
+foreach(target vern_logic test_core test_game test_online)
     if(NOT MSVC)
         target_compile_options(${target} PRIVATE -Wall -Wextra)
     endif()
 endforeach()
 target_link_libraries(test_core PRIVATE vern_logic)
 target_link_libraries(test_game PRIVATE vern_logic)
+target_link_libraries(test_online PRIVATE vern_logic)
 
 enable_testing()
 add_test(NAME core COMMAND test_core)
 add_test(NAME game COMMAND test_game)
+add_test(NAME online COMMAND test_online)
+
+# Joins a real server. Needs a Java development kit, for the same TLS code the headset uses.
+option(VERN_LIVE_CLIENT "Build the live test player" OFF)
+if(VERN_LIVE_CLIENT)
+    find_package(JNI REQUIRED)
+    add_executable(live_client live_client.cpp ${SRC}/net/tls_stream.cpp)
+    target_include_directories(live_client PRIVATE ${JNI_INCLUDE_DIRS})
+    target_link_libraries(live_client PRIVATE vern_logic ${JAVA_JVM_LIBRARY})
+    get_filename_component(JVM_DIR ${JAVA_JVM_LIBRARY} DIRECTORY)
+    set_target_properties(live_client PROPERTIES BUILD_RPATH ${JVM_DIR})
+endif()

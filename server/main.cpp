@@ -1,0 +1,273 @@
+// VERN dedicated server. One thread: accepts WebSocket connections, runs the
+// shared world, and sends everyone a picture of it thirty times a second.
+// The port comes from the PORT environment variable (default 10000).
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "../app/src/main/cpp/net/protocol.h"
+#include "../app/src/main/cpp/net/server_world.h"
+#include "../app/src/main/cpp/net/websocket.h"
+
+using namespace vern;
+
+namespace {
+
+constexpr size_t kMaxConnections = 64;
+constexpr size_t kMaxMessage = 4096;       // real messages are well under 1 KB
+constexpr size_t kMaxUnsent = 256 * 1024;  // a reader this far behind is gone
+constexpr double kGreetingTime = 10.0, kSilence = 10.0;
+constexpr float kStep = 1.0f / 60.0f;
+
+volatile std::sig_atomic_t g_stop = 0;
+
+double now() {
+    static const auto start = std::chrono::steady_clock::now();
+    return 1.0 + std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+}
+
+struct Connection {
+    int fd = -1;
+    bool upgraded = false, closing = false;
+    int player = -1;
+    double openedAt = 0, heardAt = 0;
+    std::string head;
+    ws::Parser parser{kMaxMessage};
+    std::vector<uint8_t> unsent;
+
+    void push(const uint8_t* data, size_t size) { unsent.insert(unsent.end(), data, data + size); }
+    void push(const Bytes& message) {
+        const Bytes f = ws::frame(ws::Op::Binary, message.data(), message.size(), 0);
+        push(f.data(), f.size());
+    }
+};
+
+class Server {
+public:
+    bool listenOn(int port);
+    void run();
+
+private:
+    void acceptAll();
+    bool readFrom(Connection& c);          // false: drop it
+    bool handleHead(Connection& c);
+    bool handleMessage(Connection& c, const Bytes& m);
+    bool flush(Connection& c);
+    void drop(Connection& c);
+
+    int listener_ = -1;
+    std::vector<std::unique_ptr<Connection>> connections_;
+    ServerWorld world_;
+};
+
+bool Server::listenOn(int port) {
+    listener_ = socket(AF_INET, SOCK_STREAM, 0);
+    const int on = 1;
+    setsockopt(listener_, SOL_SOCKET, SO_REUSEADDR, &on, sizeof(on));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_ANY);
+    address.sin_port = htons(uint16_t(port));
+    if (bind(listener_, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0 || listen(listener_, 64) != 0) {
+        std::perror("listen");
+        return false;
+    }
+    fcntl(listener_, F_SETFL, O_NONBLOCK);
+    std::printf("VERN server on port %d, protocol %d, %d objects\n", port, int(kProtocolVersion), world_.propCount());
+    return true;
+}
+
+void Server::acceptAll() {
+    for (;;) {
+        const int fd = accept(listener_, nullptr, nullptr);
+        if (fd < 0) return;
+        if (connections_.size() >= kMaxConnections) { close(fd); continue; }
+        fcntl(fd, F_SETFL, O_NONBLOCK);
+        const int on = 1;
+        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on));
+        auto c = std::make_unique<Connection>();
+        c->fd = fd;
+        c->openedAt = c->heardAt = now();
+        connections_.push_back(std::move(c));
+    }
+}
+
+// The HTTP part: either a health check or the switch to WebSocket.
+bool Server::handleHead(Connection& c) {
+    const size_t end = c.head.find("\r\n\r\n");
+    if (end == std::string::npos) return c.head.size() < 8192;
+    const std::string head = c.head.substr(0, end + 4), rest = c.head.substr(end + 4);
+    c.head.clear();
+    const std::string key = ws::header(head, "Sec-WebSocket-Key");
+    if (head.rfind("GET /play ", 0) == 0 && !key.empty()) {
+        const std::string answer = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+                                   ws::acceptKey(key) + "\r\n\r\n";
+        c.push(reinterpret_cast<const uint8_t*>(answer.data()), answer.size());
+        c.upgraded = true;
+        c.parser.feed(reinterpret_cast<const uint8_t*>(rest.data()), rest.size());
+        return true;
+    }
+    const std::string body = "VERN server is running. Players: " + std::to_string(world_.playerCount()) + "\n";
+    const bool headOnly = head.rfind("HEAD ", 0) == 0;
+    const std::string answer = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: " +
+                               std::to_string(body.size()) + "\r\n\r\n" + (headOnly ? "" : body);
+    c.push(reinterpret_cast<const uint8_t*>(answer.data()), answer.size());
+    c.closing = true;
+    return true;
+}
+
+bool Server::handleMessage(Connection& c, const Bytes& m) {
+    if (c.player >= 0) {
+        ClientState state;
+        if (!decode(m, &state)) return false;
+        world_.receive(c.player, state, now());
+        return true;
+    }
+    Hello hello;
+    if (!decode(m, &hello)) {
+        // An older or newer headset may greet differently; tell it why it cannot play.
+        if (m.empty() || MessageType(m[0]) != MessageType::Hello) return false;
+        hello.version = 0;
+    }
+    if (hello.version != kProtocolVersion) {
+        c.push(encode(Reject{RejectReason::Version}));
+        c.closing = true;
+        return true;
+    }
+    const int id = world_.join(hello.token, now());
+    if (id < 0) {
+        c.push(encode(Reject{RejectReason::Full}));
+        c.closing = true;
+        return true;
+    }
+    for (auto& other : connections_)  // the same headset reconnecting
+        if (other.get() != &c && other->player == id) { other->player = -1; other->closing = true; }
+    c.player = id;
+    c.push(encode(Welcome{uint8_t(id), uint8_t(world_.propCount())}));
+    std::printf("Player %d joined, %d here\n", id + 1, world_.playerCount());
+    return true;
+}
+
+bool Server::readFrom(Connection& c) {
+    uint8_t buffer[8192];
+    for (;;) {
+        const ssize_t n = recv(c.fd, buffer, sizeof(buffer), 0);
+        if (n == 0) return false;
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
+            return false;
+        }
+        c.heardAt = now();
+        if (c.upgraded) {
+            c.parser.feed(buffer, size_t(n));
+        } else {
+            c.head.append(reinterpret_cast<char*>(buffer), size_t(n));
+            if (!handleHead(c)) return false;
+        }
+        ws::Op op;
+        Bytes message;
+        while (!c.closing && c.parser.next(&op, &message)) {
+            if (op == ws::Op::Close) return false;
+            if (op == ws::Op::Ping) {
+                const Bytes pong = ws::frame(ws::Op::Pong, message.data(), message.size(), 0);
+                c.push(pong.data(), pong.size());
+            }
+            if (op == ws::Op::Binary && !handleMessage(c, message)) return false;
+        }
+        if (c.parser.broken()) return false;
+    }
+    return true;
+}
+
+bool Server::flush(Connection& c) {
+    size_t sent = 0;
+    while (sent < c.unsent.size()) {
+        const ssize_t n = send(c.fd, c.unsent.data() + sent, c.unsent.size() - sent, MSG_NOSIGNAL);
+        if (n < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) break;
+            return false;
+        }
+        sent += size_t(n);
+    }
+    c.unsent.erase(c.unsent.begin(), c.unsent.begin() + long(sent));
+    return c.unsent.size() <= kMaxUnsent && !(c.closing && c.unsent.empty());
+}
+
+void Server::drop(Connection& c) {
+    close(c.fd);
+    c.fd = -1;
+    if (c.player >= 0) {
+        world_.leave(c.player, now());
+        std::printf("Player %d left, %d here\n", c.player + 1, world_.playerCount());
+        c.player = -1;
+    }
+}
+
+void Server::run() {
+    double stepped = now(), snapshotAt = now();
+    while (!g_stop) {
+        std::vector<pollfd> watch{{listener_, POLLIN, 0}};
+        for (const auto& c : connections_) watch.push_back({c->fd, short(POLLIN | (c->unsent.empty() ? 0 : POLLOUT)), 0});
+        // With nobody playing there is nothing to simulate, so mostly sleep.
+        const bool playing = world_.playerCount() > 0;
+        const double wait = playing ? std::max(0.0, stepped + double(kStep) - now()) : 1.0;
+        poll(watch.data(), nfds_t(watch.size()), int(wait * 1000.0 + 0.999));
+
+        for (size_t i = 0; i < connections_.size(); ++i) {
+            Connection& c = *connections_[i];
+            bool keep = true;
+            if (watch[i + 1].revents & (POLLIN | POLLHUP | POLLERR)) keep = readFrom(c);
+            const double quiet = now() - c.heardAt;
+            if (c.player < 0 && now() - c.openedAt > kGreetingTime) keep = false;
+            if (c.player >= 0 && quiet > kSilence) keep = false;
+            if (!keep) drop(c);
+        }
+        if (watch[0].revents & POLLIN) acceptAll();
+
+        const double t = now();
+        if (t - stepped > 0.25) stepped = t - double(kStep);  // after a nap, do not try to catch up
+        while (stepped + double(kStep) <= t) {
+            stepped += double(kStep);
+            world_.step(kStep, stepped);
+        }
+        const bool snapshot = t >= snapshotAt;
+        if (snapshot) snapshotAt = std::max(snapshotAt + double(kSendInterval), t);
+        for (auto& c : connections_) {
+            if (c->fd < 0) continue;
+            // If the last ones are still queued, this player's network is slow: skip, do not pile up.
+            if (snapshot && c->player >= 0 && c->unsent.size() < 8192) c->push(encode(world_.snapshotFor(c->player, stepped)));
+            if (!flush(*c)) drop(*c);
+        }
+        std::erase_if(connections_, [](const auto& c) { return c->fd < 0; });
+        std::fflush(stdout);
+    }
+    for (auto& c : connections_) drop(*c);
+    close(listener_);
+    std::printf("Stopped\n");
+}
+
+}  // namespace
+
+int main() {
+    std::signal(SIGPIPE, SIG_IGN);
+    std::signal(SIGTERM, [](int) { g_stop = 1; });
+    std::signal(SIGINT, [](int) { g_stop = 1; });
+    const char* port = std::getenv("PORT");
+    Server server;
+    if (!server.listenOn(port ? std::atoi(port) : 10000)) return 1;
+    server.run();
+}

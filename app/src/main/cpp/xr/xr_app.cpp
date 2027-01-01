@@ -2,6 +2,10 @@
 
 #include <cmath>
 #include <cstring>
+#include <random>
+
+#include "../net/server_address.h"
+#include "../net/tls_stream.h"
 
 namespace vern {
 namespace {
@@ -27,7 +31,7 @@ bool XrApp::hasExtension(const char* name) const {
 // ---------------------------------------------------------------- start-up
 
 bool XrApp::init(JavaVM* vm, jobject activity) {
-    return createInstance(vm, activity) && createVulkanDevice() && createSession() && createSwapchain() &&
+    return createInstance(vm, activity) && createVulkanDevice() && createSession() && createSwapchain(vm) &&
            input_.init(instance_, session_);
 }
 
@@ -188,7 +192,7 @@ bool XrApp::createSession() {
     return true;
 }
 
-bool XrApp::createSwapchain() {
+bool XrApp::createSwapchain(JavaVM* vm) {
     uint32_t count = 0;
     XR_TRY(xrEnumerateViewConfigurationViews(instance_, system_, kStereo, 0, &count, nullptr));
     std::vector<XrViewConfigurationView> views(
@@ -227,7 +231,8 @@ bool XrApp::createSwapchain() {
 
     const SceneMesh scene = buildRavenCityBlock();
     game_ = std::make_unique<Game>();
-    game_->start(scene);
+    net_ = std::make_unique<NetClient>([vm] { return makeTlsStream(vm); }, kServerHost, kServerPort);
+    game_->start(scene, net_.get(), std::random_device{}());
     return renderer_.init(gpu_, VkFormat(colorFormat_), {info.width, info.height}, targets, builtinShaders(), scene);
 }
 
@@ -295,10 +300,12 @@ void XrApp::onSessionState(XrSessionState state) {
             sessionRunning_ = true;
             statsStart_ = 0;
             chooseRefreshRate();
+            net_->setActive(true);
             break;
         }
         case XR_SESSION_STATE_STOPPING:
             sessionRunning_ = false;
+            net_->setActive(false);  // headset taken off: let the server rest
             xrEndSession(session_);
             break;
         case XR_SESSION_STATE_EXITING:
@@ -418,6 +425,7 @@ void XrApp::countFrame(XrTime displayTime) {
 void XrApp::shutdown() {
     renderer_.shutdown();
     game_.reset();
+    net_.reset();
     input_.shutdown();
     if (swapchain_ != XR_NULL_HANDLE) xrDestroySwapchain(swapchain_);
     if (worldSpace_ != XR_NULL_HANDLE) xrDestroySpace(worldSpace_);

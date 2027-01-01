@@ -43,6 +43,12 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cmake/jolt.cmake")
 # --- The game ---
 add_library(vern SHARED
     game/game.cpp
+    game/online.cpp
+    game/props.cpp
+    net/net_client.cpp
+    net/protocol.cpp
+    net/tls_stream.cpp
+    net/websocket.cpp
     physics/physics_world.cpp
     platform/main_android.cpp
     player/avatar.cpp
@@ -50,6 +56,7 @@ add_library(vern SHARED
     render/renderer.cpp
     render/shaders_builtin.cpp
     render/shapes.cpp
+    render/text.cpp
     world/scene.cpp
     xr/xr_app.cpp
     xr/xr_input.cpp

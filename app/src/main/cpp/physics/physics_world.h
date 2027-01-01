@@ -38,7 +38,21 @@ public:
     Vec3 velocity(BodyId id) const;
     void setVelocity(BodyId id, Vec3 linear, Vec3 angular);
     void teleport(BodyId id, Pose pose);
-    void setHeld(BodyId id, bool held);  // held things do not collide with the player
+    Vec3 spin(BodyId id) const;
+    bool asleep(BodyId id) const;
+    bool touching(BodyId a, BodyId b) const;  // during the last step
+    std::vector<BodyId> walkerTouches() const;
+
+    // Who moves this body? Held things ignore the player's own capsule. Without
+    // gravity it goes only where it is put (carried, or moved by someone else).
+    void setMotion(BodyId id, bool held, bool gravity);
+    // Puts a body somewhere at rest, without waking it if nothing changed.
+    void place(BodyId id, Pose pose);
+
+    // Another player's solid outline. Pushes loose objects, blocks walking.
+    BodyId addOutline(Vec3 feet, float height);
+    void moveOutline(BodyId id, Vec3 feet, float height, float dt);
+    void removeBody(BodyId id);
 
     // Moves a body toward a pose with velocity, so it still collides on the way.
     void driveTo(BodyId id, Pose target, float maxSpeed, float dt);

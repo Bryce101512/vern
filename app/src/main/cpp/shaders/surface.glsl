@@ -10,6 +10,7 @@ const int MAT_GRASS = 5;
 const int MAT_FOLIAGE = 6;
 const int MAT_METAL = 7;
 const int MAT_EMISSIVE = 8;
+const int MAT_GLOW = 9;
 
 float hash21(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -70,6 +71,7 @@ vec3 shadeSurface(vec3 world, vec3 pattern, vec3 n, vec3 albedo, float sunVis, f
     vec3 v = toEye / max(dist, 1e-4);
     vec3 sunLight = vec3(3.1, 2.75, 2.25);
 
+    if (material == MAT_GLOW) return cameraResponse(albedo * 1.7);
     if (material == MAT_EMISSIVE) {
         float pulse = smoothstep(0.55, 0.60, fract(time * 0.5));
         return cameraResponse(albedo * (0.25 + 6.0 * pulse));

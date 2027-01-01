@@ -22,7 +22,8 @@ enum class Material : uint8_t {
     Grass = 5,
     Foliage = 6,  // sways in the wind
     Metal = 7,
-    Emissive = 8,
+    Emissive = 8,  // blinks
+    Glow = 9,      // steady light
 };
 
 // 24 bytes. The layout is mirrored in render/renderer.cpp.
@@ -55,10 +56,14 @@ struct SceneMesh {
 inline constexpr Vec3 kTableLo{-2.35f, 0.0f, -2.55f};
 inline constexpr Vec3 kTableHi{-0.95f, 0.80f, -1.95f};
 
+// Middle of the front of the status board. It faces +Z, toward the players.
+inline constexpr Vec3 kBoard{1.95f, 1.55f, -3.4f};
+
 // Direction FROM the ground TOWARD the sun.
 Vec3 sunDirection();
 
 // The player starts at the origin, standing in the road, looking down -Z.
-SceneMesh buildRavenCityBlock();
+// The server needs only the solids, so it skips the slow light baking.
+SceneMesh buildRavenCityBlock(bool bakeLight = true);
 
 }  // namespace vern

@@ -10,11 +10,13 @@ constexpr float kPi = 3.14159265f;
 constexpr float kUpperArm = 0.29f, kForearm = 0.26f, kThigh = 0.43f, kShin = 0.43f;
 constexpr float kAnkle = 0.09f;  // height of the ankle above the sole
 
-// Uniform of Westland, the player's default side.
-constexpr Paint kShirt{0.205f, 0.205f, 0.135f};
-constexpr Paint kVest{0.105f, 0.105f, 0.072f};
-constexpr Paint kPouch{0.145f, 0.140f, 0.095f};
-constexpr Paint kTrousers{0.180f, 0.172f, 0.118f};
+struct Uniform { Paint shirt, vest, pouch, trousers, helmet; };
+constexpr Uniform kUniforms[2] = {
+    // Westland: olive
+    {{0.205f, 0.205f, 0.135f}, {0.105f, 0.105f, 0.072f}, {0.145f, 0.140f, 0.095f}, {0.180f, 0.172f, 0.118f}, {0.120f, 0.122f, 0.080f}},
+    // Eastmark: slate blue and sand
+    {{0.120f, 0.155f, 0.205f}, {0.235f, 0.190f, 0.125f}, {0.270f, 0.220f, 0.150f}, {0.105f, 0.120f, 0.150f}, {0.215f, 0.175f, 0.115f}},
+};
 constexpr Paint kPad{0.060f, 0.060f, 0.058f};
 constexpr Paint kBoot{0.095f, 0.072f, 0.052f};
 constexpr Paint kGlove{0.085f, 0.084f, 0.078f};
@@ -159,20 +161,21 @@ void Avatar::updateFeet(const AvatarInput& in, float dt) {
 }
 
 void Avatar::draw(const AvatarInput& in, DrawList& out) const {
+    const Uniform& u = kUniforms[in.side & 1];
     const Vec3 fwd = forwardOf(yaw_), right = rightOf(yaw_);
     const Vec3 up = spine_ * -1.0f;
     const Vec3 front = normalize(cross(up, right));  // out of the chest
 
     // Torso.
     const auto onSpine = [&](float down, float out0) { return neck_ + spine_ * down + front * out0; };
-    out.add(Shape::RoundedBox, onSpine(0.20f, -0.005f), right * 0.185f, up * -0.215f, front * 0.110f, kShirt, 0.80f);
-    out.add(Shape::RoundedBox, onSpine(0.215f, 0.000f), right * 0.168f, up * 0.165f, front * 0.120f, kVest);
-    out.add(Shape::RoundedBox, pelvis_ + up * 0.03f, right * 0.158f, up * 0.105f, front * 0.108f, kTrousers);
+    out.add(Shape::RoundedBox, onSpine(0.20f, -0.005f), right * 0.185f, up * -0.215f, front * 0.110f, u.shirt, 0.80f);
+    out.add(Shape::RoundedBox, onSpine(0.215f, 0.000f), right * 0.168f, up * 0.165f, front * 0.120f, u.vest);
+    out.add(Shape::RoundedBox, pelvis_ + up * 0.03f, right * 0.158f, up * 0.105f, front * 0.108f, u.trousers);
     out.add(Shape::RoundedBox, pelvis_ + up * 0.115f, right * 0.165f, up * 0.026f, front * 0.116f, kPad);
     for (int i = -1; i <= 1; ++i)
-        out.add(Shape::RoundedBox, onSpine(0.280f, 0.118f) + right * (0.098f * float(i)), right * 0.043f, up * 0.070f, front * 0.024f, kPouch);
-    out.add(Shape::RoundedBox, onSpine(0.15f, 0.112f) + right * 0.07f, right * 0.050f, up * 0.030f, front * 0.018f, kPouch);
-    out.add(Shape::RoundedBox, pelvis_ + up * 0.03f + right * 0.17f, right * 0.028f, up * 0.085f, front * 0.055f, kPouch);
+        out.add(Shape::RoundedBox, onSpine(0.280f, 0.118f) + right * (0.098f * float(i)), right * 0.043f, up * 0.070f, front * 0.024f, u.pouch);
+    out.add(Shape::RoundedBox, onSpine(0.15f, 0.112f) + right * 0.07f, right * 0.050f, up * 0.030f, front * 0.018f, u.pouch);
+    out.add(Shape::RoundedBox, pelvis_ + up * 0.03f + right * 0.17f, right * 0.028f, up * 0.085f, front * 0.055f, u.pouch);
 
     // Arms and hands.
     for (int i = 0; i < 2; ++i) {
@@ -186,12 +189,16 @@ void Avatar::draw(const AvatarInput& in, DrawList& out) const {
         const float excess = clampf(length(reach) - (kUpperArm + kForearm) * 0.96f, 0.0f, 0.12f);
         const Vec3 shoulder = rest + normalize(reach) * excess;
         const Vec3 elbow = bendJoint(shoulder, wrist, kUpperArm, kForearm, Vec3{0, -1, 0} + right * (side * 0.55f) - fwd * 0.35f);
-        out.limb(shoulder, elbow, 0.063f, 0.046f, kShirt);
-        out.limb(elbow, wrist, 0.046f, 0.032f, kShirt);
+        out.limb(shoulder, elbow, 0.063f, 0.046f, u.shirt);
+        out.limb(elbow, wrist, 0.046f, 0.032f, u.shirt);
         out.limb(mix(elbow, wrist, 0.80f), mix(elbow, wrist, 1.02f), 0.039f, 0.037f, kGlove, false, false);  // cuff
         out.ball(elbow - normalize(mix(shoulder, wrist, 0.5f) - elbow) * 0.012f, 0.049f, kPad);
         if (tracked) {
             drawHand(handAxes(in.hands[i], i), in.grip[i], in.trigger[i], out);
+            if (i == 0 && in.showLight) {
+                const HandAxes h = handAxes(in.hands[i], i);
+                out.ball(h.at(-0.045f, 0.0f, -0.046f), 0.0075f, in.light);
+            }
         } else {
             out.ball(wrist + Vec3{0, -0.06f, 0}, 0.045f, kGlove);
         }
@@ -203,8 +210,8 @@ void Avatar::draw(const AvatarInput& in, DrawList& out) const {
         const Vec3 hip = pelvis_ + right * (side * 0.090f) - up * 0.02f;
         const Vec3 ankle = foot_[i] + Vec3{0, kAnkle, 0} - fwd * 0.03f;
         const Vec3 knee = bendJoint(hip, ankle, kThigh, kShin, fwd * mixf(1.0f, -0.05f, prone_) + right * (side * 0.18f) + Vec3{0, prone_ * 0.3f, 0});
-        out.limb(hip, knee, 0.088f, 0.060f, kTrousers);
-        out.limb(knee, ankle, 0.060f, 0.046f, kTrousers);
+        out.limb(hip, knee, 0.088f, 0.060f, u.trousers);
+        out.limb(knee, ankle, 0.060f, 0.046f, u.trousers);
         out.ball(knee + normalize(knee - mix(hip, ankle, 0.5f)) * 0.014f, 0.062f, kPad);
         out.limb(ankle + Vec3{0, 0.12f, 0} * (1 - prone_) - fwd * (0.0f), ankle, 0.056f, 0.052f, kBoot, false, true);
         out.add(Shape::RoundedBox, foot_[i] + fwd * 0.045f + Vec3{0, 0.047f, 0}, right * 0.050f, Vec3{0, 0.047f, 0}, fwd * 0.142f, kBoot);
@@ -215,8 +222,8 @@ void Avatar::draw(const AvatarInput& in, DrawList& out) const {
         const Quat q = in.head.rotation;
         const auto at = [&](Vec3 v) { return in.head.position + rotate(q, v); };
         out.add(Shape::RoundedBox, {at({0, -0.01f, 0.085f}), q}, {0.078f, 0.115f, 0.098f}, kSkin);
-        out.add(Shape::Sphere, {at({0, 0.055f, 0.095f}), q}, {0.118f, 0.110f, 0.138f}, kVest);
-        out.limb(at({0, -0.09f, 0.10f}), neck_, 0.055f, 0.062f, kShirt);
+        out.add(Shape::Sphere, {at({0, 0.055f, 0.095f}), q}, {0.118f, 0.110f, 0.138f}, u.helmet);
+        out.limb(at({0, -0.09f, 0.10f}), neck_, 0.055f, 0.062f, u.shirt);
     }
 }
 

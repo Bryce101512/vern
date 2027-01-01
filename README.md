@@ -2,10 +2,10 @@
 
 Native VR combat game for Meta Quest 3. C++20, OpenXR and Vulkan. No game engine.
 
-**Current stage: Phase 2, VR player.** You have gloved hands, a full body, walking,
-jumping, crouching, lying down, climbing, and objects to pick up and throw in the
-first street block of Raven City. There are no weapons, drivable vehicles, sound or
-multiplayer yet.
+**Current stage: two-player prototype.** You and up to seven others share the first
+street block of Raven City. Everyone sees each other's head, hands, body and movement,
+and every loose object is shared: pick it up, throw it, catch it, hand it over or knock it down. A dedicated server hosts the world.
+There are no weapons, drivable vehicles, sound or voice chat yet.
 
 ![Computer preview of the starting view](docs/preview.png)
 
@@ -30,12 +30,33 @@ table in front of you, the crates, the barrier, and the ladder to the red buildi
 
 Bare-hand tracking is not supported yet; controllers are required.
 
+## Multiplayer
+
+Everyone who installs the same APK joins the same street automatically. The lamp on your
+left glove and the board next to the table show the connection:
+
+| Lamp | Meaning |
+|---|---|
+| Green | Online |
+| Amber | Connecting. The free server sleeps after 15 idle minutes and takes about a minute to wake |
+| Red | Playing alone. It keeps trying, and your game carries on |
+
+Odd-numbered players are Westland (olive), even-numbered are Eastmark (blue).
+
+**To test it alone:** open the repository's *Actions* tab, choose *Send test player* and
+press *Run workflow*. A waving player joins you for ten minutes.
+
+The server is the program in `server/`, built by the `Dockerfile` and hosted on Render.
+It redeploys on every push, which drops players for a moment; they reconnect by themselves.
+
 ## What has and has not been tested
 
 | Check | Result |
 |---|---|
 | Matrix, world and shadow tests (`tests/test_core.cpp`) | Pass |
 | Scripted play: walking, kerbs, walls, turning, jumping, stances, throwing, two-handed carry, ladder to the roof, vaulting (`tests/test_game.cpp`) | Pass |
+| Two players with network delay: seeing each other, throwing, catching, grabbing the same object, handing over, dropouts, garbage data (`tests/test_online.cpp`) | Pass |
+| Encrypted connection with the headset's own network code, including refusing fake servers | Pass |
 | The whole app on a simulated headset and software GPU, with memory checking | 1,500 frames, no leaks; also pause/resume, lost tracking, no floor data, unsupported headset |
 | Built into a signed APK by GitHub | See the Actions tab |
 | Hand position and comfort, and frame rate, on a real Quest 3 | Only a person wearing one can judge these |

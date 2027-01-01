@@ -8,6 +8,7 @@
 // climbing all work by moving the rig.
 #pragma once
 
+#include <functional>
 #include <vector>
 
 #include "../core/math.h"
@@ -48,7 +49,11 @@ struct HandState {
 class Player {
 public:
     void spawn(Vec3 feet, float yaw, PhysicsWorld& physics, const std::vector<Solid>& solids);
-    void update(const PlayerInput& input, float dt, PhysicsWorld& physics);
+    // `mayGrab` can refuse an object, for example one in another player's hand.
+    // The hand then keeps reaching for it until it is free or the grip opens.
+    using MayGrab = std::function<bool(BodyId)>;
+    void update(const PlayerInput& input, float dt, PhysicsWorld& physics, const MayGrab& mayGrab = {});
+    void takeAway(BodyId body);  // someone else got it first
 
     Pose rig() const { return {origin_, yawRotation(yaw_)}; }
     Pose head() const { return head_; }
@@ -62,6 +67,7 @@ public:
 private:
     struct Grip {                // private half of HandState
         bool squeezed = false;
+        bool reaching = false;   // wants an object it may not have yet
         Vec3 anchor;             // climbing: the point in the world the hand holds
         float pulledFrom = 0;    // climbing: hand height (tracking space) at the grab
         const Solid* ledge = nullptr;
@@ -73,7 +79,7 @@ private:
     void updateStance(const PlayerInput& input, float dt);
     void updateTurn(const PlayerInput& input);
     void placeHands(const PlayerInput& input);
-    void updateGrips(float dt, PhysicsWorld& physics);
+    void updateGrips(float dt, PhysicsWorld& physics, const MayGrab& mayGrab);
     void letGo(int i, PhysicsWorld& physics, bool thrown);
     void carry(float dt, PhysicsWorld& physics);
     const Solid* findHold(Vec3 point, bool* ladder) const;

@@ -39,7 +39,7 @@ struct Paint {
 };
 
 struct DrawList {
-    static constexpr size_t kMaxInstances = 1024;
+    static constexpr size_t kMaxInstances = 3072;
     static constexpr size_t kMaxShadows = 128;
 
     std::vector<Instance> shapes[size_t(Shape::Count)];

@@ -1,0 +1,55 @@
+// The shared world as the server sees it: who is here, where every object is,
+// and who controls it. Knows nothing about sockets, so tests can drive it directly.
+#pragma once
+
+#include <vector>
+
+#include "../physics/physics_world.h"
+#include "protocol.h"
+
+namespace vern {
+
+class ServerWorld {
+public:
+    ServerWorld();
+
+    // Returns the player's number, or -1 if the room is full. The same token
+    // gets the same place back for a while after a dropout.
+    int join(uint64_t token, double now);
+    void leave(int id, double now);
+    void receive(int id, const ClientState& state, double now);
+    void step(float dt, double now);
+    Snapshot snapshotFor(int id, double now) const;
+
+    int playerCount() const;
+    int propCount() const { return int(props_.size()); }
+
+private:
+    struct Player {
+        bool connected = false, placed = false;
+        uint64_t token = 0;
+        double keepUntil = 0, movedAt = 0;
+        uint32_t sequence = 0;
+        PlayerNet state;
+        BodyId outline = kNoBody;
+    };
+    struct Prop {
+        BodyId body = kNoBody;
+        Pose home;
+        uint8_t owner = kNobody;
+        Claim claim = Claim::None;
+        double heardAt = 0;
+    };
+
+    bool mayClaim(int id, const Prop& prop, const PropNet& wanted) const;
+    void applyOwner(Prop& prop, const PropNet& state, double now);
+    void release(Prop& prop);
+
+    PhysicsWorld physics_;
+    Player players_[kMaxPlayers];
+    std::vector<Prop> props_;
+    double emptySince_ = 0;
+    bool tidy_ = true;
+};
+
+}  // namespace vern
