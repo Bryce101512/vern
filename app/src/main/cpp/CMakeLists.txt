@@ -54,6 +54,8 @@ add_library(vern SHARED
     game/game.cpp
     game/game_jeep.cpp
     game/jeep.cpp
+    game/helicopter.cpp
+    game/game_heli.cpp
     game/keypad.cpp
     game/online.cpp
     game/props.cpp
@@ -64,6 +66,8 @@ add_library(vern SHARED
     net/tls_stream.cpp
     net/websocket.cpp
     physics/car_model.cpp
+    physics/helicopter.cpp
+    game/seats.cpp
     physics/physics_world.cpp
     physics/soft_body.cpp
     platform/main_android.cpp

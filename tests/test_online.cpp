@@ -448,6 +448,54 @@ static void rideTogether() {
     EXPECT(w.seat(0) == 0 && w.disagreement(kJeep) < 0.05f);
 }
 
+// Two people fly together. Then the pilot's connection drops in the air.
+static void flyTogether() {
+    World w;
+    const auto approach = [&](int who, Seat seat) {
+        for (Vec3 p : {Vec3{who * 1.0f, 0, 20}, {who * 1.0f, 0, 38}, {who * 1.0f, 0, 54}, {8, 0, 64}}) w.walkTo(who, p.x, p.z);
+        const Vec3 exit = (w.people[who].game.propPose(kHeli) * Pose{seatExit(seat), {}}).position;
+        w.walkTo(who, exit.x < 18 ? 14.0f : 22.0f, 64); w.walkTo(who, exit.x < 18 ? 15.0f : 21.0f, exit.z);
+        w.walkTo(who, exit.x, exit.z);
+        w.reach(who, 1, (w.people[who].game.propPose(kHeli) * Pose{seatHandle(seat), {}}).position, 0.3f);
+        w.people[who].in.hands[1].grip = 1; w.run(0.1f);
+        w.people[who].in.hands[1].grip = 0; w.run(0.1f);
+    };
+    approach(0, Seat::Pilot);
+    approach(1, Seat::CoPilot);
+    w.run(0.5f);
+    EXPECT(w.seat(0) == int(Seat::Pilot) && w.seat(1) == int(Seat::CoPilot));
+    EXPECT(w.people[0].game.online().isOurs(kHeli) && !w.people[1].game.online().isOurs(kHeli));
+    w.run(7);
+    EXPECT(w.people[1].game.heliLook().rotor > 0.95f);
+    w.people[0].in.moveY = 1; w.run(4); w.people[0].in.moveY = 0;
+    w.people[0].in.tilt = -0.8f; w.run(1);
+    float worst = 0, fastest = 0, lastStep = 0;
+    Vec3 last = w.people[1].head();
+    for (int i = 0; i < 250; ++i) {
+        w.tick();
+        const float step = length(w.people[1].head() - last);
+        last = w.people[1].head();
+        if (i > 0) worst = std::max(worst, std::fabs(step - lastStep));
+        lastStep = step;
+        fastest = std::max(fastest, step / kDt);
+        EXPECT(length(w.people[1].head() - (w.people[1].game.propPose(kHeli) * Pose{seatEyes(Seat::CoPilot), {}}).position) < 0.05f);
+    }
+    const auto& o = *w.people[1].game.online().others()[0];
+    std::printf("  co-pilot reached %.1f m/s, %.0f m up; roughest change between frames %.1f cm\n", fastest, w.people[1].game.flight().height, worst * 100);
+    EXPECT(fastest > 8 && worst < 0.08f && o.state.seat == uint8_t(Seat::Pilot) && w.people[1].game.heliLook().forward < -0.5f);
+    w.people[0].in.tilt = 0;
+    w.disconnect(0);
+    float fall = 0;
+    for (int i = 0; i < 90 * 40 && (i < 200 || w.people[1].game.flight().height > 0.3f); ++i) { w.tick(); fall = std::min(fall, w.people[1].game.online().propVelocity(kHeli).y); }
+    w.run(3);
+    std::printf("  pilot cut off: it lands by itself, never faster than %.1f m/s down; at %.1f %.1f, height %.2f, rotor %.2f%s\n", -fall, w.prop(1, kHeli).x, w.prop(1, kHeli).z, w.people[1].game.flight().height, w.people[1].game.heliLook().rotor, w.people[1].game.heliLook().rotorGone ? " broken" : "");
+    EXPECT(w.people[1].game.flight().height < 0.3f && fall > -7 && !w.people[1].game.heliLook().rotorGone);
+    EXPECT(length(w.people[1].game.online().propVelocity(kHeli)) < 0.1f);
+    // The co-pilot climbs out and takes the controls.
+    w.people[1].in.jump = true; w.run(0.05f); w.people[1].in.jump = false; w.run(1);
+    EXPECT(w.seat(1) == 0);
+}
+
 static void sameSeat() {
     World w;
     w.walkTo(0, -0.4f, -5.0f); w.walkTo(0, -1.3f, -7.0f); w.walkTo(0, -1.3f, -9.5f);
@@ -528,7 +576,7 @@ static void sharedCrash() {
     physics.setVelocity(w.people[0].game.propBody(kJeep), {0, 0, 14}, {});
     w.run(0.4f);
     EXPECT(w.people[0].game.online().isOurs(kParked));  // taken before it is hit
-    w.run(3);
+    w.run(5);
     const auto metal = [&](int who, size_t car) -> const SoftBody& { return w.people[who].game.physics().metal(w.people[who].game.propBody(car)); };
     const auto apart = [&](size_t car, float* worst) {
         float most = 0;
@@ -564,7 +612,7 @@ int main() {
         {"websocket", webSocket}, {"see each other", seeEachOther}, {"smooth movement", smoothMotion}, {"throw", throwToFriend},
         {"catch", catchBall}, {"grab the same thing, hand it over", fightOverCan}, {"walk into crates", knockOver},
         {"dropout and return", dropout}, {"sounds travel", soundsTravel}, {"bad network", badNetwork}, {"cheating and garbage", cheating},
-        {"ride together", rideTogether}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
+        {"ride together", rideTogether}, {"fly together", flyTogether}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

@@ -10,6 +10,7 @@
 
 namespace vern {
 
+void addHelipad(Builder& b, Vec3 middle);  // painted ring and H
 void addDowntown(Builder& b);
 void addSuburbs(Builder& b);
 void addIndustry(Builder& b);

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <utility>
 
-#include "../game/jeep.h"
+#include "../game/seats.h"
 #include "../game/props.h"
 
 namespace vern {
@@ -12,7 +12,7 @@ namespace {
 constexpr double kKeepPlace = 30.0;      // seconds a dropped player's number is reserved
 constexpr double kTidyAfter = 60.0;      // an empty room is reset after this long
 constexpr float kMaxPlayerSpeed = 12.0f; // faster than any legitimate movement
-constexpr float kMaxPropSpeed = 22.0f, kMaxCarSpeed = 50.0f;
+constexpr float kMaxPropSpeed = 22.0f, kMaxCarSpeed = 65.0f;
 
 Vec3 limit(Vec3 v, float most) {
     const float l = length(v);
@@ -128,11 +128,11 @@ void ServerWorld::release(Prop& prop) {
 bool ServerWorld::mayClaim(int id, const Prop& prop, const PropNet& wanted) const {
     const PlayerNet& me = players_[id].state;
     const Vec3 at = physics_.pose(prop.body).position;
-    if (length(wanted.pose.position - at) > 4.0f || (prop.car && wanted.claim == Claim::Hold && &prop != &props_[kJeep])) return false;
-    if (&prop == &props_[kJeep]) return wanted.claim == Claim::Hold && me.seat == uint8_t(Seat::Driver);
+    if (length(wanted.pose.position - at) > 4.0f || (prop.car && wanted.claim == Claim::Hold && &prop != &props_[kJeep] && &prop != &props_[kHeli])) return false;
+    if (prop.car && wanted.claim == Claim::Hold) return me.seat == uint8_t(&prop == &props_[kJeep] ? Seat::Driver : Seat::Pilot);
     if (wanted.claim == Claim::Hold) {
         if (prop.owner != kNobody && prop.claim == Claim::Hold) return false;  // already in someone's hand
-        const Pose car = me.seat ? physics_.pose(props_[kJeep].body) : Pose{};
+        const Pose car = me.seat ? physics_.pose(props_[vehicleOf(Seat(me.seat))].body) : Pose{};
         const float reach = me.seat ? 6.0f : 1.2f;  // the car may have moved on since
         for (const HandNet& h : me.hands)
             if (h.tracked && length((car * h.pose).position - wanted.pose.position) < reach) return true;
@@ -167,7 +167,7 @@ void ServerWorld::receiveSeated(int id, const PlayerNet& s, double now) {
     Player& p = players_[id];
     const Vec3 eyes = seatEyes(Seat(s.seat));
     if (!p.placed || length(s.head.position - eyes) > 1.5f) return;
-    if (!p.state.seat && length(p.state.feet - physics_.pose(props_[kJeep].body).position) > 6.0f) return;  // too far away to get in
+    if (!p.state.seat && length(p.state.feet - physics_.pose(props_[vehicleOf(Seat(s.seat))].body).position) > 6.0f) return;  // too far away to get in
     p.state = s;
     for (HandNet& h : p.state.hands)
         if (length(h.pose.position - s.head.position) > 1.8f) h.tracked = false;
@@ -193,7 +193,7 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
     if (s.seat) {
         receiveSeated(id, s, now);
     } else if (wasSeated) {  // stepped out next to the car
-        const Vec3 car = physics_.pose(props_[kJeep].body).position;
+        const Vec3 car = physics_.pose(props_[vehicleOf(Seat(p.state.seat))].body).position;
         if (length(s.feet - car) > 8.0f) s.feet = s.head.position = car + Vec3{2, 0, 0};
         p.state.feet = s.feet;
     }
@@ -216,7 +216,7 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
     int allowance = 8;
     for (WorldSound sound : in.sounds) {
         if (allowance-- == 0) break;
-        const Vec3 from = p.state.seat ? physics_.pose(props_[kJeep].body).position : p.state.feet;
+        const Vec3 from = p.state.seat ? physics_.pose(props_[vehicleOf(Seat(p.state.seat))].body).position : p.state.feet;
         if (length(sound.position - from) > 60.0f) continue;
         for (int i = 0; i < kMaxPlayers; ++i)
             if (i != id && players_[i].connected && players_[i].toHear.size() < 24) players_[i].toHear.push_back(sound);
@@ -225,8 +225,9 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
     // Mending a car with a wrench: only beside it, and only while nobody drives.
     if (in.repair > 0 && in.repairing < props_.size() && props_[in.repairing].car) {
         Prop& car = props_[in.repairing];
-        if (car.owner == kNobody && !p.state.seat && length(p.state.feet - physics_.pose(car.body).position) < 5.0f) {
+        if (car.owner == kNobody && !p.state.seat && length(p.state.feet - physics_.pose(car.body).position) < 8.0f) {
             physics_.mendMetal(car.body, std::min(in.repair, 0.10f));
+            if (in.repairing == kHeli && !physics_.metal(car.body).isDented()) heli_.rotorGone = heli_.tailGone = false;  // new blades
             car.mended = true;
         }
     }
@@ -244,6 +245,7 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
         prop.claim = n.claim;
         applyOwner(prop, n, now, late);
         if (n.id == kJeep) jeep_ = in.jeep;
+        if (n.id == kHeli) heli_ = in.heli;
         if (n.claim == Claim::None) { prop.releasedAt = now; release(prop); }
     }
     for (size_t i = 0; i < props_.size(); ++i)
@@ -262,7 +264,45 @@ void ServerWorld::step(float dt, double now) {
         if (prop.owner == kNobody && propIsLost(physics_.pose(prop.body).position)) {
             physics_.teleport(prop.body, prop.home);
             if (prop.car) { physics_.setMetal(prop.body, {}); showShape(size_t(&prop - props_.data()), -1); }  // a fresh one
+            if (&prop == &props_[kHeli]) heli_ = {};
         }
+
+    // Nobody in the pilot's seat: the rotor runs down. A wreck left alone is replaced by a new one on the pad.
+    Prop& heli = props_[kHeli];
+    if (heli.owner == kNobody) {
+        const Pose at = physics_.pose(heli.body);
+        const float height = physics_.asleep(heli.body) ? 0 : skidHeight(physics_, at);
+        if (height > 0.25f && heli_.rotor > 0.3f && !heli_.rotorGone) {
+            const Vec3 v = physics_.velocity(heli.body), spin = physics_.spin(heli.body);
+            const HeliControls c = HeliFlight::comeDown(at, v, height);
+            HeliHealth health;
+            health.tail = !heli_.tailGone;
+            autopilot_.rotor = heli_.rotor;
+            const HeliFlight::Push push = autopilot_.work(c, health, at, v, spin, height, dt);
+            physics_.setVelocity(heli.body, v + push.linear * dt, spin + push.angular * dt);
+            heli_.rotor = autopilot_.rotor;
+            heli_.lift = c.lift;
+            heli_.right = c.right;
+            heli_.forward = c.forward;
+        } else {
+            heli_.rotor = std::max(0.0f, heli_.rotor - dt * (heli_.rotorGone ? 0.5f : 0.06f));
+            heli_.lift = std::max(0.0f, heli_.lift - dt);
+            heli_.right = heli_.forward = heli_.turn = 0;
+        }
+    }
+    const Vec3 lies = physics_.pose(heli.body).position;
+    bool alone = heli.owner == kNobody && (heli_.rotorGone || heli_.tailGone || assessDamage(heliModel(), physics_.metal(heli.body)).engine < 0.1f);
+    for (const Player& p : players_)
+        if (p.connected && p.placed && (inHelicopter(Seat(p.state.seat)) || (!p.state.seat && length(p.state.feet - lies) < 25))) alone = false;
+    wreckAlone_ = alone ? wreckAlone_ + dt : 0;
+    if (wreckAlone_ > 45) {
+        wreckAlone_ = 0;
+        physics_.teleport(heli.body, heli.home);
+        physics_.setMetal(heli.body, {});
+        showShape(kHeli, -1);
+        heli_ = {};
+        heli.changedAt = now;
+    }
 
     for (size_t i = 0; i < props_.size(); ++i)
         if (props_[i].mended && now - props_[i].shownAt > 0.2) {
@@ -278,6 +318,7 @@ void ServerWorld::step(float dt, double now) {
             if (prop.car) physics_.setMetal(prop.body, {});
         }
         jeep_ = {};
+        heli_ = {};
         tidy_ = true;
     }
 }
@@ -291,6 +332,7 @@ Snapshot ServerWorld::snapshotFor(int id, double now, bool everything) {
     s.sounds = std::exchange(players_[id].toHear, {});
     s.yourSeat = players_[id].state.seat;
     s.jeep = jeep_;
+    s.heli = heli_;
     if (props_[kJeep].owner == kNobody) {
         const PhysicsWorld::VehicleState car = physics_.vehicle(props_[kJeep].body);
         std::copy(std::begin(car.spring), std::end(car.spring), std::begin(s.jeep.spring));

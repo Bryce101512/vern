@@ -43,6 +43,14 @@ struct EngineSound {
     float health = 1;         // a damaged engine misses beats and rattles
 };
 
+struct RotorSound {
+    Vec3 position;            // the hub
+    float speed = 0;          // 0 stopped, 1 normal
+    float load = 0;           // 1 in a hover; more makes the blades slap
+    float engine = 0;         // health while it runs, 0 when off
+    float blocked = 0;
+};
+
 class Mixer {
 public:
     Mixer();
@@ -53,6 +61,7 @@ public:
     void setSurroundings(const Surroundings& s);
     void play(Sound sound, const PlayOptions& options);
     void setEngine(const EngineSound& e);
+    void setRotor(const RotorSound& r);
     void setSpeaker(int speaker, Vec3 position, float blocked);
     void pushSpeech(int speaker, const float* samples, int count);  // mono, 48 kHz
 

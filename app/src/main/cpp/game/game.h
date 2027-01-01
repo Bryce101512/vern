@@ -9,6 +9,7 @@
 #include "../audio/voice_chat.h"
 #include "room_code.h"
 #include "effects.h"
+#include "helicopter.h"
 #include "jeep.h"
 #include "keypad.h"
 #include "online.h"
@@ -38,7 +39,10 @@ public:
     void setDetail(float d) { detail_ = d; }  // share of full resolution, for the board
     const Effects& effects() const { return effects_; }
     const CarDamage& carDamage(size_t car = 0) const { return cars_[car].skin.damage(); }
+    size_t carCount() const { return cars_.size(); }
     VehicleNet jeepLook() const { return online_.jeep(); }
+    HeliNet heliLook() const { return online_.heli(); }
+    FlightState flight() const;
     bool showOwnHead = false;  // used by tests to picture the body from outside
 
 private:
@@ -56,10 +60,16 @@ private:
     void useKeypad(float dt);
     void drawOthers(float dt);
     // game_jeep.cpp
-    Pose carSoon(float dt) const;
+    Pose carSoon(float dt) const;  // the vehicle we sit in
+    Pose soon(size_t prop, float dt) const;
+    void getIn(const PlayerInput& input, float dt);
     void seatsTaken(bool taken[kSeats + 1]) const;
     void useJeep(const PlayerInput& input, float dt);
-    void rideJeep(const PlayerInput& input);
+    void rideVehicle(const PlayerInput& input);
+    // game_heli.cpp
+    void useHeli(const PlayerInput& input, float dt);
+    void bladeStrikes(HeliNet* look, const FlightState& state);
+    void drawHeli(float dt);
     void getOut(const PlayerInput& input);
     void drawJeep(float dt);
     void followCars();
@@ -78,6 +88,12 @@ private:
     bool muteWasDown_ = false;
     Link* link_ = nullptr;
     Jeep jeep_;
+    Helicopter helicopter_;
+    HeliFlight flight_;
+    HeliNet heliBefore_;
+    bool ranHeli_ = false;
+    float heliSun_ = 1, tipped_ = 0;
+    size_t heliCar_ = 0;       // its place in cars_
     bool exitWasDown_ = false, shiftWasDown_ = false, wasSqueezing_[2] = {};
     float flipped_ = 0;        // seconds the jeep has been lying on its side
     float jeepSun_ = 1, sincePlacard_ = 99;

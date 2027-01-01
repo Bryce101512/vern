@@ -34,7 +34,7 @@ struct CarModel {
     // Solid boxes. A soft one shrinks as the metal behind its outer face is pushed in.
     struct HullBox {
         Vec3 lo, hi;
-        int face = -1;                // 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z; -1 is the rigid cabin
+        int face = -1;                // 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z; -1 is the rigid cabin; 6 moves as a whole
         std::vector<uint16_t> nodes;  // those behind the outer face
     };
     std::vector<HullBox> hull;
@@ -43,6 +43,8 @@ struct CarModel {
     float mass = 1200;
     float length = 4;                 // nose to tail
     Vec3 wheels[4];                   // centres of the road wheels at rest
+    bool helicopter = false;          // stands on skids instead
+    float crashSpeed = 1.4f;          // anything gentler than this is no crash
 
     Binding bind(Vec3 p) const;       // the nodes nearest to a point
     std::vector<HullBox> fittedHull(const SoftBody& metal) const;
@@ -50,6 +52,7 @@ struct CarModel {
 
 const CarModel& jeepModel();
 const CarModel& sedanModel();
+const CarModel& heliModel();
 // The sedan with fewer, larger pieces of metal, for parked cars that are part of the scenery.
 CarModel simpleSedan();
 
@@ -63,6 +66,7 @@ struct CarDamage {
     bool flat[4] = {};
     bool gone[kCarParts] = {};        // broken glass and lamps, lost bumpers
     float worst = 0;                  // furthest any part has moved
+    float tail = 0, roof = 0;         // helicopter: how far the end of the boom, and the roof, have moved
 };
 CarDamage assessDamage(const CarModel& model, const SoftBody& metal);
 

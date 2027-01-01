@@ -23,6 +23,7 @@ SoftBody::SoftBody(const Cage& cage) : cage_(&cage) {
 
 void SoftBody::rest() {
     awake_ = 0;
+    calm_ = 0;
     std::fill(velocity_.begin(), velocity_.end(), Vec3{});
     for (size_t i = 0; i < length_.size(); ++i) length_[i] = length(position_[cage_->beams[i].a] - position_[cage_->beams[i].b]);
 }
@@ -147,6 +148,10 @@ void SoftBody::step(float dt, Chassis& chassis, std::vector<SoftContact> contact
         velocity_[i] = velocity_[i] * 0.7f;
     }
     awake_ -= dt;
+    // Lying still, or rocking on its own crushed metal: the crash is over.
+    const bool calm = dot(chassis.velocity, chassis.velocity) < 0.8f * 0.8f && dot(chassis.spin, chassis.spin) < 1.0f;
+    calm_ = calm ? calm_ + dt : 0;
+    if (calm_ > 0.35f) awake_ = 0;
     dented_ = true;
     ++version_;
     if (awake_ <= 0) rest();

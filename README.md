@@ -2,7 +2,7 @@
 
 Native VR combat game for Meta Quest 3. C++20, OpenXR and Vulkan. No game engine.
 
-**Current stage: multiplayer prototype with a drivable jeep.** You and up to seven others
+**Current stage: multiplayer prototype with a jeep to drive and a helicopter to fly.** You and up to seven others
 share Raven City in a private room. Everyone sees each other's head,
 hands, body and movement, and every loose object is shared: pick it up, throw it, catch it,
 hand it over or knock it down. One of you can drive the jeep while up to three ride along.
@@ -72,6 +72,29 @@ against its body. There is one on the table at the start and one in the garage (
 industrial lane). After a crash the board shows the most time the metal took in one frame.
 
 ![The jeep and a parked car after a crash](docs/damage.png)
+
+### Flying the helicopter
+
+![Lifting off from the pad](docs/helicopter.png)
+
+It stands on a landing pad down the street behind you, about 75 m from where you start; a second pad is at
+the military base. Squeeze grip on a glowing handle on the door post to get in. The front right seat is the pilot's;
+three more people can come along. The rotor takes about seven seconds to get up to speed.
+
+| Control | Action |
+|---|---|
+| Right hand: grip the stick between your knees and lean it | The helicopter leans and moves that way |
+| Left hand: grip the lever beside your seat and lift it | Climb. Lower it to come down |
+| Left thumbstick left / right | Turn |
+| A | Get out, on the ground |
+
+Let go of either and it looks after itself: it levels out, stops and keeps its height. So you can also fly with
+thumbsticks alone: left up and down to climb and sink, right to move.
+
+Blades that touch a wall break, and the tail rotor too; without the tail rotor it spins. The body crumples like the cars. If the
+engine dies, keep the lever low so the falling air keeps the rotor turning, then lift it just above the ground.
+A wrench repairs everything, and a wreck left alone for 45 seconds is replaced by a new one on the pad.
+If the pilot loses connection in the air, it lands itself.
 
 To climb over a wall or barrier, grab its top edge and pull down. Things to try: the
 table in front of you, the crates, the barrier, and the ladder to the red building's roof.

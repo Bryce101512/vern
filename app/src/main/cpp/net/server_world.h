@@ -4,6 +4,7 @@
 
 #include <vector>
 
+#include "../physics/helicopter.h"
 #include "../physics/physics_world.h"
 #include "protocol.h"
 
@@ -66,6 +67,9 @@ private:
     double emptySince_ = 0;
     bool tidy_ = true;
     VehicleNet jeep_;  // as last reported by its driver
+    HeliNet heli_;
+    HeliFlight autopilot_;  // lands it if the pilot is cut off in the air
+    float wreckAlone_ = 0;  // seconds the helicopter has lain broken with nobody near
 };
 
 }  // namespace vern

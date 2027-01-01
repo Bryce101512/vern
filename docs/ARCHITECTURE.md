@@ -141,6 +141,18 @@ headset from what it knows has happened, and drawn as cards in one GPU call.
   sender's time, and the server moves the car on by however late each one is; otherwise
   uneven delivery would shake a passenger's view. Seats are first come, first served.
 
+## How the helicopter works
+
+- **Flight** (`physics/helicopter.cpp`) is plain arithmetic on speeds: lift along the mast, drag in three directions,
+  a cushion near the ground, extra lift once moving, a rotor that needs the engine or rushing air to keep turning.
+  The stick sets how far it leans, as with a modern stability system. Measurements are in `physics/heli_spec.h`.
+- **Controls** (`game/helicopter.cpp`): a hand on the stick or lever has full say; whatever nobody holds is steered
+  toward standing still at the same height. `game/game_heli.cpp` ties it together and feels with rays for
+  walls in the way of the blades.
+- **Body:** the same cage and sheet metal as the cars, with a braced boom and skids that bend in a hard landing.
+- **Online:** seats 5 to 8 (`game/seats.h`) belong to it, and it is shared exactly like the jeep. The server flies it down if
+  the pilot is cut off.
+
 ## How sound works
 
 - **The mixer** runs on Android's audio thread and talks to the game only through lock-free

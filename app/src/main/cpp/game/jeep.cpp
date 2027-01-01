@@ -33,15 +33,7 @@ OnRim locate(Vec3 hand) {
     return {std::atan2(local.y, local.x), std::hypot(r - Jeep::kWheelRadius, local.z)};
 }
 
-float seatX(Seat s) { return s == Seat::Driver || s == Seat::RearLeft ? -0.38f : 0.38f; }
-bool isRear(Seat s) { return s == Seat::RearLeft || s == Seat::RearRight; }
-
 }  // namespace
-
-Vec3 seatEyes(Seat s) { return {seatX(s), isRear(s) ? 1.62f : 1.55f, isRear(s) ? 1.02f : 0.16f}; }
-Vec3 seatCushion(Seat s) { return {seatX(s), isRear(s) ? 0.92f : 0.84f, isRear(s) ? 1.10f : 0.24f}; }
-Vec3 seatHandle(Seat s) { return {std::copysign(0.83f, seatX(s)), 1.06f, isRear(s) ? 0.92f : -0.12f}; }
-Vec3 seatExit(Seat s) { return {std::copysign(1.35f, seatX(s)), 0.05f, isRear(s) ? 0.95f : 0.10f}; }
 
 Pose Jeep::wheelPose(float angle) {
     // Lean the wheel back, then turn it. Seen from the seat, clockwise is a turn about -Z.
@@ -241,7 +233,7 @@ void Jeep::draw(DrawList& out, Pose pose, const VehicleNet& state, const SoftBod
     out.limb({0, 0.60f, -0.10f}, {0, 0.90f, -0.10f + lean}, 0.010f, 0.009f, kSteelPaint, false, false);
     out.ball({0, 0.91f, -0.10f + lean}, 0.026f, kBlack);
 
-    for (int i = 1; i <= kSeats; ++i) {
+    for (int i = 1; i <= int(Seat::RearRight); ++i) {
         const Seat s = Seat(i);
         const Vec3 c = seatCushion(s);
         box(c - Vec3{0, 0.075f, 0.02f}, {0.215f, 0.06f, 0.215f}, kSeatPaint, true);

@@ -117,7 +117,9 @@ bool XrInput::read(XrSession session, XrSpace space, XrTime time, PlayerInput* o
     const XrVector2f move = stick(move_);
     out->moveX = move.x;
     out->moveY = move.y;
-    out->turn = stick(turn_).x;
+    const XrVector2f right = stick(turn_);
+    out->turn = right.x;
+    out->tilt = right.y;
     out->jump = readButton(session, jump_);
     out->stance = readButton(session, stance_);
     out->sprint = readButton(session, sprint_);

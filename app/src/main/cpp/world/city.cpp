@@ -16,6 +16,19 @@ void tree(Builder& b, Random& rng, float x, float z, float lo = 6, float hi = 10
 
 }  // namespace
 
+void addHelipad(Builder& b, Vec3 pad) {
+    for (int k = 0; k < 40; ++k) {
+        const float a = 2 * kPi * float(k) / 40, e = 2 * kPi * float(k + 1) / 40;
+        const auto at = [&](float angle, float r) { return pad + Vec3{std::cos(angle) * r, 0.022f, std::sin(angle) * r}; };
+        const uint32_t i = b.vertex(at(a, 10.5f), {0, 1, 0}, kPaint, Material::Asphalt), j = b.vertex(at(e, 10.5f), {0, 1, 0}, kPaint, Material::Asphalt);
+        const uint32_t m = b.vertex(at(e, 10.0f), {0, 1, 0}, kPaint, Material::Asphalt), n = b.vertex(at(a, 10.0f), {0, 1, 0}, kPaint, Material::Asphalt);
+        b.triangle(i, n, m);
+        b.triangle(i, m, j);
+    }
+    for (float side : {-1.0f, 1.0f}) b.quad({pad.x + side * 2.4f - 0.45f, 0.022f, pad.z + 4}, {0.9f, 0, 0}, {0, 0, -8}, kPaint, Material::Asphalt, 2);
+    b.quad({pad.x - 1.95f, 0.022f, pad.z + 0.45f}, {3.9f, 0, 0}, {0, 0, -0.9f}, kPaint, Material::Asphalt, 2);
+}
+
 // ---------------------------------------------------------------- downtown
 
 void addDowntown(Builder& b) {
@@ -203,18 +216,7 @@ void addMilitaryBase(Builder& b) {
         o.doors = {{kNorth, 3}, {kSouth, 5}, {kEast, 1}};
         addOpenBuilding(b, o, rng);
     }
-    // Helicopter pad.
-    const Vec3 pad{288, 0, 66};
-    for (int k = 0; k < 40; ++k) {
-        const float a = 2 * kPi * float(k) / 40, e = 2 * kPi * float(k + 1) / 40;
-        const auto at = [&](float angle, float r) { return pad + Vec3{std::cos(angle) * r, 0.022f, std::sin(angle) * r}; };
-        const uint32_t i = b.vertex(at(a, 10.5f), {0, 1, 0}, kPaint, Material::Asphalt), j = b.vertex(at(e, 10.5f), {0, 1, 0}, kPaint, Material::Asphalt);
-        const uint32_t m = b.vertex(at(e, 10.0f), {0, 1, 0}, kPaint, Material::Asphalt), n = b.vertex(at(a, 10.0f), {0, 1, 0}, kPaint, Material::Asphalt);
-        b.triangle(i, n, m);
-        b.triangle(i, m, j);
-    }
-    for (float side : {-1.0f, 1.0f}) b.quad({pad.x + side * 2.4f - 0.45f, 0.022f, pad.z + 4}, {0.9f, 0, 0}, {0, 0, -8}, kPaint, Material::Asphalt, 2);
-    b.quad({pad.x - 1.95f, 0.022f, pad.z + 0.45f}, {3.9f, 0, 0}, {0, 0, -0.9f}, kPaint, Material::Asphalt, 2);
+    addHelipad(b, {288, 0, 66});
 
     // Watchtowers: climb the ladder on the south side.
     for (const auto& [tx, tz] : {std::pair{181.0f, -23.0f}, std::pair{320.0f, 143.0f}, std::pair{181.0f, 143.0f}, std::pair{320.0f, -23.0f}}) {

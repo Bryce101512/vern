@@ -6,25 +6,11 @@
 #include "../physics/physics_world.h"
 #include "../render/draw_list.h"
 #include "car_skin.h"
+#include "seats.h"
 
 namespace vern {
 
-enum class Seat : uint8_t { None = 0, Driver = 1, Passenger = 2, RearLeft = 3, RearRight = 4 };
-inline constexpr int kSeats = 4;
-
-// Places in the car's own space.
-Vec3 seatEyes(Seat seat);     // where a seated person's eyes are
-Vec3 seatCushion(Seat seat);
-Vec3 seatHandle(Seat seat);   // grab this to get in
-Vec3 seatExit(Seat seat);     // where you step out to
-inline constexpr float kCarFloor = 0.56f;
-
 struct DriveCommand { float throttle = 0, steer = 0, brake = 0, handbrake = 0; };
-
-struct DriverHand {
-    bool tracked = false, gripping = false;
-    Pose pose;  // in the car's space
-};
 
 class Jeep {
 public:

@@ -38,6 +38,7 @@ const std::vector<PropSpec>& ravenCityProps() {
             at(PropKind::Sedan, {15.0f, 0.01f, -44.9f}, -1.5708f),
             at(PropKind::Sedan, {-3.35f, 0.01f, -84.0f}, 3.1416f),
             at(PropKind::Sedan, {3.35f, 0.01f, -150.0f}, 0),
+            at(PropKind::Helicopter, kHelipad + Vec3{0, 0.03f, 0}, 0),
         };
     }();
     return props;
@@ -53,6 +54,7 @@ Vec3 propHalfSize(PropKind kind) {
         case PropKind::Jeep: return {0.80f, 0.50f, 1.95f};
         case PropKind::Wrench: return {0.135f, 0.014f, 0.026f};
         case PropKind::Sedan: return {0.85f, 0.70f, 2.15f};
+        case PropKind::Helicopter: return {0.95f, 1.2f, 4.0f};
     }
     return {0.1f, 0.1f, 0.1f};
 }
@@ -68,6 +70,7 @@ BodyId addPropBody(PhysicsWorld& physics, const PropSpec& spec) {
         case PropKind::Jeep: return physics.addJeep(spec.home);
         case PropKind::Wrench: return physics.addBox(half, spec.home, 0.8f);
         case PropKind::Sedan: return physics.addSedan(spec.home);
+        case PropKind::Helicopter: return physics.addHelicopter(spec.home);
     }
     return kNoBody;
 }

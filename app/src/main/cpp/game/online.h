@@ -58,6 +58,8 @@ public:
     // The jeep: what we report while we run it, and what to show whoever runs it.
     void setJeep(const VehicleNet& v) { ourJeep_ = v; }
     VehicleNet jeep() const;
+    void setHeli(const HeliNet& v) { ourHeli_ = v; }
+    HeliNet heli() const;
     void mendCar(size_t index, float amount) { repair_ += amount; repairing_ = uint8_t(index); }
     bool takeSeatLost() { return std::exchange(seatLost_, false); }  // someone else sat there first
     const std::vector<std::unique_ptr<Remote>>& others() const { return others_; }
@@ -102,6 +104,7 @@ private:
     double clock_ = 0, offset_ = 0;  // our time minus server time
     float sinceSent_ = 0;
     VehicleNet ourJeep_;
+    HeliNet ourHeli_;
     uint8_t sentSeat_ = 0;
     uint32_t seatSince_ = 0;  // message number that first mentioned the seat we are in
     bool seatLost_ = false;

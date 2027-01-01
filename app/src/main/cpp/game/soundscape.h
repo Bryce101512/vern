@@ -20,6 +20,7 @@ public:
     void notice(Sound sound);  // interface sounds
     void speaker(int id, Vec3 at);
     void engine(EngineSound e);
+    void rotor(RotorSound r);
 
 private:
     float blocked(Vec3 at) const;

@@ -130,7 +130,7 @@ private:
 }  // namespace
 
 struct Mixer::Impl {
-    enum class Kind : uint8_t { Play, Listener, Surroundings, Speaker, Engine };
+    enum class Kind : uint8_t { Play, Listener, Surroundings, Speaker, Engine, Rotor };
     struct Command {
         Kind kind;
         Sound sound;
@@ -139,6 +139,7 @@ struct Mixer::Impl {
         Pose head;
         Surroundings around;
         EngineSound engine;
+        RotorSound rotor;
     };
     struct Voice {
         const std::vector<float>* wave = nullptr;
@@ -171,6 +172,10 @@ struct Mixer::Impl {
     float fires = 1;
     int lastCylinder = -1;
     void runEngine(float* out, float* echoIn);
+    RotorSound rotor;
+    Placed blades, turbine;
+    float rotorTurn = 0, rotorSpeed = 0, rotorLoad = 0, turbineOn = 0, thumpLow = 0, slapLow = 0, slapHigh = 0, whine = 0, whine2 = 0, tailTurn = 0, jetLow = 0;
+    void runRotor(float* out, float* echoIn);
     float windSlow = 0, windGoal = 0.5f, windLow[2] = {}, windMid[2] = {}, hum[2] = {}, leafLow = 0, leafIn = 0;
     int gustIn = 0;
     float limiter = 1;
@@ -208,6 +213,12 @@ void Mixer::play(Sound sound, const PlayOptions& options) {
     c.options = options;
     impl_->commands.push(c);
 }
+void Mixer::setRotor(const RotorSound& r) {
+    Impl::Command c;
+    c.kind = Impl::Kind::Rotor;
+    c.rotor = r;
+    impl_->commands.push(c);
+}
 void Mixer::setEngine(const EngineSound& e) {
     Impl::Command c{};
     c.kind = Impl::Kind::Engine;
@@ -233,6 +244,7 @@ void Mixer::Impl::accept(const Command& c) {
         case Kind::Listener: head = c.head; break;
         case Kind::Surroundings: around = c.around; break;
         case Kind::Engine: engine = c.engine; break;
+        case Kind::Rotor: rotor = c.rotor; break;
         case Kind::Speaker:
             speakers[c.index].position = c.options.position;
             speakers[c.index].blocked = c.options.blocked;
@@ -327,6 +339,41 @@ void Mixer::Impl::runEngine(float* out, float* echoIn) {
     tyres.add(rubber, out, echoIn);
 }
 
+// Each blade pushes a slug of air past you: a soft thump, and a slap on top when
+// it works hard. Under it the turbine whistles and the tail rotor buzzes.
+void Mixer::Impl::runRotor(float* out, float* echoIn) {
+    rotorSpeed += (rotor.speed - rotorSpeed) * 0.03f;
+    rotorLoad += (rotor.load - rotorLoad) * 0.02f;
+    turbineOn += (rotor.engine - turbineOn) * 0.004f;
+    if (rotorSpeed < 0.02f && turbineOn < 0.02f) return;
+    const float passes = rotorSpeed * 25.6f / kRate;           // blades going by, per sample
+    const float low = coefficient(75.0f + 55.0f * rotorSpeed), slapCut = coefficient(900.0f), slapFloor = coefficient(220.0f), jetCut = coefficient(3200.0f);
+    const float loud = rotorSpeed * rotorSpeed, work = clampf(rotorLoad, 0, 1.8f);
+    float air[kBlock], jet[kBlock];
+    for (int i = 0; i < kBlock; ++i) {
+        rotorTurn += passes;
+        rotorTurn -= std::floor(rotorTurn);
+        const float n = random.next(), t = rotorTurn;
+        const float push = std::exp(-t * 9.0f) * (1 - std::exp(-t * 60.0f));
+        thumpLow += low * (push * 2.4f - 0.24f - thumpLow);
+        slapLow += slapCut * (n - slapLow);
+        slapHigh += slapFloor * (slapLow - slapHigh);
+        const float swish = (slapLow - slapHigh) * (0.10f + push * (0.9f + 1.1f * work));
+        air[i] = loud * (thumpLow * (0.55f + 0.55f * work) + swish * (0.45f + 0.35f * work));
+        whine += (420.0f + 1450.0f * rotorSpeed) / kRate; whine -= std::floor(whine);
+        whine2 += (611.0f + 2130.0f * rotorSpeed) / kRate; whine2 -= std::floor(whine2);
+        tailTurn += rotorSpeed * 120.0f / kRate; tailTurn -= std::floor(tailTurn);
+        jetLow += jetCut * (n - jetLow);
+        const float buzz = (tailTurn < 0.5f ? 4 * tailTurn - 1 : 3 - 4 * tailTurn);
+        jet[i] = turbineOn * ((std::sin(6.2831853f * whine) + 0.6f * std::sin(6.2831853f * whine2)) * 0.022f + jetLow * (0.05f + 0.05f * work)) + buzz * loud * 0.030f;
+    }
+    // Kept low enough to talk over, which a real one is certainly not.
+    blades.aim(head, rotor.position, 0.55f, 0.95f, rotor.blocked * 0.7f);
+    blades.add(air, out, echoIn);
+    turbine.aim(head, rotor.position, 0.48f, 0.85f, rotor.blocked);
+    turbine.add(jet, out, echoIn);
+}
+
 void Mixer::Impl::speak(Speaker& s, float* out, float* echoIn) {
     // Speech arrives in uneven lumps. Collect a little before starting, and if
     // too much piles up after a stall, skip ahead rather than lag behind.
@@ -379,6 +426,7 @@ void Mixer::Impl::renderBlock() {
     }
     for (Speaker& s : speakers) speak(s, block, echoIn);
     runEngine(block, echoIn);
+    runRotor(block, echoIn);
     ambience(block, echoIn);
     echo.run(echoIn, block, around);
 

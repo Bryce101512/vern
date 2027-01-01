@@ -50,7 +50,7 @@ struct Paint {
 
 // A car's bodywork: one of the meshes in physics/car_model.h, as bent as it is now.
 struct CarDraw {
-    uint8_t model = 0;       // 0 jeep, 1 sedan
+    uint8_t model = 0;       // 0 jeep, 1 sedan, 2 helicopter
     uint8_t slot = 0;        // each car on the map keeps its own, so an unchanged shape need not be sent again
     uint32_t version = 0;
     const std::vector<Vertex>* vertices = nullptr;

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "jeep.h"
+#include "seats.h"
 #include "props.h"
 
 namespace vern {
@@ -39,6 +39,8 @@ void Online::take(Prop& p, Claim claim) {
     if (!p.ours || p.letGo) {
         p.claimedAt = sequence_ + 1;
         const bool held = claim == Claim::Hold && !p.car;  // driving is not carrying
+        if (!history_.empty() && &p == &props_[kJeep]) ourJeep_ = history_.back().jeep;  // carry on with it as it is
+        if (!history_.empty() && &p == &props_[kHeli]) ourHeli_ = history_.back().heli;
         physics_->setMotion(p.body, held, !held);
         if (p.car) { physics_->setCrumple(p.body, true); p.sentShape = physics_->metal(p.body).version(); }
     }
@@ -93,6 +95,7 @@ void Online::joinedServer(const Welcome& welcome, const Player& player) {
 void Online::leftServer() {
     joined_ = false;
     if (!history_.empty() && !props_[kJeep].ours) ourJeep_ = history_.back().jeep;
+    if (!history_.empty() && !props_[kHeli].ours) ourHeli_ = history_.back().heli;
     history_.clear();
     times_.clear();
     for (auto& o : others_) if (o->outline != kNoBody) physics_->removeBody(o->outline);
@@ -247,6 +250,11 @@ VehicleNet Online::jeep() const {
     return blend(history_[before_].jeep, history_[after_].jeep, between_);
 }
 
+HeliNet Online::heli() const {
+    if (props_[kHeli].ours || history_.empty()) return ourHeli_;
+    return blend(history_[before_].heli, history_[after_].heli, between_);
+}
+
 // How a remote player's body is posed, in its own space.
 AvatarInput Online::bodyOf(const Remote& o) {
     AvatarInput in;
@@ -262,7 +270,7 @@ AvatarInput Online::bodyOf(const Remote& o) {
     in.onGround = o.state.onGround;
     in.seated = o.state.seat != 0;
     if (in.seated) in.cushion = seatCushion(Seat(o.state.seat));
-    in.driving = Seat(o.state.seat) == Seat::Driver;
+    in.driving = atControls(Seat(o.state.seat));
     in.showHead = true;
     in.side = o.id & 1;
     return in;
@@ -297,7 +305,7 @@ void Online::updateOthers(float dt) {
         o.state.feet = o.state.feet + drift;
         o.state.head.position = o.state.head.position + drift;
         for (HandNet& h : o.state.hands) h.pose.position = h.pose.position + drift;
-        o.space = o.state.seat ? propPose(kJeep) : Pose{};
+        o.space = o.state.seat ? propPose(vehicleOf(Seat(o.state.seat))) : Pose{};
         if (o.state.seat) {  // the car does the bumping into things
             if (o.outline != kNoBody) physics_->removeBody(o.outline);
             o.outline = kNoBody;
@@ -333,17 +341,17 @@ void Online::sendShapes(float dt, Prop* only) {
 
 void Online::finish(float dt, const Player& player) {
     if (!joined_ || history_.empty()) return;
-    for (auto& o : others_) if (o->state.seat) o->space = propPose(kJeep);  // it may just have moved
+    for (auto& o : others_) if (o->state.seat) o->space = propPose(vehicleOf(Seat(o->state.seat)));  // it may just have moved
 
     // What did we take hold of, let go of, or bump into this frame?
     for (Prop& p : props_) {
-        const bool held = &p == &props_[kJeep] ? Seat(player.seat()) == Seat::Driver : player.hand(0).held == p.body || player.hand(1).held == p.body;
+        const bool held = &p == &props_[kJeep] ? Seat(player.seat()) == Seat::Driver : &p == &props_[kHeli] ? Seat(player.seat()) == Seat::Pilot : player.hand(0).held == p.body || player.hand(1).held == p.body;
         if (held) { if (!p.ours || p.letGo || p.claim != Claim::Hold) take(p, Claim::Hold); }
         else if (p.ours && p.claim == Claim::Hold) p.claim = Claim::Touch;  // thrown or dropped
     }
     const auto free = [&](size_t i) {
         const PropNet* n = newest(i);
-        return i != kJeep && (!props_[i].ours || props_[i].letGo) && n && (n->owner == kNobody || n->owner == myId_);
+        return (!props_[i].ours || props_[i].letGo) && n && (n->owner == kNobody || n->owner == myId_);
     };
     if (length(player.velocity()) > 0.2f)
     for (BodyId body : physics_->walkerTouches())
@@ -377,11 +385,12 @@ void Online::finish(float dt, const Player& player) {
     ClientState s;
     s.sequence = ++sequence_;
     s.timeMs = uint32_t(uint64_t(clock_ * 1000.0));
-    const Pose local = player.seat() ? inverse(propPose(kJeep)) : Pose{};  // in the car, everything is relative to it
+    const Pose local = player.seat() ? inverse(propPose(vehicleOf(Seat(player.seat())))) : Pose{};  // in the car, everything is relative to it
     s.me.seat = player.seat();
     if (s.me.seat != sentSeat_) seatSince_ = s.sequence;
     sentSeat_ = s.me.seat;
     s.jeep = ourJeep_;
+    s.heli = ourHeli_;
     s.repair = std::min(repair_, 1.0f);
     s.repairing = repairing_;
     repair_ = 0;

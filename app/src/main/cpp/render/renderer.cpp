@@ -426,8 +426,8 @@ bool Renderer::uploadScene(const SceneMesh& scene) {
         appendShape(Shape(i), shapes);
         shapes_[i] = {indexCount_ + uint32_t(before), uint32_t(shapes.indices.size() - before), int32_t(scene.vertices.size())};
     }
-    const CarModel* models[2] = {&jeepModel(), &sedanModel()};
-    for (size_t i = 0; i < 2; ++i) {
+    const CarModel* models[3] = {&jeepModel(), &sedanModel(), &heliModel()};
+    for (size_t i = 0; i < 3; ++i) {
         if (models[i]->skin.size() > DrawList::kCarVertices) { VLOGE("Car %zu has too many vertices", i); return false; }
         carFirstIndex_[i] = indexCount_ + uint32_t(shapes.indices.size());
         shapes.indices.insert(shapes.indices.end(), models[i]->triangles.begin(), models[i]->triangles.end());
@@ -532,14 +532,15 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
     size_t panelCount = 0;
     for (const CarDraw& car : objects.cars) {
         if (car.slot >= DrawList::kMaxCars || !car.vertices || car.vertices->size() > DrawList::kCarVertices) continue;
-        const Vec3 reach{2.5f, 2.5f, 2.5f};
+        const float far = car.model == 2 ? 6.5f : 2.5f;
+        const Vec3 reach{far, far, far};
         if (!boxInView(u.viewProj[0], car.pose.position - reach, car.pose.position + reach) &&
             !boxInView(u.viewProj[1], car.pose.position - reach, car.pose.position + reach)) continue;
         if (f.carVersion[car.slot] != car.version) {
             f.carVersion[car.slot] = car.version;
             std::memcpy(static_cast<Vertex*>(f.carsMapped) + car.slot * DrawList::kCarVertices, car.vertices->data(), car.vertices->size() * sizeof(Vertex));
         }
-        const CarModel& model = car.model ? sedanModel() : jeepModel();
+        const CarModel& model = car.model == 2 ? heliModel() : car.model ? sedanModel() : jeepModel();
         const Vec3 x = rotate(car.pose.rotation, {1, 0, 0}), y = rotate(car.pose.rotation, {0, 1, 0}), z = rotate(car.pose.rotation, {0, 0, 1}), at = car.pose.position;
         const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
         for (size_t p = 0; p < kCarParts && panelCount < kCarInstances; ++p) {
@@ -549,7 +550,7 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
             instances[slot] = {{{x.x, y.x, z.x, at.x}, {x.y, y.y, z.y, at.y}, {x.z, y.z, z.z, at.z}},
                                {byte(paint.r), byte(paint.g), byte(paint.b), 255},
                                {byte(car.sun), byte(car.ambient), uint8_t(paint.material), 255}};
-            panels[panelCount++] = {carFirstIndex_[car.model ? 1 : 0] + model.parts[p].first, model.parts[p].count, slot, int32_t(car.slot * DrawList::kCarVertices)};
+            panels[panelCount++] = {carFirstIndex_[car.model] + model.parts[p].first, model.parts[p].count, slot, int32_t(car.slot * DrawList::kCarVertices)};
         }
     }
     const uint32_t shadowCount = uint32_t(std::min(objects.shadows.size(), DrawList::kMaxShadows));

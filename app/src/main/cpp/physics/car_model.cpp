@@ -5,6 +5,7 @@
 #include <cmath>
 #include <functional>
 
+#include "heli_spec.h"
 #include "jeep_spec.h"
 
 namespace vern {
@@ -110,6 +111,14 @@ public:
         for (Vec3 v : m_.skin) m_.bindings.push_back(m_.bind(v));
         for (CarModel::HullBox& h : m_.hull) {
             if (h.face < 0) continue;
+            if (h.face == 6) {
+                for (size_t i = 0; i < m_.cage.nodes.size(); ++i) {
+                    const Vec3 p = m_.cage.nodes[i].rest;
+                    if (p.x > h.lo.x - 0.15f && p.x < h.hi.x + 0.15f && p.y > h.lo.y - 0.15f && p.y < h.hi.y + 0.15f && p.z > h.lo.z - 0.25f && p.z < h.hi.z + 0.25f)
+                        h.nodes.push_back(uint16_t(i));
+                }
+                continue;
+            }
             const int axis = h.face / 2;
             const float sign = h.face & 1 ? -1.0f : 1.0f;
             const auto get = [&](Vec3 v) { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; };
@@ -368,8 +377,166 @@ CarModel makeSedan(float detail) {
     return m;
 }
 
+// -------------------------------------------------------------- helicopter
+
+// A light scout with open sides: egg-shaped cabin, engine on the roof, thin boom.
+CarModel makeHelicopter() {
+    CarModel m;
+    m.helicopter = true;
+    m.crashSpeed = 3.0f;
+    m.mass = heli::kMass;
+    m.centre = {0, 1.15f, 0.10f};
+    m.coreLo = {-0.40f, 0.55f, -0.90f};
+    m.coreHi = {0.40f, 1.70f, 0.95f};
+    m.length = 8.0f;
+
+    Grid g;
+    g.yield = 9000;
+    g.xs = {-0.80f, -0.40f, 0, 0.40f, 0.80f};
+    g.ys = {0.50f, 0.95f, 1.45f, 1.93f, 2.34f};
+    g.zs = steps(-2.0f, 1.24f, 12);
+    g.kind = [](float x, float y, float z) {
+        const float side = std::fabs(x);
+        if (y > 2.2f) return side < 0.5f && z > -0.2f ? Spot::Soft : Spot::Empty;   // engine
+        if (y > 1.8f) return z > -1.0f ? Spot::Soft : Spot::Empty;                  // roof
+        if (y < 0.6f) return side < 0.5f && z > -1.1f && z < 1.1f ? Spot::Bolted : Spot::Soft;
+        if (z > 0.9f) return side < 0.5f && z < 1.1f ? Spot::Bolted : Spot::Soft;   // back wall
+        return y < 1.0f && z < -1.1f ? Spot::Soft : Spot::Empty;                    // nose
+    };
+    // The nose is narrower and lower at the front, like an egg.
+    const auto wide = [](float z) { const float k = clampf((-0.7f - z) / 1.35f, 0, 1); return 0.86f * std::sqrt(std::max(0.05f, 1 - 0.80f * k * k)); };
+    const auto belly = [](float z) { return 0.44f + 0.26f * std::pow(clampf((-0.9f - z) / 1.15f, 0, 1), 2.0f) + 0.5f * smooth01((z - 1.0f) / 1.3f); };
+    g.shape = [=](Vec3 p) {
+        if (p.y < 1.0f) return Vec3{p.x * wide(p.z) / 0.86f, p.y < 0.6f ? belly(p.z) + 0.06f : p.y, p.z};
+        return p;
+    };
+    g.strength = [](Vec3 p) { return p.z < -1.0f ? -0.30f + 1.8f * (p.z + 2.0f) : 0.5f; };
+    m.cage = buildCage(g);
+    const auto node = [&](Vec3 p) {
+        m.cage.nodes.push_back({p, 1 / kNodeMass, true});
+        return m.cage.nodes.size() - 1;
+    };
+    const auto beam = [&](size_t a, size_t b, float yield) {
+        m.cage.beams.push_back({uint16_t(a), uint16_t(b), length(m.cage.nodes[a].rest - m.cage.nodes[b].rest), yield});
+    };
+    const auto nearest = [&](Vec3 p, bool bolted, size_t among) {
+        size_t best = 0;
+        float near = 1e9f;
+        for (size_t k = 0; k < among; ++k)
+            if (const float d = length(m.cage.nodes[k].rest - p); d < near && (!bolted || m.cage.nodes[k].inverseMass == 0)) { near = d; best = k; }
+        return best;
+    };
+    const size_t cabin = m.cage.nodes.size();
+    for (size_t i = 0; i < cabin; ++i) {  // struts hold the roof up until something lands on it
+        const Vec3 p = m.cage.nodes[i].rest;
+        if (p.y < 1.8f || p.y > 2.2f) continue;
+        for (float x : {-0.4f, 0.4f}) for (float z : {-0.45f, 0.45f}) beam(i, nearest({x, 0.5f, clampf(p.z + z, -0.9f, 0.95f)}, true, cabin), 5000);
+    }
+    // The boom: rings of four points, braced like a crane.
+    const auto boomY = [](float z) { return mixf(1.60f, 1.84f, clampf((z - 1.6f) / 2.4f, 0, 1)); };
+    const auto boomR = [](float z) { return mixf(0.24f, 0.11f, clampf((z - 1.6f) / 3.8f, 0, 1)); };
+    std::vector<std::array<size_t, 4>> rings;
+    for (float z = 1.75f; z < 5.7f; z += 0.55f) {
+        std::array<size_t, 4> ring;
+        for (size_t k = 0; k < 4; ++k) ring[k] = node({(k & 1 ? 1.0f : -1.0f) * boomR(z), boomY(z) + (k & 2 ? 1.0f : -1.0f) * boomR(z), z});
+        for (size_t a = 0; a < 4; ++a) for (size_t b = a + 1; b < 4; ++b) beam(ring[a], ring[b], 7000);
+        if (!rings.empty())
+            for (size_t a = 0; a < 4; ++a) for (size_t b = 0; b < 4; ++b) beam(rings.back()[a], ring[b], a == b ? 12000.0f : 5000.0f);
+        rings.push_back(ring);
+    }
+    for (size_t a = 0; a < 4; ++a) {  // to the back wall and the roof
+        const Vec3 p = m.cage.nodes[rings[0][a]].rest;
+        for (const Vec3& to : {Vec3{-0.4f, 0.95f, 0.97f}, Vec3{0.4f, 0.95f, 0.97f}, Vec3{-0.4f, 1.45f, 0.97f}, Vec3{0.4f, 1.45f, 0.97f}, Vec3{p.x, 1.93f, 0.7f}})
+            beam(rings[0][a], nearest(to, to.y < 1.5f, cabin), 9000);
+    }
+    for (const Vec3& tip : {Vec3{0, 2.42f, 5.72f}, Vec3{0, 1.36f, 5.72f}}) {
+        const size_t i = node(tip);
+        for (size_t k = 0; k < 4; ++k) { beam(i, rings.back()[k], 2500); beam(i, rings[rings.size() - 2][k], 2500); }
+    }
+    for (float s : {-1.0f, 1.0f}) {  // tailplane
+        const size_t i = node({s * 0.72f, 1.86f, 4.80f});
+        for (size_t k = 0; k < 4; ++k) { beam(i, rings[5][k], 2500); beam(i, rings[6][k], 2500); }
+    }
+    for (float s : {-1.0f, 1.0f}) {  // skids
+        size_t last = 0;
+        for (int k = 0; k < 5; ++k) {
+            const float z = -1.45f + 0.72f * float(k);
+            const size_t i = node({s * heli::kSkidX, 0.07f, z});
+            if (k) beam(last, i, 12000);
+            for (const Vec3& to : {Vec3{s * 0.4f, 0.5f, z}, Vec3{s * 0.4f, 0.5f, z - 0.5f}, Vec3{s * 0.4f, 0.5f, z + 0.5f}, Vec3{-s * 0.4f, 0.5f, z}})
+                beam(i, nearest({to.x, to.y, clampf(to.z, -0.9f, 0.95f)}, true, cabin), 7500);
+            last = i;
+        }
+    }
+
+    const auto hull = [&](Vec3 lo, Vec3 hi, int face) { m.hull.push_back({lo, hi, face, {}}); };
+    hull({-0.62f, 0.46f, -1.05f}, {0.62f, 0.56f, 1.05f}, -1);
+    hull({-0.62f, 0.56f, 1.00f}, {0.62f, 1.86f, 1.12f}, -1);
+    for (float s : {-1.0f, 1.0f}) hull({s * 0.42f - 0.21f, 0.56f, -0.62f}, {s * 0.42f + 0.21f, 0.84f, -0.20f}, -1);
+    for (int lane = 0; lane < 3; ++lane) hull({-0.66f + 0.44f * float(lane), 0.50f, -2.02f}, {-0.22f + 0.44f * float(lane), 0.98f, -1.06f}, 5);
+    hull({-0.72f, 1.86f, -0.95f}, {0.72f, 2.00f, 1.15f}, 2);
+    hull({-0.40f, 2.00f, -0.25f}, {0.40f, 2.38f, 1.30f}, 2);
+    hull({-0.20f, 1.42f, 1.12f}, {0.20f, 1.84f, 2.60f}, 6);
+    hull({-0.15f, 1.62f, 2.60f}, {0.15f, 1.94f, 4.10f}, 6);
+    hull({-0.12f, 1.72f, 4.10f}, {0.12f, 1.96f, 5.60f}, 6);
+    hull({-0.04f, 1.36f, 5.45f}, {0.04f, 2.42f, 5.95f}, 6);
+    hull({-0.72f, 1.83f, 4.62f}, {0.72f, 1.89f, 4.98f}, 6);
+    for (float s : {-1.0f, 1.0f})
+        for (float z : {-1.60f, 0.0f}) hull({s * heli::kSkidX - 0.045f, 0.02f, z}, {s * heli::kSkidX + 0.045f, 0.11f, z + 1.58f}, 6);
+
+    Press press(m, 1);
+    // Lower shell, from the sill on one side, under the belly, to the other.
+    const auto sill = [](float z) { return 0.60f + 0.42f * smooth01((-1.02f - z) / 0.10f) + 1.40f * smooth01((z - 1.00f) / 0.12f) * (1 - 0.18f * clampf((z - 1.12f) / 1.1f, 0, 1)); };
+    const auto shell = [&](float z, float a, float grow) {  // a from -1 to 1 across
+        const float w = (z < 1.0f ? wide(z) : mixf(0.86f, 0.25f, smooth01((z - 1.0f) / 1.25f))) + grow, lo = belly(z) - grow, hi = std::max(sill(z), lo + 0.10f);
+        const float t = a * kPi * 0.5f, side = std::pow(std::fabs(std::sin(t)), 0.62f), up = 1 - std::pow(std::max(0.0f, std::cos(t)), 0.55f);
+        return Vec3{std::copysign(side, a) * w, mixf(lo, hi, up), z};
+    };
+    press.sheet(CarPart::Body, 30, 44, [&](float u, float v) { return shell(mixf(-2.04f, 2.25f, v), mixf(-1, 1, u), 0); });
+    press.sheet(CarPart::Dark, 20, 18, [&](float u, float v) { return shell(mixf(1.02f, -2.00f, v), mixf(-1, 1, u), -0.022f); });  // lining
+    press.sheet(CarPart::Body, 14, 5, [&](float u, float v) {  // rounds off the nose
+        const Vec3 p = shell(-2.04f, mixf(-1, 1, u), 0), c{0, 0.84f, -2.13f};
+        return mix(c, p, v);
+    });
+    press.sheet(CarPart::Body, 14, 8, [&](float u, float v) {  // and closes it over the pilots' feet
+        const float side = mixf(-1, 1, u), z = mixf(-1.46f, -2.04f, v), w = wide(z), tip = smooth01((v - 0.75f) * 4) * (1 - std::fabs(side));
+        return Vec3{side * w, 1.02f + 0.035f * (1 - side * side) * (1 - v) - 0.18f * tip, z - 0.09f * tip};
+    });
+    press.flat(CarPart::Dark, {-0.72f, 0.565f, 1.02f}, {1.44f, 0, 0}, {0, 0, -2.45f}, 8, 12);   // floor
+    press.flat(CarPart::Dark, {0.78f, 0.56f, 1.06f}, {-1.56f, 0, 0}, {0, 1.38f, 0}, 8, 8);      // back wall
+    // Roof and the engine on it.
+    press.sheet(CarPart::Body, 14, 18, [&](float u, float v) {
+        const float x = mixf(-1, 1, u), z = mixf(1.30f, -1.02f, v), drop = smooth01((-0.55f - z) / 0.5f);
+        return Vec3{x * mixf(0.80f, 0.70f, drop), 2.02f - 0.10f * x * x * x * x - 0.07f * drop, z};
+    });
+    press.sheet(CarPart::Dark, 14, 10, [&](float u, float v) { return Vec3{mixf(0.78f, -0.78f, u), 1.915f, mixf(1.06f, -1.00f, v)}; });
+    press.sheet(CarPart::Body, 16, 18, [&](float u, float v) {
+        const float a = mixf(-1, 1, u) * kPi * 0.5f, z = mixf(2.10f, -0.50f, v);
+        const float size = std::sqrt(std::max(0.0f, 1 - std::pow(clampf((0.0f - z) / 0.52f, 0, 1), 2.0f))) * (1 - 0.55f * smooth01((z - 0.9f) / 1.2f));
+        return Vec3{std::sin(a) * 0.44f * std::max(size, 0.05f), 1.97f + std::pow(std::max(0.0f, std::cos(a)), 0.6f) * 0.44f * size - 0.22f * smooth01((z - 1.2f) / 0.9f), z};
+    });
+    for (float s : {-1.0f, 1.0f}) press.flat(CarPart::Black, {s * 0.452f, 2.06f, s > 0 ? 0.75f : 0.25f}, {0, 0, s > 0 ? -0.5f : 0.5f}, {0, 0.20f, 0}, 4, 2);  // air intakes
+    // Boom, fin and tailplane.
+    press.sheet(CarPart::Body, 12, 30, [&](float u, float v) {
+        const float z = mixf(1.9f, 5.72f, v), a = -u * 2 * kPi, rr = boomR(z) * 1.06f;
+        return Vec3{std::cos(a) * rr, boomY(z) + std::sin(a) * rr, z};
+    });
+    for (float s : {-1.0f, 1.0f})
+        press.sheet(CarPart::Dark, 4, 12, [&](float u, float v) {
+            const float y = mixf(1.34f, 2.44f, v), back = std::fabs(y - 1.84f) * 0.45f;
+            return Vec3{s * 0.028f, y, mixf(5.38f, 5.86f, s > 0 ? 1 - u : u) + back * 0.7f};
+        });
+    for (float y : {1.845f, 1.875f})
+        press.flat(CarPart::Dark, {y > 1.86f ? -0.72f : 0.72f, y, 4.98f}, {y > 1.86f ? 1.44f : -1.44f, 0, 0}, {0, 0, -0.36f}, 12, 3);
+    press.disc(CarPart::HeadlightLeft, {0, 0.84f, -2.142f}, 0.075f, -1);
+    press.flat(CarPart::TailLights, {-0.03f, 2.43f, 6.16f}, {0.06f, 0, 0}, {0, 0.05f, 0}, 1, 1);
+    press.finish();
+    return m;
+}
+
 }  // namespace
 
+const CarModel& heliModel() { static const CarModel m = makeHelicopter(); return m; }
 const CarModel& jeepModel() { static const CarModel m = makeJeep(); return m; }
 const CarModel& sedanModel() { static const CarModel m = makeSedan(1); return m; }
 CarModel simpleSedan() { return makeSedan(0.34f); }
@@ -408,6 +575,13 @@ std::vector<CarModel::HullBox> CarModel::fittedHull(const SoftBody& metal) const
     if (!metal.isDented()) return out;
     for (HullBox& h : out) {
         if (h.face < 0 || h.nodes.empty()) continue;
+        if (h.face == 6) {
+            Vec3 mean;
+            for (uint16_t i : h.nodes) mean = mean + metal.moved(i) * (1.0f / float(h.nodes.size()));
+            h.lo = h.lo + mean;
+            h.hi = h.hi + mean;
+            continue;
+        }
         const int axis = h.face / 2;
         const float sign = h.face & 1 ? -1.0f : 1.0f;
         const auto get = [&](Vec3& v) -> float& { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; };
@@ -428,6 +602,24 @@ std::vector<CarModel::HullBox> CarModel::fittedHull(const SoftBody& metal) const
 CarDamage assessDamage(const CarModel& model, const SoftBody& metal) {
     CarDamage d;
     if (!metal.isDented()) return d;
+    if (model.helicopter) {
+        float engine = 0, tail = 0, roof = 0;
+        int ne = 0, nt = 0;
+        for (size_t i = 0; i < model.cage.nodes.size(); ++i) {
+            const Vec3 p = model.cage.nodes[i].rest;
+            const float far = length(metal.moved(i));
+            d.worst = std::max(d.worst, far);
+            if (p.y > 1.8f && p.z < 1.7f) roof = std::max(roof, far);
+            if (p.y > 1.8f && p.z > 0.2f && p.z < 1.7f) { engine += far; ++ne; }
+            if (p.z > 5.2f) { tail += far; ++nt; }
+            if (p.z < -1.8f) d.front = std::max(d.front, metal.moved(i).z);
+        }
+        d.roof = roof;
+        d.tail = tail / float(std::max(nt, 1));
+        d.engine = 1 - clampf((engine / float(std::max(ne, 1)) - 0.05f) / 0.30f, 0, 1) - 0.5f * clampf((d.worst - 0.35f) / 0.6f, 0, 1);
+        d.engine = std::max(d.engine, 0.0f);
+        return d;
+    }
     const float end = model.length * 0.5f - 0.15f;
     float left = 0, right = 0, front = 0, rear = 0;
     int nl = 0, nr = 0, nb = 0;

@@ -37,6 +37,11 @@ public:
         u8(uint8_t(v.gear + 1));
         for (float s : v.spring) unit(s * 2.0f);
     }
+    void heli(const HeliNet& v) {
+        for (float x : {v.right, v.forward, v.turn}) u8(uint8_t(int8_t(clampf(x, -1, 1) * 127)));
+        unit(v.lift); unit(v.rotor * 0.8f);
+        u8(uint8_t((v.rotorGone ? 1 : 0) | (v.tailGone ? 2 : 0)));
+    }
     void sounds(const std::vector<WorldSound>& list) {
         u8(uint8_t(list.size()));
         for (const WorldSound& s : list) { u8(uint8_t(s.kind)); vec(s.position); unit(s.strength); }
@@ -75,7 +80,7 @@ public:
         const uint8_t flags = u8();
         p.onGround = flags & 1;
         p.seat = u8();
-        if (p.seat > 4) ok_ = false;
+        if (p.seat > 8) ok_ = false;
         p.feet = vec(); p.velocity = vec(); p.head = pose();
         for (int i = 0; i < 2; ++i) {
             p.hands[i].tracked = flags & (2 << i);
@@ -102,6 +107,16 @@ public:
         v.gear = int(u8()) - 1;
         if (v.gear > 8) ok_ = false;
         for (float& s : v.spring) s = unit() * 0.5f;
+        return v;
+    }
+    HeliNet heli() {
+        HeliNet v;
+        for (float* x : {&v.right, &v.forward, &v.turn}) *x = clampf(float(int8_t(u8())) / 127.0f, -1, 1);
+        v.lift = unit();
+        v.rotor = unit() * 1.25f;
+        const uint8_t flags = u8();
+        v.rotorGone = flags & 1;
+        v.tailGone = flags & 2;
         return v;
     }
     void sounds(std::vector<WorldSound>* list) {
@@ -150,6 +165,7 @@ Bytes encode(const ClientState& m) {
     for (const PropNet& p : m.props) w.prop(p);
     w.sounds(m.sounds);
     w.car(m.jeep);
+    w.heli(m.heli);
     w.unit(m.repair);
     w.u8(m.repairing);
     return w.out;
@@ -165,6 +181,7 @@ Bytes encode(const Snapshot& m) {
     w.sounds(m.sounds);
     w.u8(m.yourSeat);
     w.car(m.jeep);
+    w.heli(m.heli);
     return w.out;
 }
 
@@ -222,6 +239,7 @@ bool decode(const Bytes& b, ClientState* m) {
     for (int i = 0; i < n && r.ok(); ++i) m->props.push_back(r.prop());
     r.sounds(&m->sounds);
     m->jeep = r.car();
+    m->heli = r.heli();
     m->repair = r.unit();
     m->repairing = r.u8();
     return r.done();
@@ -243,6 +261,7 @@ bool decode(const Bytes& b, Snapshot* m) {
     r.sounds(&m->sounds);
     m->yourSeat = r.u8();
     m->jeep = r.car();
+    m->heli = r.heli();
     return r.done();
 }
 
@@ -268,6 +287,16 @@ VehicleNet blend(const VehicleNet& a, const VehicleNet& b, float t) {
     r.slip = mixf(a.slip, b.slip, t);
     if (a.rpm > 0 && b.rpm > 0) r.rpm = mixf(a.rpm, b.rpm, t);
     for (int i = 0; i < 4; ++i) r.spring[i] = mixf(a.spring[i], b.spring[i], t);
+    return r;
+}
+
+HeliNet blend(const HeliNet& a, const HeliNet& b, float t) {
+    HeliNet r = t < 0.5f ? a : b;
+    r.right = mixf(a.right, b.right, t);
+    r.forward = mixf(a.forward, b.forward, t);
+    r.turn = mixf(a.turn, b.turn, t);
+    r.lift = mixf(a.lift, b.lift, t);
+    r.rotor = mixf(a.rotor, b.rotor, t);
     return r;
 }
 

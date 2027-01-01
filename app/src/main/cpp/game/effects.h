@@ -17,6 +17,8 @@ public:
 
     void crash(Vec3 at, float strength, const PhysicsWorld& physics);  // sparks, dust and flying parts
     void wheel(Vec3 ground, Vec3 velocity, Surface surface, float slip, float dt);
+    void downwash(Vec3 ground, float height, float load, Surface surface, float dt);
+    void blades(Vec3 hub, Quat turn, Paint paint, const PhysicsWorld& physics);  // coming off
     void exhaust(Vec3 at, Vec3 velocity, float load, float dt);
     void engineSmoke(Vec3 at, Vec3 velocity, float health, float dt);
     void sparks(Vec3 at, Vec3 direction, int count);

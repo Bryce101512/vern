@@ -133,6 +133,12 @@ void Soundscape::speaker(int id, Vec3 at) {
     mixer_->setSpeaker(id, at, speakerBlocked_[id]);
 }
 
+void Soundscape::rotor(RotorSound r) {
+    if (!mixer_) return;
+    r.blocked = r.speed > 0.02f ? blocked(r.position) : 0;
+    mixer_->setRotor(r);
+}
+
 void Soundscape::engine(EngineSound e) {
     if (!mixer_) return;
     e.blocked = blocked(e.position);

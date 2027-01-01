@@ -101,12 +101,14 @@ static void testVisibility() {
     EXPECT(total == s.indices.size());
     const FovTan fov{-1.28f, 0.84f, 0.90f, -1.11f}, other{-0.84f, 1.28f, 0.90f, -1.11f};  // like a Quest 3
     const struct { const char* name; Vec3 at; } spots[] = {{"start", {0, 1.65f, 0}}, {"downtown", {0, 1.65f, -131}}, {"roof", {16, 11.5f, 15}}, {"suburb", {-65, 1.65f, 20}},
-        {"industry", {65, 1.65f, 30}}, {"base", {230, 1.65f, 45}}, {"forest", {-230, 1.65f, 60}}, {"bridge", {0, 1.65f, 200}}, {"tower", {20, 25, -100}}};
+        {"industry", {65, 1.65f, 30}}, {"base", {230, 1.65f, 45}}, {"forest", {-230, 1.65f, 60}}, {"bridge", {0, 1.65f, 200}}, {"tower", {20, 25, -100}},
+        {"flying", {20, 40, 40}}, {"high up", {40, 110, 90}}, {"flying out", {260, 60, 60}}};
     for (const auto& spot : spots) {
         uint32_t most = 0;
         size_t calls = 0;
         for (int turn = 0; turn < 12; ++turn) {
-            const Quat q = yawRotation(float(turn) * 0.5236f);
+            const float down = spot.at.y > 30 ? -0.20f : 0;  // looking where you fly
+            const Quat q = yawRotation(float(turn) * 0.5236f) * Quat{std::sin(down), 0, 0, std::cos(down)};
             const Mat4 vp[2] = {projectionFromFov(fov, 0.05f) * viewFromPose(spot.at - rotate(q, {0.032f, 0, 0}), q),
                                 projectionFromFov(other, 0.05f) * viewFromPose(spot.at + rotate(q, {0.032f, 0, 0}), q)};
             std::vector<DrawRange> seen;

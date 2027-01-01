@@ -15,7 +15,7 @@ namespace vern {
 
 // Raise this whenever the format or the prop list changes. The server turns
 // away headsets with a different number and they show "UPDATE NEEDED".
-inline constexpr uint16_t kProtocolVersion = 6;
+inline constexpr uint16_t kProtocolVersion = 7;
 
 inline constexpr int kMaxPlayers = 8;
 inline constexpr uint8_t kNobody = 0xff;
@@ -41,7 +41,7 @@ struct PlayerNet {
     Pose head;
     HandNet hands[2];
     bool onGround = true;
-    uint8_t seat = 0;    // 0 on foot. In the jeep, all positions are in the car's own space
+    uint8_t seat = 0;    // 0 on foot, or a Seat. Seated, all positions are in the vehicle's own space
 };
 
 // What others can see of a car besides where it is.
@@ -51,6 +51,14 @@ struct VehicleNet {
     float rpm = 0;       // 0 when switched off
     int gear = 1;
     float spring[4] = {0.31f, 0.31f, 0.31f, 0.31f};
+};
+
+// The same for the helicopter.
+struct HeliNet {
+    float right = 0, forward = 0, turn = 0;  // stick and pedals, -1 to 1
+    float lift = 0;      // lever, 0 to 1
+    float rotor = 0;     // speed, 1 is normal
+    bool rotorGone = false, tailGone = false;  // the blades have hit something
 };
 
 struct PropNet {
@@ -87,6 +95,7 @@ struct ClientState {
     std::vector<PropNet> props;  // everything this player controls or has just let go of
     std::vector<WorldSound> sounds;
     VehicleNet jeep;     // read only from whoever drives it
+    HeliNet heli;
     float repair = 0;    // share of a car's damage this player has just mended
     uint8_t repairing = 0;  // which car
 };
@@ -100,6 +109,7 @@ struct Snapshot {
     std::vector<WorldSound> sounds;
     uint8_t yourSeat = 0;  // as the server sees it: 0 if someone else was there first
     VehicleNet jeep;
+    HeliNet heli;
 };
 
 // 20 ms of somebody's speech. The server passes it on unopened.
@@ -137,6 +147,7 @@ bool decode(const Bytes&, VoicePacket*);
 bool decode(const Bytes&, CarShape*);
 
 VehicleNet blend(const VehicleNet& a, const VehicleNet& b, float t);
+HeliNet blend(const HeliNet& a, const HeliNet& b, float t);
 PlayerNet blend(const PlayerNet& a, const PlayerNet& b, float t);
 Pose blend(const Pose& a, const Pose& b, float t);
 

@@ -94,6 +94,8 @@ SceneMesh buildRavenCity(bool bakeLight) {
     addTerrain(b);
     addRoads(b);
     addStartStreet(b);
+    b.quad({kHelipad.x - 11.5f, 0.012f, kHelipad.z + 11.5f}, {23, 0, 0}, {0, 0, -23}, {0.19f, 0.19f, 0.185f}, Material::Concrete, 3.0f);
+    addHelipad(b, kHelipad);
     addDowntown(b);
     addSuburbs(b);
     addIndustry(b);

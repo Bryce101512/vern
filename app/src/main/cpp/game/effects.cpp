@@ -121,6 +121,40 @@ void Effects::wheel(Vec3 ground, Vec3 velocity, Surface surface, float slip, flo
     add(p);
 }
 
+// Air from the rotor hits the ground and rolls outward, taking dust or spray along.
+void Effects::downwash(Vec3 ground, float height, float load, Surface surface, float dt) {
+    const float near = clampf(1 - height / 11.0f, 0, 1) * clampf(load, 0, 1.3f);
+    const float dusty = surface == Surface::Dirt ? 1.0f : surface == Surface::Water ? 1.1f : surface == Surface::Grass ? 0.55f : 0.30f;
+    if (near < 0.05f || !often(46 * near * (0.45f + dusty), dt)) return;
+    const float a = range(0, 6.2831853f), out = range(2.0f, 4.6f);
+    const Vec3 way{std::cos(a), 0, std::sin(a)};
+    Particle p{};
+    p.position = ground + way * out + Vec3{0, 0.15f, 0};
+    p.velocity = way * range(6, 10) * (0.5f + near * 0.5f) + Vec3{0, range(0.1f, 0.7f), 0};
+    p.size = range(0.25f, 0.5f);
+    p.grow = range(1.1f, 2.0f);
+    p.life = range(0.8f, 1.5f);
+    p.rise = 0.5f;
+    p.drag = 1.5f;
+    if (surface == Surface::Water) { p.r = p.g = 0.55f; p.b = 0.58f; }
+    else if (surface == Surface::Dirt) { p.r = 0.30f; p.g = 0.225f; p.b = 0.14f; }
+    else if (surface == Surface::Grass) { p.r = 0.22f; p.g = 0.205f; p.b = 0.13f; }
+    else { p.r = 0.36f; p.g = 0.34f; p.b = 0.31f; }
+    p.density = 0.30f * near * (0.4f + dusty);
+    p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
+    add(p);
+}
+
+void Effects::blades(Vec3 hub, Quat turn, Paint paint, const PhysicsWorld& physics) {
+    for (int i = 0; i < 6; ++i) {
+        const float a = 1.05f * float(i) + range(-0.3f, 0.3f);
+        const Vec3 way = rotate(turn, {std::cos(a), range(-0.05f, 0.25f), std::sin(a)}), at = hub + way * 2.0f;
+        const float ground = at.y + 0.3f - physics.raycast(at + Vec3{0, 0.3f, 0}, {0, -1, 0}, 40.0f, true) + 0.03f;
+        if (bits_.size() >= kMostBits) bits_.erase(bits_.begin());
+        bits_.push_back({at, way * range(9, 20) + Vec3{0, range(0, 5), 0}, {range(0.3f, 1.1f), 0.012f, 0.11f}, normalize(Vec3{range(-0.3f, 0.3f), 1, range(-0.3f, 0.3f)}), a, range(-16, 16), ground, 0, 25, paint});
+    }
+}
+
 void Effects::exhaust(Vec3 at, Vec3 velocity, float load, float dt) {
     if (!often(3.0f + 7.0f * load, dt)) return;
     Particle p{};

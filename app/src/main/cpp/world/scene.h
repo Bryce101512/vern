@@ -83,6 +83,9 @@ inline constexpr Vec3 kBoard{1.95f, 1.55f, -3.4f};
 // Middle of the keypad's face, in front of the board at elbow height.
 inline constexpr Vec3 kKeypad{1.95f, 1.06f, -2.95f};
 
+// Landing pad by the start, down the street behind you. There is another at the base.
+inline constexpr Vec3 kHelipad{18.0f, 0.0f, 72.0f};
+
 // Direction FROM the ground TOWARD the sun.
 Vec3 sunDirection();
 

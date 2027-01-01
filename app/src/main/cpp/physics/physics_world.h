@@ -68,6 +68,7 @@ public:
         int wheelsDown = 0;
     };
     BodyId addJeep(Pose pose);
+    BodyId addHelicopter(Pose pose);  // flown by physics/helicopter.h
     BodyId addSedan(Pose pose);  // parked: it can be shoved, rolled and wrecked, but not driven
 
     // Bodywork. Crumpling is worked out only by whoever runs the car; everyone

@@ -88,6 +88,7 @@ private:
     struct Around { Vec3 sum; int count = 0; };
     std::vector<Around> around_;
     float awake_ = 0;
+    float calm_ = 0;
     bool dented_ = false;
     uint32_t version_ = 1;
 };

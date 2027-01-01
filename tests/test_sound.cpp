@@ -309,11 +309,40 @@ static void engine() {
     EXPECT(peak < 1.0f);
 }
 
+static void rotor() {
+    const auto run = [](float speed, float load, float engine, Vec3 at, const char* name) {
+        auto m = stillAir();
+        RotorSound r;
+        r.position = at; r.speed = speed; r.load = load; r.engine = engine;
+        m->setRotor(r);
+        listen(*m, 3);
+        const Audio a = listen(*m, 2);
+        save(name, a);
+        return a;
+    };
+    const auto both = [](const Audio& a) { return std::hypot(energy(a, 0), energy(a, 1)); };
+    const Vec3 above{-0.4f, 2.66f, 0.6f};
+    const Audio off = run(0, 0, 0, above, "rotor_off"), hover = run(1, 1, 1, above, "rotor_hover"), climb = run(1, 1.6f, 1, above, "rotor_climb"), far = run(1, 1, 1, {0, 40, -120}, "rotor_far");
+    // Blades go by 25.6 times a second.
+    float best = 0; size_t lagAt = 1;
+    for (size_t lag = 1200; lag < 3200; ++lag) {
+        float sum = 0;
+        for (size_t i = 0; i < 48000; ++i) sum += hover[i * 2] * hover[(i + lag) * 2];
+        if (sum > best) { best = sum; lagAt = lag; }
+    }
+    float peak = 0;
+    for (const Audio* a : {&hover, &climb}) for (float v : *a) peak = std::max(peak, std::fabs(v));
+    std::printf("  from the pilot's seat: hover %.3f, climbing hard %.3f, peak %.2f; 126 m away %.4f; %.1f beats a second\n", both(hover), both(climb), peak, both(far), float(kSampleRate) / float(lagAt));
+    EXPECT(both(off) < 0.002f && both(hover) > 0.03f && both(climb) > 1.1f * both(hover) && both(climb) < 0.45f && peak < 1);
+    EXPECT(both(far) > 0.0005f && both(far) < 0.3f * both(hover));
+    EXPECT(std::fabs(float(kSampleRate) / float(lagAt) - 25.6f) < 0.8f);
+}
+
 int main(int argc, char** argv) {
     if (argc > 1) folder = argv[1];
     struct { const char* name; void (*run)(); } tests[] = {
         {"sound bank", bank}, {"direction", direction}, {"distance and walls", distanceAndWalls}, {"echoes", echoes},
-        {"many loud sounds", chaos}, {"wind and footsteps", ambience}, {"voice chat", voice}, {"radio", radio}, {"surfaces", surfaces}, {"engine and tyres", engine}};
+        {"many loud sounds", chaos}, {"wind and footsteps", ambience}, {"voice chat", voice}, {"radio", radio}, {"surfaces", surfaces}, {"engine and tyres", engine}, {"rotor", rotor}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

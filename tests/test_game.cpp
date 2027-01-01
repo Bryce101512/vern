@@ -584,6 +584,134 @@ static void parkedCars() {
         EXPECT(off < 0.12f && up > 0.99f && !s.game.physics().metal(s.game.propBody(i)).isDented());
     }
 }
+struct Flyer : Sim {
+    BodyId heli() const { return game.propBody(kHeli); }
+    Pose craft() const { return game.physics().pose(heli()); }
+    Vec3 inCraft(Vec3 v) const { return (craft() * Pose{v, {}}).position; }
+    PhysicsWorld& physics() { return const_cast<PhysicsWorld&>(game.physics()); }
+    void getIn(Seat seat) {  // brings the helicopter to us rather than walking all the way
+        physics().teleport(heli(), {{18, 0.03f, 72}, {}});
+        physics().setWalkerFeet(inCraft(seatExit(seat)));
+        run(0.3f);
+        moveHand(1, inCraft(seatHandle(seat)), 0.3f);
+        in.hands[1].grip = 1; run(0.1f);
+        in.hands[1].grip = 0; run(0.2f);
+    }
+    Vec3 toTracking(Vec3 craftPoint) const { return (inverse(game.player().rig()) * Pose{inCraft(craftPoint), {}}).position; }
+    void hold(int hand, Vec3 grip) {
+        for (int i = 0; i < 20; ++i) { in.hands[hand].pose.position = mix(in.hands[hand].pose.position, toTracking(grip), 0.3f); game.update(in, kDt); }
+        in.hands[hand].grip = 1; run(0.05f);
+    }
+    // Moves a hand that holds something by this much, in the helicopter's own space, which tracking space is fixed to.
+    void pull(int hand, Vec3 by, float seconds) { slideHand(hand, by, seconds); }
+    float up() const { return rotate(craft().rotation, {0, 1, 0}).y; }
+};
+// Thumbsticks only, with the helper doing the rest.
+static void flyEasily() {
+    Flyer s;
+    EXPECT(s.game.physics().asleep(s.heli()) && length(s.craft().position - kHelipad) < 0.1f);
+    s.getIn(Seat::Pilot);
+    EXPECT(s.game.player().seat() == uint8_t(Seat::Pilot));
+    EXPECT(length(s.head() - s.inCraft(seatEyes(Seat::Pilot))) < 0.03f);
+    s.run(9);
+    EXPECT(s.game.heliLook().rotor > 0.98f && s.game.flight().height < 0.1f && length(flat(s.craft().position - kHelipad)) < 0.3f);  // stays put until asked
+    s.in.moveY = 1; s.run(4); s.in.moveY = 0; s.run(3);
+    const Vec3 hover = s.craft().position;
+    float low = 1e9f, high = -1e9f;
+    for (int i = 0; i < 10; ++i) { s.run(1); low = std::min(low, s.craft().position.y); high = std::max(high, s.craft().position.y); }
+    std::printf("  hovers at %.1f m, between %.2f and %.2f over ten seconds, drifting %.2f m\n", hover.y, low, high, length(flat(s.craft().position - hover)));
+    EXPECT(hover.y > 8 && high - low < 0.5f && length(flat(s.craft().position - hover)) < 1.5f && s.up() > 0.998f);
+    s.physics().teleport(s.heli(), {{18, 30, 90}, yawRotation(3.1416f)});  // over the fields, away from the towers
+    s.physics().setVelocity(s.heli(), {}, {});
+    s.run(0.5f);
+    s.in.tilt = 1; s.run(9);
+    const float fast = length(flat(s.game.physics().velocity(s.heli())));
+    std::printf("  forward: %.0f km/h at %.0f m\n", fast * 3.6f, s.craft().position.y);
+    EXPECT(fast > 28 && fast < 55 && s.craft().position.z > 200 && s.game.flight().height > 15);
+    s.in.tilt = 0; s.run(10);
+    EXPECT(length(s.game.physics().velocity(s.heli())) < 1.5f);
+    const float before = yawOf(s.craft().rotation);
+    s.in.moveX = 1; s.run(1.5f); s.in.moveX = 0; s.run(1);
+    EXPECT(angleDelta(before, yawOf(s.craft().rotation)) < -1.2f);  // right is clockwise
+    EXPECT(s.game.player().seat() != 0);
+    s.in.jump = true; s.run(0.1f); s.in.jump = false; s.run(0.1f);
+    EXPECT(s.game.player().seat() != 0);  // no stepping out in mid-air
+    // Down again, on open ground.
+    s.physics().teleport(s.heli(), {{18, 14, 72}, {}});
+    s.physics().setVelocity(s.heli(), {}, {});
+    s.in.moveY = -1;
+    float last = 0;
+    for (int i = 0; i < 900 && s.game.flight().height > 0.05f; ++i) { last = -s.game.physics().velocity(s.heli()).y; s.run(kDt); }
+    s.run(2); s.in.moveY = 0;
+    std::printf("  touches down at %.2f m/s, tilt %.3f\n", last, 1 - s.up());
+    EXPECT(s.game.flight().height < 0.1f && last < 1.6f && s.up() > 0.999f && !s.game.physics().metal(s.heli()).isDented());
+    s.in.jump = true; s.run(0.05f); s.in.jump = false; s.run(0.5f);
+    EXPECT(s.game.player().seat() == 0 && s.game.player().onGround());
+    s.run(25);
+    EXPECT(s.game.heliLook().rotor == 0 && s.game.physics().asleep(s.heli()));
+}
+// The stick and the lever, in your hands.
+static void flyByHand() {
+    Flyer s;
+    s.getIn(Seat::Pilot);
+    s.run(8);
+    s.hold(1, Helicopter::stickPose(0, 0).position);
+    s.hold(0, Helicopter::leverPose(0).position);
+    const float most = Helicopter::leverPose(1).position.y - Helicopter::leverPose(0).position.y;
+    s.pull(0, {0, most * 0.45f, 0.02f}, 1); s.run(2);
+    EXPECT(s.game.flight().height < 0.3f);  // not enough yet
+    s.pull(0, {0, most * 0.19f, 0.02f}, 0.5f); s.run(4);
+    const float height = s.game.flight().height;
+    std::printf("  lever at %.2f: %.1f m up after four seconds\n", s.game.heliLook().lift, height);
+    EXPECT(height > 2 && std::fabs(s.game.heliLook().lift - 0.62f) < 0.08f);
+    s.pull(1, {0, 0, -0.10f}, 0.3f); s.run(3);  // stick forward
+    const Vec3 v = s.game.physics().velocity(s.heli());
+    std::printf("  stick forward: %.1f m/s ahead, nose down %.0f degrees\n", -v.z, std::asin(rotate(s.craft().rotation, {0, 0, -1}).y) * -57.3f);
+    EXPECT(v.z < -5 && rotate(s.craft().rotation, {0, 0, -1}).y < -0.10f);
+    s.pull(1, {0.10f, 0, 0.10f}, 0.3f); s.run(1);  // and to the right
+    EXPECT(rotate(s.craft().rotation, {1, 0, 0}).y < -0.10f);
+    // Hands that drift off the grips must not matter: they stay drawn on them.
+    EXPECT(length(s.game.player().hand(1).shown.position - s.inCraft(Helicopter::stickPose(s.game.heliLook().right, s.game.heliLook().forward).position)) < 0.12f);
+}
+// A wall breaks the rotor, the fall crumples it, and a wrench puts it right.
+static void heliCrash() {
+    Flyer s;
+    s.getIn(Seat::Pilot);
+    s.run(8);
+    s.physics().teleport(s.heli(), {{0, 7, 4}, yawRotation(1.5708f)});  // beside the building on the left, nose toward it
+    s.physics().setVelocity(s.heli(), {-10, 0, 0}, {});
+    s.run(0.2f);
+    for (int i = 0; i < 200 && !s.game.heliLook().rotorGone; ++i) s.run(kDt);
+    EXPECT(s.game.heliLook().rotorGone);
+    s.run(11);
+    const CarDamage d = s.game.carDamage(s.game.carCount() - 1);
+    std::printf("  rotor against a wall at 10 m/s, then a 7 m fall: engine %.0f%%, worst %.2f m, tail %.2f m, ends at %.1f m\n", d.engine * 100, d.worst, d.tail, s.game.flight().height);
+    EXPECT(d.worst > 0.1f && s.game.flight().height < 2.5f && true);
+    if (s.game.physics().metal(s.heli()).awake()) { const Vec3 v = s.game.physics().velocity(s.heli()), w = s.game.physics().spin(s.heli()); std::printf("  still bending: v %.2f %.2f %.2f spin %.2f %.2f %.2f up %.2f\n", v.x, v.y, v.z, w.x, w.y, w.z, s.up()); }
+    EXPECT(!s.game.physics().metal(s.heli()).awake());
+    s.in.moveY = 1; s.run(3); s.in.moveY = 0;
+    EXPECT(s.game.flight().height < 2.5f && s.game.heliLook().rotor < 0.05f);  // going nowhere
+    for (size_t n = 0; n < s.game.physics().metal(s.heli()).cage().nodes.size(); ++n) EXPECT(length(s.game.physics().metal(s.heli()).moved(n)) < 1.4f);
+}
+// Engine off at height: keep the lever down, then raise it just before the ground.
+static void deadEngine() {
+    HeliFlight f;
+    f.rotor = 1;
+    HeliHealth dead; dead.engine = 0;
+    Pose p{{0, 80, 0}, {}};
+    Vec3 v, spin;
+    HeliControls c;
+    for (int i = 0; i < 90 * 40 && p.position.y > 0; ++i) {
+        const float slow = std::max(1.5f, p.position.y * 0.8f);  // the descent we can afford here
+        c.lift = clampf(0.15f + 0.12f * (-v.y - slow), 0.15f, 1);
+        const auto push = f.work(c, dead, p, v, spin, p.position.y, kDt);
+        v = v + (push.linear + Vec3{0, -9.81f, 0}) * kDt;
+        p.position = p.position + v * kDt;
+        if (p.position.y < 11.2f && p.position.y > 11.0f) std::printf("  gliding down at %.1f m/s with the rotor at %.0f%%\n", -v.y, f.rotor * 100);
+    }
+    std::printf("  engine out from 80 m: meets the ground at %.1f m/s\n", -v.y);
+    EXPECT(-v.y < 5.5f);
+}
 // Through a doorway, up the stairs of the building on the left and out onto its roof.
 static void insideBuilding() {
     Sim s;
@@ -625,6 +753,7 @@ int main() {
         {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"room keypad", keypad}, {"getting in and out of the jeep", getInAndOut},
         {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"crashing and mending", crashing}, {"kerbs do not dent", kerbsDoNotDent},
         {"leaning on things", leaning}, {"car into car", carIntoCar}, {"parked cars", parkedCars},
+        {"fly the easy way", flyEasily}, {"fly by hand", flyByHand}, {"helicopter crash", heliCrash}, {"landing without an engine", deadEngine},
         {"into a building and up to its roof", insideBuilding}, {"draw list", tooMuch}};
     for (const auto& t : tests) {
         const int before = failures;

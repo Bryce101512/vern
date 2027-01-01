@@ -107,7 +107,6 @@ public:
         return a + b > 0 ? b / (a + b) : 1;
     }
     std::map<BodyId, Bodywork>* cars = nullptr;
-    static constexpr float kCrashSpeed = 1.4f;
 
     // Bodywork meeting something hard: instead of letting the rigid bodies
     // bounce, switch that contact off and let the metal take the blow.
@@ -121,9 +120,10 @@ public:
             const JPH::RVec3 at = m.GetWorldSpaceContactPointOn1(0);
             const float closing = std::fabs((b.GetPointVelocity(at) - a.GetPointVelocity(at)).Dot(m.mWorldSpaceNormal));
             Bodywork& w = found->second;
-            if (!w.metal->awake() && closing < kCrashSpeed) continue;
+            const float limit = w.model->crashSpeed;
+            if (!w.metal->awake() && closing < limit) continue;
             settings.mIsSensor = true;
-            if (closing >= kCrashSpeed) w.metal->wake();
+            if (closing >= limit) w.metal->wake();
             for (JPH::uint i = 0; i < m.mRelativeContactPointsOn1.size() && w.hits.size() < 48; ++i)
                 w.hits.push_back(fromJolt(car.GetRotation().Conjugated() * JPH::Vec3(m.GetWorldSpaceContactPointOn1(i) - car.GetPosition())));
         }
@@ -383,22 +383,35 @@ JPH::RefConst<JPH::Shape> PhysicsWorld::Impl::hullShape(const CarModel& model, c
 // The boxes other things bump into follow the crushed metal.
 void PhysicsWorld::Impl::refit(BodyId id) {
     const Bodywork& w = metal.at(id);
-    bodies().SetShape(JPH::BodyID(id), hullShape(*w.model, *w.metal, !cars.count(id)), false, JPH::EActivation::Activate);
+    bodies().SetShape(JPH::BodyID(id), hullShape(*w.model, *w.metal, !cars.count(id) && !w.model->helicopter), false, JPH::EActivation::Activate);
+}
+
+static BodyId addWreckable(const CarModel& model, Pose pose, JPH::BodyInterface& bodies, std::map<BodyId, Bodywork>& metal, JPH::RefConst<JPH::Shape> shape, float friction, float damping, std::unique_ptr<SoftBody> soft) {
+    Bodywork work;
+    work.model = &model;
+    work.metal = std::move(soft);
+    JPH::BodyCreationSettings s(shape, toJolt(pose.position), toJolt(pose.rotation), JPH::EMotionType::Dynamic, layer::Vehicle);
+    s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+    s.mMassPropertiesOverride.mMass = model.mass;
+    s.mFriction = friction;
+    s.mAngularDamping = damping;
+    s.mMaxLinearVelocity = 120;
+    if (model.helicopter) s.mLinearDamping = 0;  // physics/helicopter.cpp works out its drag
+    const BodyId id = bodies.CreateAndAddBody(s, JPH::EActivation::DontActivate).GetIndexAndSequenceNumber();
+    metal[id] = std::move(work);
+    return id;
 }
 
 BodyId PhysicsWorld::addSedan(Pose pose) {
-    Impl& w = *impl_;
-    Bodywork work;
-    work.model = &sedanModel();
-    work.metal = std::make_unique<SoftBody>(work.model->cage);
-    JPH::BodyCreationSettings s(Impl::hullShape(*work.model, *work.metal, true), toJolt(pose.position), toJolt(pose.rotation), JPH::EMotionType::Dynamic, layer::Vehicle);
-    s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
-    s.mMassPropertiesOverride.mMass = work.model->mass;
-    s.mFriction = 0.60f;
-    s.mAngularDamping = 0.25f;
-    const BodyId id = w.bodies().CreateAndAddBody(s, JPH::EActivation::DontActivate).GetIndexAndSequenceNumber();
-    w.metal[id] = std::move(work);
-    return id;
+    auto soft = std::make_unique<SoftBody>(sedanModel().cage);
+    const auto shape = Impl::hullShape(sedanModel(), *soft, true);
+    return addWreckable(sedanModel(), pose, impl_->bodies(), impl_->metal, shape, 0.60f, 0.25f, std::move(soft));
+}
+
+BodyId PhysicsWorld::addHelicopter(Pose pose) {
+    auto soft = std::make_unique<SoftBody>(heliModel().cage);
+    const auto shape = Impl::hullShape(heliModel(), *soft, false);
+    return addWreckable(heliModel(), pose, impl_->bodies(), impl_->metal, shape, 0.70f, 0.10f, std::move(soft));
 }
 
 void PhysicsWorld::setCrumple(BodyId id, bool on) {

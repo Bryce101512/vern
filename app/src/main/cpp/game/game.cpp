@@ -17,6 +17,7 @@ void Game::start(const SceneMesh& scene, Link* link, unsigned spawn) {
         props_.push_back({spec.kind, addPropBody(physics_, spec), spec.home});
         bodies.push_back(props_.back().body);
         if (isCar(spec.kind)) { cars_.emplace_back(); cars_.back().prop = props_.size() - 1; }
+        if (spec.kind == PropKind::Helicopter) heliCar_ = cars_.size() - 1;
     }
     link_ = link;
     online_.start(link, &physics_, bodies);
@@ -35,7 +36,7 @@ static WorldSoundKind knockOf(PropKind kind) {
         case PropKind::Can: return WorldSoundKind::HitCan;
         case PropKind::Bottle: return WorldSoundKind::HitBottle;
         case PropKind::Ball: return WorldSoundKind::HitBall;
-        case PropKind::Jeep: case PropKind::Sedan: return WorldSoundKind::Crash;
+        case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: return WorldSoundKind::Crash;
         case PropKind::Wrench: return WorldSoundKind::HitCan;
     }
     return WorldSoundKind::HitCrate;
@@ -66,7 +67,7 @@ void Game::playSounds(const PlayerInput& input, float dt) {
         if (isCar(props_[i].kind)) {
             if (loudest[i] < 1.3f) continue;  // cargo shifting about, not a crash
             props_[i].quiet = 0.30f;
-            if (i == kJeep && player_.seat()) keyBuzz_[0] = keyBuzz_[1] = clampf(loudest[i] / 8.0f, 0.3f, 1);
+            if (player_.seat() && i == vehicleOf(Seat(player_.seat()))) keyBuzz_[0] = keyBuzz_[1] = clampf(loudest[i] / 8.0f, 0.3f, 1);
         }
         ours({knockOf(props_[i].kind), where[i], clampf(loudest[i] / (isCar(props_[i].kind) ? 12.0f : 6.0f), 0.03f, 1)});
     }
@@ -108,9 +109,11 @@ void Game::update(const PlayerInput& input, float dt) {
     if (online_.takeSeatLost() && player_.seat()) getOut(input);
     player_.ride(carSoon(dt), input);
     player_.update(input, dt, physics_, [this](BodyId body) { return online_.mayGrab(body); });
+    getIn(input, dt);
     useJeep(input, dt);
+    useHeli(input, dt);
     physics_.step(dt);
-    rideJeep(input);
+    rideVehicle(input);
     online_.finish(dt, player_);
 
     // Alone, we look after things that escape the map. Online, the server does.
@@ -119,11 +122,12 @@ void Game::update(const PlayerInput& input, float dt) {
             if (propIsLost(physics_.pose(p.body).position)) {
                 physics_.teleport(p.body, p.home);
                 if (isCar(p.kind)) physics_.setMetal(p.body, {});
+                if (p.kind == PropKind::Helicopter) online_.setHeli({});
             }
 
     AvatarInput body;
     const bool seated = player_.seat() != 0;
-    const Pose space = seated ? online_.propPose(kJeep) : Pose{}, local = inverse(space);
+    const Pose space = seated ? online_.propPose(vehicleOf(Seat(player_.seat()))) : Pose{}, local = inverse(space);
     body.head = local * player_.head();
     for (int i = 0; i < 2; ++i) {
         const HandState& h = player_.hand(i);
@@ -136,7 +140,7 @@ void Game::update(const PlayerInput& input, float dt) {
     body.groundY = seated ? kCarFloor : player_.feet().y;
     body.seated = seated;
     if (seated) body.cushion = seatCushion(Seat(player_.seat()));
-    body.driving = Seat(player_.seat()) == Seat::Driver;
+    body.driving = atControls(Seat(player_.seat()));
     body.velocity = player_.velocity();
     body.onGround = player_.onGround() && !player_.climbing();
     body.showHead = showOwnHead;
@@ -175,6 +179,7 @@ void Game::update(const PlayerInput& input, float dt) {
     followCars();
     drawJeep(dt);
     drawSedans(dt);
+    drawHeli(dt);
     drawOthers(dt);
     drawBoard();
     effects_.update(dt);
@@ -275,6 +280,7 @@ void Game::drawBoard() {
     line(std::to_string(int(1.0f / std::max(frameTime_, 0.001f) + 0.5f)) + " FPS - PICTURE " + std::to_string(int(detail_ * 100 + 0.5f)) + (worstCrumple_ > 0 ? " - CRASH " + std::to_string(int(worstCrumple_ * 10 + 0.5f) / 10) + "." + std::to_string(int(worstCrumple_ * 10 + 0.5f) % 10) + " MS" : ""), 0.375f, 0.028f, dim);
     line("ROOM " + roomText(link_ ? link_->room() : 0), 0.28f, 0.105f, white);
     line("FRIENDS TYPE THIS CODE ON THE KEYPAD", 0.155f, 0.036f, dim);
+    line("HELICOPTER - DOWN THE STREET BEHIND YOU", -0.318f, 0.030f, amber);
     if (voice_) {
         switch (voice_->mic()) {
             case MicState::Unavailable: line("MIC NOT ALLOWED", -0.365f, 0.045f, dim); break;
@@ -309,7 +315,7 @@ static Paint paintOf(PropKind kind) {
         case PropKind::Can: return {0.36f, 0.055f, 0.045f};
         case PropKind::Bottle: return {0.035f, 0.105f, 0.060f};
         case PropKind::Ball: return {0.55f, 0.42f, 0.06f};
-        case PropKind::Jeep: case PropKind::Sedan: break;  // see jeep.cpp
+        case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: break;  // see jeep.cpp
         case PropKind::Wrench: return {0.42f, 0.43f, 0.45f, Material::Metal};
     }
     return {};
@@ -352,7 +358,7 @@ void Game::drawProp(size_t index) {
         case PropKind::Ball:
             draw_.add(Shape::Sphere, pose, half, paint);
             break;
-        case PropKind::Jeep: case PropKind::Sedan: break;
+        case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: break;
         case PropKind::Wrench:
             draw_.add(Shape::RoundedBox, pose, {0.095f, 0.007f, 0.014f}, paint);
             for (float end : {-1.0f, 1.0f})

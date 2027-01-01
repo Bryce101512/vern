@@ -31,6 +31,7 @@ struct PlayerInput {
     HandInput hands[2];
     float moveX = 0, moveY = 0;  // left stick: right, forward
     float turn = 0;              // right stick: right is positive
+    float tilt = 0;              // right stick: forward is positive
     bool jump = false;           // buttons: true while held down
     bool stance = false;
     bool sprint = false;
