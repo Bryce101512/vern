@@ -9,6 +9,7 @@
 #include "../audio/voice_chat.h"
 #include "room_code.h"
 #include "effects.h"
+#include "guns.h"
 #include "helicopter.h"
 #include "jeep.h"
 #include "keypad.h"
@@ -41,6 +42,11 @@ public:
     const CarDamage& carDamage(size_t car = 0) const { return cars_[car].skin.damage(); }
     size_t carCount() const { return cars_.size(); }
     VehicleNet jeepLook() const { return online_.jeep(); }
+    const std::vector<Gun>& guns() const { return guns_; }
+    const std::vector<Bullet>& bullets() const { return bullets_; }
+    const std::vector<Target>& targets() const { return targets_; }
+    size_t holes() const { return holes_.size(); }
+    bool knockedOut() const { return down_; }
     HeliNet heliLook() const { return online_.heli(); }
     FlightState flight() const;
     bool showOwnHead = false;  // used by tests to picture the body from outside
@@ -70,6 +76,16 @@ private:
     void useHeli(const PlayerInput& input, float dt);
     void bladeStrikes(HeliNet* look, const FlightState& state);
     void drawHeli(float dt);
+    // game_guns.cpp
+    PlayerInput feelHealth(const PlayerInput& input, float dt);
+    Pose beltPose(float dt);
+    Pose holster(Pose belt, int slot) const;
+    void useGuns(const PlayerInput& input, float dt);
+    void useNoseGuns(float dt);
+    void spawnBullets(const ShotNet& shot, int shooter);  // shooter -1 is us
+    void flyBullets(float dt);
+    void drawGuns();
+    float engineHealth(bool heli) const;
     void getOut(const PlayerInput& input);
     void drawJeep(float dt);
     void followCars();
@@ -98,6 +114,21 @@ private:
     float flipped_ = 0;        // seconds the jeep has been lying on its side
     float jeepSun_ = 1, sincePlacard_ = 99;
     Effects effects_;
+    std::vector<Gun> guns_;
+    std::vector<Bullet> bullets_;
+    std::deque<BulletHole> holes_;
+    std::vector<Target> targets_;
+    std::vector<float> targetSun_;
+    int worn_[2] = {-1, -1};       // guns put away: hip, back
+    int carrying_[2] = {-1, -1};   // a magazine for this kind of gun, in that hand
+    bool gripWas_[2] = {}, gunBusy_[2] = {}, reloadWas_ = false;
+    float bodyYaw_ = 0;
+    uint32_t dice_ = 20260101;
+    float noseCool_ = 0, noseHeat_ = 0;
+    bool noseHot_ = false, noseSide_ = false;
+    int healthWas_ = 100;
+    bool down_ = false;
+    float pain_ = 0, dark_ = 0;
     struct Car {
         size_t prop = 0;
         CarSkin skin;

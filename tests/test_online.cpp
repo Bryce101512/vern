@@ -497,6 +497,57 @@ static void flyTogether() {
     EXPECT(w.seat(1) == 0);
 }
 
+// Two players shoot it out. The server keeps the score.
+static void shootOut() {
+    World w;
+    size_t rifle = 0;
+    while (ravenCityProps()[rifle].kind != PropKind::Rifle) ++rifle;
+    Person &a = w.people[0], &b = w.people[1];
+    const auto onGun = [&](Vec3 v) { return (a.game.propPose(rifle) * Pose{v, {}}).position; };
+    const GunSpec& spec = gunSpec(GunKind::Rifle);
+    w.walkTo(0, -2.6f, 0.6f); w.walkTo(0, -3.1f, 1.4f);
+    w.reach(0, 1, onGun(spec.grip), 0.4f);
+    a.in.hands[1].grip = 1; w.run(0.4f);
+    EXPECT(a.game.player().hand(1).held == a.game.propBody(rifle) && a.game.online().isOurs(rifle));
+    w.walkTo(1, 0.5f, 6); w.walkTo(0, -1.0f, 1.5f);
+    w.run(0.5f);
+    const auto aimAt = [&](Vec3 at, float seconds) {
+        for (int i = 0; i < int(seconds / kDt); ++i) {
+            const Vec3 to = normalize(at - onGun(spec.muzzle));
+            const Quat turn = yawRotation(std::atan2(-to.x, -to.z)) * Quat{std::sin(std::asin(to.y) * 0.5f), 0, 0, std::cos(std::asin(to.y) * 0.5f)};
+            a.in.hands[1].pose = inverse(a.game.player().rig()) * Pose{a.head() + Vec3{0, -0.12f, 0.35f}, turn * conjugate(handToGun())};
+            w.tick();
+        }
+    };
+    const auto chest = [&] { return a.game.online().others()[0]->headInWorld() - Vec3{0, 0.45f, 0}; };
+    const auto shoot = [&] { a.in.hands[1].trigger = 1; w.run(0.03f); a.in.hands[1].trigger = 0; w.run(0.4f); };
+    aimAt(chest(), 0.4f);
+    shoot();
+    std::printf("  one rifle round to the body: health %d, and they heard %zu shots\n", b.game.online().health(), b.game.holes());
+    EXPECT(b.game.online().health() == 70 && a.game.online().others()[0]->state.health == 70);
+    EXPECT(b.game.drawList().hurt > 0.1f);
+    w.run(8);
+    EXPECT(b.game.online().health() == 100);  // it heals
+    for (int i = 0; i < 4; ++i) { aimAt(chest(), 0.2f); shoot(); }
+    EXPECT(b.game.knockedOut() && b.game.online().health() == 0 && a.game.online().score() == 1);
+    const Vec3 fell = b.head();
+    b.in.moveY = 1; w.run(1); b.in.moveY = 0;
+    EXPECT(length(flat(b.head() - fell)) < 0.3f && b.game.drawList().dark > 0.3f);  // going nowhere
+    w.run(5);
+    std::printf("  up again at %.1f %.1f with %d health; seen there by the other, %.2f m off\n", b.head().x, b.head().z, b.game.online().health(), length(b.head() - a.game.online().others()[0]->headInWorld()));
+    EXPECT(!b.game.knockedOut() && b.game.online().health() == 100 && length(b.head() - a.game.online().others()[0]->headInWorld()) < 0.1f);
+    // Not through walls, not without a gun, not faster than it fires.
+    ClientState cheat;
+    cheat.sequence = 1000000;
+    cheat.me = {};
+    cheat.me.feet = b.game.player().feet();
+    cheat.me.head = b.game.player().head();
+    for (int i = 0; i < 30; ++i) { cheat.shots.push_back({0, uint8_t(GunKind::Rifle), 1, b.head(), {0, 0, -1}}); cheat.hits.push_back({uint8_t(a.id), uint8_t(GunKind::Rifle), 1}); }
+    w.server.receive(b.id, cheat, w.now);
+    w.run(0.5f);
+    EXPECT(a.game.online().health() == 100);
+}
+
 static void sameSeat() {
     World w;
     w.walkTo(0, -0.4f, -5.0f); w.walkTo(0, -1.3f, -7.0f); w.walkTo(0, -1.3f, -9.5f);
@@ -613,7 +664,7 @@ int main() {
         {"websocket", webSocket}, {"see each other", seeEachOther}, {"smooth movement", smoothMotion}, {"throw", throwToFriend},
         {"catch", catchBall}, {"grab the same thing, hand it over", fightOverCan}, {"walk into crates", knockOver},
         {"dropout and return", dropout}, {"sounds travel", soundsTravel}, {"bad network", badNetwork}, {"cheating and garbage", cheating},
-        {"ride together", rideTogether}, {"fly together", flyTogether}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
+        {"ride together", rideTogether}, {"shoot-out", shootOut}, {"fly together", flyTogether}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

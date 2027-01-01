@@ -118,8 +118,9 @@ void Game::useJeep(const PlayerInput& input, float dt) {
             hands[i].gripping = h.grip > (jeep_.holdingWheel(i) ? 0.25f : 0.5f);
             hands[i].pose = toCar * h.pose;
         }
+        const auto pedal = [&](int i) { return player_.isGun(player_.hand(i).held) ? 0.0f : player_.hand(i).trigger; };  // that finger is on another trigger
         if (shift) jeep_.toggleGear(speed);
-        c = jeep_.driveWith(hands, player_.hand(1).trigger, player_.hand(0).trigger, input.moveX, input.handbrake, speed, now.slip, dt);
+        c = jeep_.driveWith(hands, pedal(1), pedal(0), input.moveX, input.handbrake, speed, now.slip, dt);
         for (int i = 0; i < 2; ++i) {
             player_.setBusy(i, jeep_.holdingWheel(i));
             keyBuzz_[i] = std::max(keyBuzz_[i], jeep_.wheelBuzz(i));
@@ -134,7 +135,7 @@ void Game::useJeep(const PlayerInput& input, float dt) {
         look.rpm = std::max(now.rpm, 1.0f);
         // Damage: less power and a stumbling engine, a pull to one side, dragging flat tyres.
         const CarDamage& damage = cars_[0].skin.damage();
-        const float health = damage.engine;
+        const float health = engineHealth(false);
         float power = 0.30f + 0.70f * health;
         if (health < 0.5f && std::fmod(sincePlacard_ * 1.7f, 1.0f) < 0.5f - health) power *= 0.25f;
         c.throttle *= power;
@@ -222,7 +223,8 @@ void Game::useWrench(float dt) {
             const BodyId body = props_[car.prop].body;
             HeliNet heli = online_.heli();
             const bool flies = car.prop == kHeli, noBlades = flies && (heli.rotorGone || heli.tailGone);
-            if ((!physics_.metal(body).isDented() && !noBlades) || physics_.metal(body).awake()) continue;
+            const bool shot = (flies || car.prop == kJeep) && online_.wear(flies) > 0.004f;
+            if ((!physics_.metal(body).isDented() && !noBlades && !shot) || physics_.metal(body).awake()) continue;
             if ((car.prop == kJeep && online_.jeep().rpm > 0) || (flies && heli.rotor > 0.05f)) continue;
             const Vec3 at = (inverse(online_.propPose(car.prop)) * h.pose).position;
             if (distanceToBox(at, {-0.95f, 0.05f, -2.15f}, {0.95f, flies ? 2.4f : 1.40f, flies ? 5.9f : 2.15f}) > 0.22f) continue;
@@ -230,6 +232,7 @@ void Game::useWrench(float dt) {
             if (online_.joined()) online_.mendCar(car.prop, amount);
             else {
                 physics_.mendMetal(body, amount);
+                if (shot) online_.wearAlone(flies, -amount * 1.5f);
                 if (noBlades && !physics_.metal(body).isDented()) { heli.rotorGone = heli.tailGone = false; online_.setHeli(heli); }
             }
             if (clank_ > 0) break;
@@ -286,7 +289,7 @@ void Game::drawJeep(float dt) {
     e.load = state.throttle;
     e.skid = state.slip;
     e.speed = length(velocity);
-    e.health = cars_[0].skin.damage().engine;
+    e.health = engineHealth(false);
     sound_.engine(e);
 
     for (int i = 0; i < 4; ++i) {

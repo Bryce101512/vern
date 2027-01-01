@@ -65,7 +65,7 @@ struct DrawList {
     static constexpr size_t kCarVertices = 4096;
     static constexpr size_t kMaxInstances = 4096;
     static constexpr size_t kMaxShadows = 128;
-    static constexpr size_t kMaxPuffs = 320;
+    static constexpr size_t kMaxPuffs = 360;
 
     std::vector<Instance> shapes[size_t(Shape::Count)];
     std::vector<ContactShadow> shadows;
@@ -73,6 +73,7 @@ struct DrawList {
     std::vector<CarDraw> cars;
     float sun = 1.0f;      // light applied to whatever is added next
     float ambient = 0.9f;
+    float hurt = 0, dark = 0;  // 0 to 1: red edges, and everything fading out
     Pose space;            // everything added is placed relative to this
 
     void clear() {

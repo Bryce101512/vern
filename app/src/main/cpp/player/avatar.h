@@ -33,6 +33,10 @@ class Avatar {
 public:
     void update(const AvatarInput& in, float dt);
     void draw(const AvatarInput& in, DrawList& out) const;
+    // Where the trunk and feet are, for bullets.
+    Vec3 neck() const { return neck_; }
+    Vec3 pelvis() const { return pelvis_; }
+    Vec3 foot(int i) const { return foot_[i]; }
     // True once each time a foot comes down. `where` is that foot.
     bool takeStep(Vec3* where) { const bool s = stepped_; stepped_ = false; *where = stepAt_; return s; }
 

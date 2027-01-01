@@ -15,7 +15,7 @@ namespace vern {
 
 // Raise this whenever the format or the prop list changes. The server turns
 // away headsets with a different number and they show "UPDATE NEEDED".
-inline constexpr uint16_t kProtocolVersion = 7;
+inline constexpr uint16_t kProtocolVersion = 8;
 
 inline constexpr int kMaxPlayers = 8;
 inline constexpr uint8_t kNobody = 0xff;
@@ -41,6 +41,7 @@ struct PlayerNet {
     Pose head;
     HandNet hands[2];
     bool onGround = true;
+    uint8_t health = 100;  // as the server knows it; 0 while knocked out
     uint8_t seat = 0;    // 0 on foot, or a Seat. Seated, all positions are in the vehicle's own space
 };
 
@@ -67,16 +68,33 @@ struct PropNet {
     uint8_t owner = kNobody;  // filled in by the server
     Pose pose;
     Vec3 velocity, spin;
+    uint8_t state = 0;        // guns: what is loaded, see GunState
 };
 
 // Short sounds caused by a player, heard by everyone.
-enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door, Repair, Glass };
-inline constexpr uint8_t kWorldSoundKinds = 14;
+enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door, Repair, Glass, MagazineOut, MagazineIn, Rack, DryFire };
+inline constexpr uint8_t kWorldSoundKinds = 18;
 struct WorldSound {
     WorldSoundKind kind = WorldSoundKind::Grab;
     Vec3 position;
     float strength = 1;  // 0 to 1
 };
+
+// Somebody fired. Everyone works out the flight of the bullets from this.
+struct ShotNet {
+    uint8_t shooter = kNobody;   // filled in by the server
+    uint8_t gun = 0;             // GunKind
+    uint8_t seed = 0;            // scatters the pellets the same way for all
+    Vec3 from, direction;
+};
+// One of our bullets hit something that can be hurt. The server decides what it does.
+struct HitNet {
+    uint8_t target = 0;          // a player's number, or kHitJeep, kHitHeli
+    uint8_t gun = 0;
+    uint8_t part = 0;            // 0 body, 1 head, 2 legs
+};
+inline constexpr uint8_t kHitJeep = 0xf0, kHitHeli = 0xf1;
+inline constexpr size_t kMaxShots = 48, kMaxHits = 32;
 
 // The token lets you reclaim your place after a dropout. The room is its six-digit code.
 struct Hello { uint16_t version = kProtocolVersion; uint64_t token = 0; uint32_t room = 0; };
@@ -98,6 +116,8 @@ struct ClientState {
     HeliNet heli;
     float repair = 0;    // share of a car's damage this player has just mended
     uint8_t repairing = 0;  // which car
+    std::vector<ShotNet> shots;
+    std::vector<HitNet> hits;
 };
 
 struct Snapshot {
@@ -108,6 +128,11 @@ struct Snapshot {
     std::vector<PropNet> props;  // only those that changed; the rest are where they were
     std::vector<WorldSound> sounds;
     uint8_t yourSeat = 0;  // as the server sees it: 0 if someone else was there first
+    uint8_t yourHealth = 100;
+    uint8_t yourScore = 0;     // people you have knocked out
+    uint8_t hurtBy = kNobody;  // who hit you last
+    uint8_t wear[2] = {};      // bullet damage to the jeep and the helicopter, 255 is ruined
+    std::vector<ShotNet> shots;
     VehicleNet jeep;
     HeliNet heli;
 };

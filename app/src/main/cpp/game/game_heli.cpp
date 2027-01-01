@@ -66,9 +66,8 @@ void Game::useHeli(const PlayerInput& input, float dt) {
         helicopter_.setLever(0);
     }
 
-    const CarDamage& damage = cars_[heliCar_].skin.damage();
     HeliHealth health;
-    health.engine = damage.engine;
+    health.engine = engineHealth(true);
     if (health.engine < 0.5f && std::fmod(sincePlacard_ * 1.3f, 1.0f) < 0.5f - health.engine) health.engine = 0.07f;  // it coughs
     health.rotor = !look.rotorGone;
     health.tail = !look.tailGone;
@@ -143,7 +142,7 @@ void Game::drawHeli(float dt) {
     r.speed = state.rotorGone ? state.rotor * 0.4f : state.rotor;
     const float lean = std::max(0.5f, rotate(f.pose.rotation, {0, 1, 0}).y);
     r.load = state.rotor * state.rotor * (0.10f + 1.65f * state.lift) / lean;
-    r.engine = taken[int(Seat::Pilot)] && state.rotor > 0.001f ? car.skin.damage().engine : 0;
+    r.engine = taken[int(Seat::Pilot)] && state.rotor > 0.001f ? engineHealth(true) : 0;
     sound_.rotor(r);
 
     if (length(f.pose.position - player_.head().position) > 700) return;
@@ -151,12 +150,27 @@ void Game::drawHeli(float dt) {
     draw_.sun = heliSun_;
     draw_.ambient = ambientAt(hub + Vec3{0, 0.3f, 0});
     helicopter_.draw(draw_, f.pose, state, metal, car.skin, f, taken, uint8_t(heliCar_), dt);
+    for (float side : {-1.0f, 1.0f}) {
+        drawGun(draw_, GunKind::Nose, f.pose * Pose{{side * 0.66f, 0.56f, -1.28f}, {}}, {}, 0);
+        draw_.space = f.pose;
+        draw_.limb({side * 0.66f, 0.58f, -1.18f}, {side * 0.42f, 0.66f, -1.18f}, 0.030f, 0.030f, {0.04f, 0.045f, 0.04f}, false, false);
+        draw_.space = {};
+    }
+    if (Seat(player_.seat()) == Seat::Pilot && state.rotor > 0.3f) {  // where they will hit, as far away as it matters
+        const Vec3 ahead = rotate(f.pose.rotation, {0, 0, -1}), right = rotate(f.pose.rotation, {1, 0, 0}), up = rotate(f.pose.rotation, {0, 1, 0});
+        const Vec3 from = (f.pose * Pose{{0, 0.56f, -1.75f}, {}}).position;
+        const float far = std::max(8.0f, physics_.raycast(from, ahead, 250, true) * 0.98f - 0.5f), size = far / 150;
+        const Vec3 at = from + ahead * far;
+        const Paint p = noseHot_ ? Paint{1.0f, 0.12f, 0.05f, Material::Glow} : Paint{0.25f, 1.0f, 0.35f, Material::Glow};
+        for (const Vec3& d : {right, right * -1.0f, up, up * -1.0f}) draw_.limb(at + d * (2.2f * size), at + d * (5.5f * size), 0.32f * size, 0.32f * size, p, false, false);
+        draw_.ball(at, 0.5f * size, p);
+    }
 
     if (inHelicopter(Seat(player_.seat())) && sincePlacard_ < 40.0f) {  // how it works, above the instruments, for a little while
         const bool pilot = Seat(player_.seat()) == Seat::Pilot;
         const Paint p{0.75f, 0.78f, 0.76f, Material::Glow};
         const char* const howTo[] = {"RIGHT HAND - GRIP THE STICK. IT ROLLS WHILE YOU LEAN IT", "LEFT HAND - GRIP THE LEVER BY YOUR SEAT. UP IS POWER", "LEFT THUMBSTICK - TURN",
-                                     "B - TRAINING MODE, LEVELS AND HOVERS FOR YOU", "A - GET OUT ON THE GROUND"};
+                                     "RIGHT TRIGGER - GUNS     B - TRAINING MODE", "A - GET OUT ON THE GROUND"};
         draw_.space = f.pose;
         for (int i = pilot ? 0 : 4; i < 5; ++i) drawText(draw_, howTo[i], Vec3{pilot ? 0.30f : -0.42f, 1.42f - 0.026f * float(i), -1.30f}, {1, 0, 0}, {0, 1, 0}, 0.0145f, p);
         draw_.space = {};
@@ -165,7 +179,7 @@ void Game::drawHeli(float dt) {
     const Vec3 above = f.pose.position + Vec3{0, 0.8f, 0};
     const Vec3 ground = above - Vec3{0, physics_.raycast(above, {0, -1, 0}, 400, true), 0};
     if (!state.rotorGone) effects_.downwash(ground, f.height, r.load, surfaceAt(ground), dt);
-    const float health = car.skin.damage().engine;
+    const float health = engineHealth(true);
     if (health < 0.78f) effects_.engineSmoke((f.pose * Pose{{0, 2.25f, 0.8f}, {}}).position, f.velocity, health, dt);
 
     // Its shadow: two soft patches that spread and fade with height.

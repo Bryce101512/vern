@@ -23,7 +23,7 @@ private:
     XrActionSet set_ = XR_NULL_HANDLE;
     XrPath hands_[2] = {};
     XrAction move_ = XR_NULL_HANDLE, turn_ = XR_NULL_HANDLE;
-    XrAction jump_ = XR_NULL_HANDLE, stance_ = XR_NULL_HANDLE, sprint_ = XR_NULL_HANDLE, mute_ = XR_NULL_HANDLE, handbrake_ = XR_NULL_HANDLE;
+    XrAction jump_ = XR_NULL_HANDLE, stance_ = XR_NULL_HANDLE, sprint_ = XR_NULL_HANDLE, mute_ = XR_NULL_HANDLE, handbrake_ = XR_NULL_HANDLE, reload_ = XR_NULL_HANDLE;
     XrAction grip_ = XR_NULL_HANDLE, trigger_ = XR_NULL_HANDLE;
     XrAction pose_ = XR_NULL_HANDLE, vibrate_ = XR_NULL_HANDLE;
     XrSpace handSpace_[2] = {XR_NULL_HANDLE, XR_NULL_HANDLE};

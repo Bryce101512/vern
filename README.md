@@ -2,12 +2,10 @@
 
 Native VR combat game for Meta Quest 3. C++20, OpenXR and Vulkan. No game engine.
 
-**Current stage: multiplayer prototype with a jeep to drive and a helicopter to fly.** You and up to seven others
-share Raven City in a private room. Everyone sees each other's head,
-hands, body and movement, and every loose object is shared: pick it up, throw it, catch it,
-hand it over or knock it down. One of you can drive the jeep while up to three ride along.
-You can talk to each other, and the world has sound. A dedicated server hosts it all.
-There are no weapons yet, and nobody can be hurt.
+**Current stage: first combat.** You and up to seven others share Raven City in a private room, with
+guns you hold, aim and load by hand, cars that crumple, a jeep to drive and a helicopter to fly. Everyone sees each
+other's head, hands, body and movement, every loose object is shared, and you can talk to each other. A
+dedicated server hosts it all and decides who is hit. There are no computer-controlled enemies yet.
 
 ![Computer preview of the starting view](docs/preview.png)
 
@@ -83,13 +81,16 @@ three more people can come along. The rotor takes about seven seconds to get up 
 
 | Control | Action |
 |---|---|
-| Right hand: grip the stick between your knees and lean it | The helicopter leans and moves that way |
-| Left hand: grip the lever beside your seat and lift it | Climb. Lower it to come down |
-| Left thumbstick left / right | Turn |
+| Right hand: grip the stick between your knees and lean it | It rolls or pitches that way for as long as you lean it, right round if you let it |
+| Left hand: grip the lever beside your seat | Up is power |
+| Left thumbstick left / right | Turn (pedals) |
+| Right trigger | The two guns on the nose. They overheat if you hold it |
+| B | Training mode on or off |
 | A | Get out, on the ground |
 
-Let go of either and it looks after itself: it levels out, stops and keeps its height. So you can also fly with
-thumbsticks alone: left up and down to climb and sink, right to move.
+It takes skill. Nothing levels it for you: a lean stays until you lean back, adding power twists the body, and
+sinking straight down with the power on makes the blades lose their bite until you fly out sideways. In **training mode** it
+levels itself, and hovers when you let go. Thumbsticks work too: left up and down for power, right for the stick.
 
 Blades that touch a wall break, and the tail rotor too; without the tail rotor it spins. The body crumples like the cars. If the
 engine dies, keep the lever low so the falling air keeps the rotor turning, then lift it just above the ground.
@@ -100,6 +101,30 @@ To climb over a wall or barrier, grab its top edge and pull down. Things to try:
 table in front of you, the crates, the barrier, and the ladder to the red building's roof.
 
 Bare-hand tracking is not supported yet; controllers are required.
+
+## Guns
+
+![Aiming a rifle and a shotgun](docs/guns.png)
+
+Rifles, shotguns and pistols lie on the table to your left at the start, and on one in the base's motor pool (east).
+Steel plates along the street ring and fall when you hit them.
+
+| Do this | What happens |
+|---|---|
+| Squeeze grip on a gun | It sits in your hand. Aim with the sights |
+| Trigger | Fires. The rifle keeps firing |
+| Other hand: grip the front of the gun | Steadies it, with about a third of the climb |
+| **Y** | Lets the magazine drop |
+| Free hand: squeeze grip at your belt, then bring it to the gun | A new magazine, or a shell for the shotgun |
+| Grip the bolt or slide and pull back, or press **Y** again | Loads the first round |
+| Shotgun: pull the front grip back and push it forward | Needed after every shot. **Y** does it for you |
+| Let go close to your body | A pistol goes on your hip, a long gun on your back. Reach there to take it again |
+| Let go at arm's length | It drops |
+| Look at the back of your left hand | Health, and rounds left |
+
+The head counts three times, legs about half. Health comes back after five seconds without being hit. Knocked out,
+you get up again at the start four seconds later. Everybody can hurt everybody. Bullets also wear down the jeep and the
+helicopter; a wrench puts that right.
 
 ## Multiplayer
 

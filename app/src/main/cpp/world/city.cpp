@@ -217,6 +217,7 @@ void addMilitaryBase(Builder& b) {
         addOpenBuilding(b, o, rng);
     }
     addHelipad(b, {288, 0, 66});
+    addTable(b, {235.96f, 0, -1.30f}, {236.84f, 0.90f, 0.35f});
 
     // Watchtowers: climb the ladder on the south side.
     for (const auto& [tx, tz] : {std::pair{181.0f, -23.0f}, std::pair{320.0f, 143.0f}, std::pair{181.0f, 143.0f}, std::pair{320.0f, -23.0f}}) {

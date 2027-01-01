@@ -21,6 +21,7 @@ public:
     void player(const PlayerNet& p) {
         u8(uint8_t((p.onGround ? 1 : 0) | (p.hands[0].tracked ? 2 : 0) | (p.hands[1].tracked ? 4 : 0)));
         u8(p.seat);
+        u8(p.health);
         vec(p.feet); vec(p.velocity); pose(p.head);
         for (const HandNet& h : p.hands) if (h.tracked) { pose(h.pose); unit(h.grip); unit(h.trigger); }
     }
@@ -29,6 +30,15 @@ public:
         const bool moving = length(p.velocity) + length(p.spin) > 1e-4f;
         u8(moving);
         if (moving) { vec(p.velocity); vec(p.spin); }
+        u8(p.state);
+    }
+    void shots(const std::vector<ShotNet>& list) {
+        u8(uint8_t(list.size()));
+        for (const ShotNet& s : list) {
+            u8(s.shooter); u8(s.gun); u8(s.seed);
+            vec(s.from);
+            for (float v : {s.direction.x, s.direction.y, s.direction.z}) u16(uint16_t(int16_t(clampf(v, -1, 1) * 32767.0f)));
+        }
     }
     void car(const VehicleNet& v) {
         u16(uint16_t(int16_t(clampf(v.wheel, -8, 8) * 4000.0f)));
@@ -80,6 +90,7 @@ public:
         const uint8_t flags = u8();
         p.onGround = flags & 1;
         p.seat = u8();
+        p.health = u8();
         if (p.seat > 8) ok_ = false;
         p.feet = vec(); p.velocity = vec(); p.head = pose();
         for (int i = 0; i < 2; ++i) {
@@ -97,7 +108,22 @@ public:
         p.owner = u8();
         p.pose = pose();
         if (u8()) { p.velocity = vec(); p.spin = vec(); }
+        p.state = u8();
         return p;
+    }
+    void shots(std::vector<ShotNet>* list) {
+        list->clear();
+        const size_t n = u8();
+        if (n > kMaxShots) ok_ = false;
+        for (size_t i = 0; i < n && ok_; ++i) {
+            ShotNet s;
+            s.shooter = u8(); s.gun = u8(); s.seed = u8();
+            if (s.gun > 3) ok_ = false;
+            s.from = vec();
+            for (float* v : {&s.direction.x, &s.direction.y, &s.direction.z}) *v = float(int16_t(u16())) / 32767.0f;
+            s.direction = normalize(s.direction);
+            list->push_back(s);
+        }
     }
     VehicleNet car() {
         VehicleNet v;
@@ -168,6 +194,9 @@ Bytes encode(const ClientState& m) {
     w.heli(m.heli);
     w.unit(m.repair);
     w.u8(m.repairing);
+    w.shots(m.shots);
+    w.u8(uint8_t(m.hits.size()));
+    for (const HitNet& h : m.hits) { w.u8(h.target); w.u8(h.gun); w.u8(h.part); }
     return w.out;
 }
 Bytes encode(const Snapshot& m) {
@@ -180,6 +209,8 @@ Bytes encode(const Snapshot& m) {
     for (const PropNet& p : m.props) w.prop(p);
     w.sounds(m.sounds);
     w.u8(m.yourSeat);
+    w.u8(m.yourHealth); w.u8(m.yourScore); w.u8(m.hurtBy); w.u8(m.wear[0]); w.u8(m.wear[1]);
+    w.shots(m.shots);
     w.car(m.jeep);
     w.heli(m.heli);
     return w.out;
@@ -242,6 +273,16 @@ bool decode(const Bytes& b, ClientState* m) {
     m->heli = r.heli();
     m->repair = r.unit();
     m->repairing = r.u8();
+    r.shots(&m->shots);
+    m->hits.clear();
+    const size_t hits = r.u8();
+    if (hits > kMaxHits) r.fail();
+    for (size_t i = 0; i < hits && r.ok(); ++i) {
+        HitNet h;
+        h.target = r.u8(); h.gun = r.u8(); h.part = r.u8();
+        if (h.gun > 3 || h.part > 2) r.fail();
+        m->hits.push_back(h);
+    }
     return r.done();
 }
 bool decode(const Bytes& b, Snapshot* m) {
@@ -260,6 +301,8 @@ bool decode(const Bytes& b, Snapshot* m) {
     for (int i = 0; i < props && r.ok(); ++i) m->props.push_back(r.prop());
     r.sounds(&m->sounds);
     m->yourSeat = r.u8();
+    m->yourHealth = r.u8(); m->yourScore = r.u8(); m->hurtBy = r.u8(); m->wear[0] = r.u8(); m->wear[1] = r.u8();
+    r.shots(&m->shots);
     m->jeep = r.car();
     m->heli = r.heli();
     return r.done();

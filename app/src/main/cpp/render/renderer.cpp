@@ -26,8 +26,9 @@ struct FrameUniforms {
     Mat4 skyRay[2];
     float eye[2][4];
     float sunAndTime[4];
+    float mood[4];
 };
-static_assert(sizeof(FrameUniforms) == 64 * 4 + 16 * 3);
+static_assert(sizeof(FrameUniforms) == 64 * 4 + 16 * 4);
 
 constexpr uint32_t kBothEyes = 0b11;
 
@@ -515,6 +516,7 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
     }
     const Vec3 sun = sunDirection();
     u.sunAndTime[0] = sun.x; u.sunAndTime[1] = sun.y; u.sunAndTime[2] = sun.z; u.sunAndTime[3] = timeSeconds;
+    u.mood[0] = objects.hurt; u.mood[1] = objects.dark; u.mood[2] = 1.0f / float(area.width); u.mood[3] = 1.0f / float(area.height);
     std::memcpy(f.mapped, &u, sizeof(u));
 
     uint32_t firstInstance[size_t(Shape::Count)], instanceCount[size_t(Shape::Count)], used = 0;

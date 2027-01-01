@@ -6,7 +6,7 @@
 namespace vern {
 namespace {
 constexpr Vec3 kWind{0.9f, 0, 0.45f};
-constexpr size_t kMostPuffs = 260, kMostBits = 90;
+constexpr size_t kMostPuffs = 320, kMostBits = 110;
 }
 
 void Effects::add(const Particle& p) {
@@ -169,6 +169,65 @@ void Effects::exhaust(Vec3 at, Vec3 velocity, float load, float dt) {
     p.density = 0.07f + 0.10f * load;
     p.seed = random(); p.turn = random();
     add(p);
+}
+
+void Effects::muzzle(Vec3 at, Vec3 along, float size) {
+    for (int i = 0; i < 3; ++i) {  // flash
+        Particle p{};
+        p.position = at + along * (0.05f + 0.07f * float(i)) * size;
+        p.velocity = along * 2.0f;
+        p.size = (0.085f - 0.018f * float(i)) * size;
+        p.life = 0.045f;
+        p.drag = 0.1f;
+        p.r = 1.0f; p.g = 0.72f; p.b = 0.30f;
+        p.density = 1;
+        p.seed = random(); p.turn = random();
+        p.glow = true;
+        add(p);
+    }
+    for (int i = 0; i < 2; ++i) {
+        Particle p{};
+        p.position = at + along * 0.10f;
+        p.velocity = along * range(1.5f, 4.0f) + scatter(0.5f);
+        p.size = 0.05f * size;
+        p.grow = 0.45f * size;
+        p.life = range(0.5f, 1.1f);
+        p.rise = 0.25f;
+        p.drag = 3.5f;
+        p.r = p.g = p.b = 0.42f;
+        p.density = 0.14f;
+        p.seed = random(); p.turn = random();
+        add(p);
+    }
+}
+
+void Effects::impact(Vec3 at, Vec3 normal, int what, float size) {
+    if (what == 1) sparks(at, normal, 5);
+    for (int i = 0, n = what == 1 ? 1 : what == 4 ? 2 : 4; i < n; ++i) {
+        Particle p{};
+        p.position = at + normal * 0.03f;
+        p.velocity = normal * range(0.8f, 3.2f) + scatter(0.7f) + Vec3{0, what == 3 ? 2.5f : 0.3f, 0};
+        p.size = range(0.03f, 0.07f) * size;
+        p.grow = range(0.25f, 0.6f) * size;
+        p.life = what == 3 ? 0.6f : range(0.5f, 1.3f);
+        p.rise = what == 3 ? -7.0f : what == 2 ? -0.8f : 0.1f;
+        p.drag = 3.0f;
+        if (what == 2) { p.r = 0.24f; p.g = 0.19f; p.b = 0.12f; }
+        else if (what == 3) { p.r = p.g = 0.55f; p.b = 0.58f; }
+        else if (what == 4) { p.r = 0.20f; p.g = 0.19f; p.b = 0.16f; }
+        else { p.r = 0.40f; p.g = 0.38f; p.b = 0.35f; }
+        p.density = what == 1 ? 0.15f : 0.45f;
+        p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
+        add(p);
+    }
+}
+
+void Effects::casing(Vec3 at, Vec3 velocity, bool shell, const PhysicsWorld& physics) {
+    if (bits_.size() >= kMostBits) bits_.erase(bits_.begin());
+    const float ground = at.y - physics.raycast(at, {0, -1, 0}, 8.0f, true) + 0.006f;
+    const Paint brass{0.55f, 0.36f, 0.09f, Material::Metal}, red{0.33f, 0.03f, 0.025f};
+    bits_.push_back({at, velocity + scatter(0.35f), shell ? Vec3{0.010f, 0.010f, 0.030f} : Vec3{0.0045f, 0.0045f, 0.013f}, normalize(scatter(1) + Vec3{0, 0.01f, 0}), 0,
+                     range(-25, 25), ground, 0, 6, shell ? red : brass});
 }
 
 // Steam at first, then grey smoke, then black smoke with flames under it.

@@ -44,7 +44,7 @@ namespace vern {
 namespace {
 
 namespace layer {
-constexpr JPH::ObjectLayer Static = 0, Moving = 1, Held = 2, Walker = 3, Outline = 4, Vehicle = 5, Count = 6;
+constexpr JPH::ObjectLayer Static = 0, Moving = 1, Held = 2, Walker = 3, Outline = 4, Vehicle = 5, Ghost = 6, Count = 7;
 }
 namespace phase {
 constexpr JPH::BroadPhaseLayer Static{0}, Moving{1};
@@ -79,7 +79,11 @@ JPH::RefConst<JPH::Shape> walkerShape(float height) {
 
 // Things a hand can take, as opposed to other players.
 class LooseObjects final : public JPH::ObjectLayerFilter {
-    bool ShouldCollide(JPH::ObjectLayer l) const override { return l == layer::Moving || l == layer::Held; }
+    bool ShouldCollide(JPH::ObjectLayer l) const override { return l == layer::Moving || l == layer::Held || l == layer::Ghost; }
+};
+// What stops a bullet.
+class Solids final : public JPH::ObjectLayerFilter {
+    bool ShouldCollide(JPH::ObjectLayer l) const override { return l == layer::Static || l == layer::Moving || l == layer::Vehicle; }
 };
 
 }  // namespace
@@ -167,6 +171,7 @@ struct PhysicsWorld::Impl {
     std::map<BodyId, JPH::Ref<JPH::VehicleConstraint>> cars;
     std::map<BodyId, std::array<float, 4>> tyres;
     std::map<BodyId, Bodywork> metal;
+    std::set<BodyId> guns;
     float crumpleTime = 0;
     uint32_t crumpleTurn = 0;
     KnockListener knocks;
@@ -210,6 +215,7 @@ PhysicsWorld::PhysicsWorld() {
     w.phases.MapObjectToBroadPhaseLayer(layer::Walker, phase::Moving);
     w.phases.MapObjectToBroadPhaseLayer(layer::Outline, phase::Moving);
     w.phases.MapObjectToBroadPhaseLayer(layer::Vehicle, phase::Moving);
+    w.phases.MapObjectToBroadPhaseLayer(layer::Ghost, phase::Moving);
     w.pairs.EnableCollision(layer::Vehicle, layer::Static);
     w.pairs.EnableCollision(layer::Vehicle, layer::Moving);
     w.pairs.EnableCollision(layer::Vehicle, layer::Walker);
@@ -340,7 +346,7 @@ void PhysicsWorld::setMotion(BodyId id, bool held, bool gravity) {
         impl_->bodies().ActivateBody(body);
         return;
     }
-    const JPH::ObjectLayer wanted = held ? layer::Held : layer::Moving;
+    const JPH::ObjectLayer wanted = held ? (impl_->guns.count(id) ? layer::Ghost : layer::Held) : layer::Moving;
     if (!impl_->metal.count(id) && impl_->bodies().GetObjectLayer(body) != wanted) impl_->bodies().SetObjectLayer(body, wanted);
     const float factor = gravity ? 1.0f : 0.0f;
     if (impl_->bodies().GetGravityFactor(body) != factor) {
@@ -711,6 +717,32 @@ BodyId PhysicsWorld::nearestBody(Vec3 point, float radius) const {
         JPH::SpecifiedBroadPhaseLayerFilter(phase::Moving), LooseObjects());
     return hit.HadHit() ? hit.mHit.mBodyID2.GetIndexAndSequenceNumber() : kNoBody;
 }
+
+BodyId PhysicsWorld::addGun(Vec3 half, Pose pose, float mass) {
+    const BodyId id = addBox(half, pose, mass);
+    impl_->guns.insert(id);
+    return id;
+}
+
+PhysicsWorld::Strike PhysicsWorld::bullet(Vec3 from, Vec3 to, BodyId ignore) const {
+    Strike s;
+    const JPH::RRayCast ray(toJolt(from), toJolt(to - from));
+    JPH::RayCastResult hit;
+    const JPH::IgnoreSingleBodyFilter others{JPH::BodyID(ignore)};
+    if (!impl_->system.GetNarrowPhaseQuery().CastRay(ray, hit, {}, Solids(), others)) return s;
+    s.body = hit.mBodyID.GetIndexAndSequenceNumber();
+    s.share = hit.mFraction;
+    s.position = mix(from, to, hit.mFraction);
+    const JPH::Body* body = impl_->system.GetBodyLockInterfaceNoLock().TryGetBody(hit.mBodyID);
+    if (body) {
+        s.fixed = body->IsStatic();
+        s.normal = fromJolt(body->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, toJolt(s.position)));
+        if (dot(s.normal, to - from) > 0) s.normal = s.normal * -1.0f;
+    }
+    return s;
+}
+
+void PhysicsWorld::push(BodyId id, Vec3 at, Vec3 impulse) { impl_->bodies().AddImpulse(JPH::BodyID(id), toJolt(impulse), toJolt(at)); }
 
 float PhysicsWorld::raycast(Vec3 origin, Vec3 direction, float maxDistance, bool staticOnly) const {
     const JPH::RRayCast ray(toJolt(origin), toJolt(normalize(direction) * maxDistance));

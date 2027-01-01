@@ -39,6 +39,8 @@ public:
     BodyId addBox(Vec3 halfSize, Pose pose, float mass);
     BodyId addCylinder(float radius, float halfHeight, Pose pose, float mass);
     BodyId addSphere(float radius, Pose pose, float mass);
+    // Like addBox, but while someone holds it, it passes through everything: a gun must go where you aim it.
+    BodyId addGun(Vec3 halfSize, Pose pose, float mass);
     Pose pose(BodyId id) const;
     Vec3 velocity(BodyId id) const;
     void setVelocity(BodyId id, Vec3 linear, Vec3 angular);
@@ -95,6 +97,16 @@ public:
     BodyId nearestBody(Vec3 point, float radius) const;  // kNoBody if none
     // Distance to the first thing hit, or `maxDistance`. Looks at the fixed world only if asked.
     float raycast(Vec3 origin, Vec3 direction, float maxDistance, bool staticOnly = false) const;
+
+    // What a bullet going from one point to another meets first. Players are not included.
+    struct Strike {
+        BodyId body = kNoBody;  // kNoBody if nothing
+        bool fixed = false;     // part of the map
+        float share = 1;        // how far along the way
+        Vec3 position, normal;
+    };
+    Strike bullet(Vec3 from, Vec3 to, BodyId ignore = kNoBody) const;
+    void push(BodyId id, Vec3 at, Vec3 impulse);
 
     void createWalker(Vec3 feet);
     void followHead(Vec3 step, float dt);  // the player really moved this far, sideways

@@ -20,6 +20,9 @@ public:
     void downwash(Vec3 ground, float height, float load, Surface surface, float dt);
     void blades(Vec3 hub, Quat turn, Paint paint, const PhysicsWorld& physics);  // coming off
     void exhaust(Vec3 at, Vec3 velocity, float load, float dt);
+    void muzzle(Vec3 at, Vec3 along, float size);
+    void impact(Vec3 at, Vec3 normal, int what, float size);  // 0 wall, 1 metal, 2 ground, 3 water, 4 clothing
+    void casing(Vec3 at, Vec3 velocity, bool shell, const PhysicsWorld& physics);
     void engineSmoke(Vec3 at, Vec3 velocity, float health, float dt);
     void sparks(Vec3 at, Vec3 direction, int count);
     void shatter(Vec3 at, int pieces, const PhysicsWorld& physics);  // glass

@@ -24,6 +24,7 @@ void Online::start(Link* link, PhysicsWorld* physics, std::vector<BodyId> props)
         p.shown = physics->pose(body);
         p.car = isCar(ravenCityProps()[props_.size()].kind);
         if (p.car) { physics->setCrumple(body, true); p.sentShape = physics->metal(body).version(); }
+        if (const PropKind k = ravenCityProps()[props_.size()].kind; isGun(k)) p.state = GunState::full(gunOf(k)).packed();
         props_.push_back(p);
     }
 }
@@ -37,6 +38,7 @@ const PropNet* Online::newest(size_t index) const {
 
 void Online::take(Prop& p, Claim claim) {
     if (!p.ours || p.letGo) {
+        if (!history_.empty()) p.state = history_.back().props[size_t(&p - props_.data())].state;
         p.claimedAt = sequence_ + 1;
         const bool held = claim == Claim::Hold && !p.car;  // driving is not carrying
         if (!history_.empty() && &p == &props_[kJeep]) ourJeep_ = history_.back().jeep;  // carry on with it as it is
@@ -60,6 +62,24 @@ void Online::giveUp(Prop& p) {
     p.claim = Claim::None;
 }
 
+uint8_t Online::state(size_t i) const {
+    const PropNet* n = newest(i);
+    return props_[i].ours || !n ? props_[i].state : n->state;
+}
+
+bool Online::hasOther(size_t i) const {
+    const PropNet* n = newest(i);
+    return !props_[i].ours && n && n->owner != kNobody && n->owner != myId_;
+}
+
+bool Online::nudge(size_t i) {
+    if (!joined_ || isOurs(i)) return true;
+    const PropNet* n = newest(i);
+    if (!n || (n->owner != kNobody && n->owner != myId_)) return false;
+    take(props_[i], Claim::Touch);
+    return true;
+}
+
 bool Online::mayGrab(BodyId body) const {
     if (!joined_) return true;
     for (size_t i = 0; i < props_.size(); ++i) {
@@ -78,6 +98,9 @@ void Online::joinedServer(const Welcome& welcome, const Player& player) {
     history_.clear();
     times_.clear();
     early_.clear();
+    earlyShots_.clear();
+    shots_.clear();
+    hits_.clear();
     shapes_.clear();
     outbox_.clear();
     sequence_ = 0;
@@ -89,6 +112,7 @@ void Online::joinedServer(const Welcome& welcome, const Player& player) {
         giveUp(p);
         if (p.car && physics_->metal(p.body).isDented()) physics_->setMetal(p.body, {});  // the server will say which are bent
         for (int h = 0; h < 2; ++h) if (player.hand(h).held == p.body) take(p, Claim::Hold);
+        for (BodyId b : worn_) if (b == p.body) take(p, Claim::Hold);
     }
 }
 
@@ -173,6 +197,7 @@ void Online::begin(float dt, Player& player) {
         if (times_.empty() || difference < offset_) offset_ = difference;
         else offset_ += std::min((difference - offset_) * 0.01, 0.002);
         for (const WorldSound& sound : s.sounds) early_.push_back({time, sound});
+        for (const ShotNet& shot : s.shots) earlyShots_.push_back({time, shot});
         history_.push_back(std::move(s));
         times_.push_back(time);
         if (history_.size() > kHistory) { history_.pop_front(); times_.pop_front(); }
@@ -184,6 +209,10 @@ void Online::begin(float dt, Player& player) {
     while (!early_.empty() && early_.front().first <= shown) {
         due_.push_back(early_.front().second);
         early_.pop_front();
+    }
+    while (!earlyShots_.empty() && earlyShots_.front().first <= shown) {
+        seen_.push_back(earlyShots_.front().second);
+        earlyShots_.pop_front();
     }
     while (!shapes_.empty() && shapes_.front().first <= clock_) {
         const CarShape s = std::move(shapes_.front().second);
@@ -259,6 +288,7 @@ HeliNet Online::heli() const {
 AvatarInput Online::bodyOf(const Remote& o) {
     AvatarInput in;
     in.head = o.state.head;
+    if (!o.state.health && !o.state.seat) in.head.position.y = o.state.feet.y + 0.28f;  // knocked out: lying down
     for (int h = 0; h < 2; ++h) {
         in.hands[h] = o.state.hands[h].pose;
         in.handTracked[h] = o.state.hands[h].tracked;
@@ -345,7 +375,7 @@ void Online::finish(float dt, const Player& player) {
 
     // What did we take hold of, let go of, or bump into this frame?
     for (Prop& p : props_) {
-        const bool held = &p == &props_[kJeep] ? Seat(player.seat()) == Seat::Driver : &p == &props_[kHeli] ? Seat(player.seat()) == Seat::Pilot : player.hand(0).held == p.body || player.hand(1).held == p.body;
+        const bool held = &p == &props_[kJeep] ? Seat(player.seat()) == Seat::Driver : &p == &props_[kHeli] ? Seat(player.seat()) == Seat::Pilot : player.hand(0).held == p.body || player.hand(1).held == p.body || std::find(worn_.begin(), worn_.end(), p.body) != worn_.end();
         if (held) { if (!p.ours || p.letGo || p.claim != Claim::Hold) take(p, Claim::Hold); }
         else if (p.ours && p.claim == Claim::Hold) p.claim = Claim::Touch;  // thrown or dropped
     }
@@ -408,6 +438,7 @@ void Online::finish(float dt, const Player& player) {
         PropNet n;
         n.id = uint8_t(i);
         n.pose = physics_->pose(p.body);
+        n.state = p.state;
         if (p.claim == Claim::Touch && !p.letGo && ((physics_->asleep(p.body) && !(p.car && inTheWay(i))) || propIsLost(n.pose.position))) {
             p.letGo = true;  // at rest: hand it back
             p.claimedAt = s.sequence;
@@ -421,6 +452,8 @@ void Online::finish(float dt, const Player& player) {
         p.shown = n.pose;
     }
     s.sounds = std::exchange(outbox_, {});
+    s.shots = std::exchange(shots_, {});
+    s.hits = std::exchange(hits_, {});
     link_->send(encode(s));
 }
 

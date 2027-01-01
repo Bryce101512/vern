@@ -584,6 +584,127 @@ static void parkedCars() {
         EXPECT(off < 0.12f && up > 0.99f && !s.game.physics().metal(s.game.propBody(i)).isDented());
     }
 }
+struct Shooter : Sim {
+    PhysicsWorld& physics() { return const_cast<PhysicsWorld&>(game.physics()); }
+    size_t prop = 0;
+    int hand = 1;
+    const Gun& gun() const { for (const Gun& g : game.guns()) if (g.prop == prop) return g; return game.guns()[0]; }
+    const GunSpec& spec() const { return gunSpec(gun().kind); }
+    GunState state() { return GunState::of(game.online().state(prop)); }
+    Vec3 onGun(Vec3 v) const { return (game.propPose(prop) * Pose{v, {}}).position; }
+    Vec3 tracking(Vec3 world) const { return (inverse(game.player().rig()) * Pose{world, {}}).position; }
+    void take(size_t which) {
+        prop = which;
+        const Vec3 lies = onGun(spec().grip);
+        physics().setWalkerFeet({lies.x + 0.75f, 0, lies.z});
+        run(0.2f);
+        moveHand(1, lies, 0.3f);
+        in.hands[1].grip = 1; run(0.1f);
+    }
+    void stand(Vec3 feet) { physics().setWalkerFeet(feet); run(0.3f); }
+    // Points the gun from eye height at something, and lets it settle.
+    void aim(Vec3 at, float seconds = 0.3f) {
+        const Vec3 hold = head() + Vec3{0.05f, -0.10f, -0.35f};
+        for (int i = 0, n = int(seconds / kDt); i < n; ++i) {
+            const Vec3 to = normalize(at - onGun(spec().muzzle) + Vec3{0, 0, 0});
+            const Quat turn = yawRotation(std::atan2(-to.x, -to.z)) * Quat{std::sin(std::asin(to.y) * 0.5f), 0, 0, std::cos(std::asin(to.y) * 0.5f)};
+            in.hands[hand].pose = inverse(game.player().rig()) * Pose{hold, turn * conjugate(handToGun())};
+            game.update(in, kDt);
+        }
+    }
+    void pull(float seconds) { in.hands[hand].trigger = 1; run(seconds); in.hands[hand].trigger = 0; run(0.05f); }
+    void other(Vec3 world, float seconds = 0.25f) { moveHand(1 - hand, world, seconds); }
+    Vec3 pouch() const { const Vec3 h = head(); return {h.x - 0.13f, h.y - 0.66f, h.z - 0.05f}; }
+};
+static size_t gunNumber(GunKind kind) { for (size_t i = 0; i < ravenCityProps().size(); ++i) if (isGun(ravenCityProps()[i].kind) && gunOf(ravenCityProps()[i].kind) == kind) return i; return 0; }
+// Pick up a rifle, hit a steel plate, empty it, change the magazine and work the bolt.
+static void rifle() {
+    Shooter s;
+    s.take(gunNumber(GunKind::Rifle));
+    EXPECT(s.gun().hand == 1 && s.game.player().hand(1).held == s.game.propBody(s.prop) && s.state().rounds == 30 && s.state().chambered);
+    EXPECT(length(s.onGun(s.spec().grip) - s.game.player().hand(1).pose.position) < 0.01f);
+    s.stand({3.2f, 0, 3});  // the board is in the way from the middle of the road
+    const Vec3 plate = kTargets[2] + Vec3{0, kPlateHeight, 0};
+    s.aim(plate);
+    s.pull(0.02f); s.run(0.25f);
+    EXPECT(s.state().rounds == 29 && s.game.targets()[2].lean > 0.5f);  // one round, straight into it 23 m away
+    s.run(4);
+    EXPECT(s.game.targets()[2].lean < 0.05f);
+    // Held down, it climbs; a second hand on the fore-end holds it better.
+    float climb[2];
+    for (const bool both : {false, true}) {
+        s.aim({0, 1.5f, -60});
+        if (both) { s.other(s.onGun(s.spec().fore)); s.in.hands[0].grip = 1; s.run(0.1f); EXPECT(s.gun().support == 0); }
+        s.in.hands[1].trigger = 1;
+        climb[both] = 0;
+        for (int i = 0; i < 36; ++i) { s.run(kDt); climb[both] = std::max(climb[both], s.gun().climb); }
+        s.in.hands[1].trigger = 0; s.run(0.3f);
+    }
+    std::printf("  muzzle climb: %.1f degrees with one hand, %.1f with two; %zu bullet holes\n", climb[0] * 57.3f, climb[1] * 57.3f, s.game.holes());
+    EXPECT(climb[0] > 0.05f && climb[1] < 0.55f * climb[0] && s.game.holes() > 3);
+    s.pull(4);
+    EXPECT(s.state().rounds == 0 && !s.state().chambered && s.gun().bolt > 0.95f);
+    const size_t flying = s.game.bullets().size();
+    s.pull(0.2f);
+    EXPECT(s.game.bullets().size() <= flying);  // only a click
+    s.in.hands[0].grip = 0;
+    s.in.reload = true; s.run(0.1f); s.in.reload = false; s.run(0.1f);
+    EXPECT(!s.state().magazine);
+    s.other(s.pouch()); s.in.hands[0].grip = 1; s.run(0.1f);
+    s.in.hands[0].pose.rotation = {0.70710678f, 0, 0, 0.70710678f};  // thumb up
+    for (int i = 0; i < 30; ++i) { s.other(s.onGun(s.spec().well) - Vec3{0, 0.05f, 0}, 0.02f); if (s.state().magazine) break; }
+    EXPECT(s.state().magazine && s.state().rounds == 30 && !s.state().chambered);
+    s.in.hands[0].grip = 0; s.run(0.1f);
+    s.other(s.onGun(s.spec().bolt)); s.in.hands[0].grip = 1; s.run(0.1f);
+    EXPECT(s.gun().boltHand == 0);
+    s.slideHand(0, {0, 0, 0.09f}, 0.2f); s.in.hands[0].grip = 0; s.run(0.2f);
+    EXPECT(s.state().chambered && s.state().rounds == 29 && s.gun().bolt < 0.1f);
+    s.pull(0.02f);
+    EXPECT(s.state().rounds == 28);
+    // Let go against your chest: it goes on your back, and comes along.
+    s.moveHand(1, s.head() + Vec3{0.1f, -0.35f, -0.2f}, 0.3f);
+    s.in.hands[1].grip = 0; s.run(0.5f);
+    EXPECT(s.gun().hand < 0 && length(s.game.propPose(s.prop).position - s.head()) < 0.75f);
+    s.in.moveY = 1; s.run(1.5f); s.in.moveY = 0; s.run(0.2f);
+    EXPECT(length(s.game.propPose(s.prop).position - s.head()) < 0.75f);
+    // And over the shoulder back into the hand. At arm's length it drops.
+    s.moveHand(1, s.onGun(s.spec().grip), 0.3f); s.in.hands[1].grip = 1; s.run(0.1f);
+    EXPECT(s.gun().hand == 1 && s.state().rounds == 28);
+    s.moveHand(1, s.head() + Vec3{0.3f, -0.3f, -0.75f}, 0.3f); s.in.hands[1].grip = 0; s.run(1.5f);
+    EXPECT(s.game.propPose(s.prop).position.y < 0.3f);
+}
+static void shotgun() {
+    Shooter s;
+    s.take(gunNumber(GunKind::Shotgun));
+    s.stand({0, 0, 3});
+    s.aim({0, 0.9f, -20});
+    s.other(s.onGun(s.spec().fore)); s.in.hands[0].grip = 1; s.run(0.1f);
+    s.pull(0.02f);
+    EXPECT(s.state().rounds == 6 && !s.state().chambered && s.game.holes() > 3);
+    s.pull(0.1f);
+    EXPECT(s.state().rounds == 6);  // not until it is pumped
+    s.slideHand(0, {0, 0, 0.09f}, 0.12f); s.slideHand(0, {0, 0, -0.09f}, 0.12f); s.run(0.05f);
+    EXPECT(s.state().chambered && s.state().rounds == 5);
+    s.in.hands[0].grip = 0; s.run(0.05f);
+    s.other(s.pouch()); s.in.hands[0].grip = 1; s.run(0.1f);
+    s.in.hands[0].pose.rotation = {0.70710678f, 0, 0, 0.70710678f};
+    for (int i = 0; i < 30 && s.state().rounds == 5; ++i) s.other(s.onGun(s.spec().well) - Vec3{0, 0.05f, 0}, 0.02f);
+    EXPECT(s.state().rounds == 6);
+}
+// A pistol knocks the cans off the table and goes in its holster.
+static void pistol() {
+    Shooter s;
+    s.take(gunNumber(GunKind::Pistol));
+    s.stand({-1.6f, 0, 1.5f});
+    constexpr size_t kCan = 2;
+    const Vec3 stood = s.game.propPose(kCan).position;
+    s.aim(stood); s.pull(0.02f); s.run(1.5f);
+    std::printf("  can flew %.1f m\n", length(s.game.propPose(kCan).position - stood));
+    EXPECT(length(s.game.propPose(kCan).position - stood) > 0.5f && s.state().rounds == 14);
+    s.moveHand(1, s.head() + Vec3{0.25f, -0.70f, 0}, 0.3f); s.in.hands[1].grip = 0; s.run(0.4f);
+    const Vec3 hip = s.game.propPose(s.prop).position - s.head();
+    EXPECT(hip.y < -0.5f && hip.x > 0.05f && s.game.physics().velocity(s.game.propBody(s.prop)).y > -0.1f);
+}
 struct Flyer : Sim {
     BodyId heli() const { return game.propBody(kHeli); }
     Pose craft() const { return game.physics().pose(heli()); }
@@ -673,6 +794,17 @@ static void flyByHand() {
     EXPECT(rotate(s.craft().rotation, {1, 0, 0}).y < -0.10f);
     // Hands that drift off the grips must not matter: they stay drawn on them.
     EXPECT(length(s.game.player().hand(1).shown.position - s.inCraft(Helicopter::stickPose(s.game.heliLook().right, s.game.heliLook().forward).position)) < 0.12f);
+}
+static void noseGuns() {
+    Flyer s;
+    s.getIn(Seat::Pilot);
+    s.run(8);
+    s.physics().teleport(s.heli(), {{0, 6, 40}, {}});
+    s.physics().setVelocity(s.heli(), {}, {});
+    s.in.hands[1].trigger = 1; s.run(0.5f);
+    const size_t flying = s.game.bullets().size();
+    s.run(0.3f); s.in.hands[1].trigger = 0;
+    EXPECT(flying >= 1 && s.game.holes() > 0 && s.game.online().wear(true) == 0);  // and never into itself
 }
 // Right round both ways, and it is up to you to stop.
 static void stunts() {
@@ -804,6 +936,7 @@ int main() {
         {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"room keypad", keypad}, {"getting in and out of the jeep", getInAndOut},
         {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"crashing and mending", crashing}, {"kerbs do not dent", kerbsDoNotDent},
         {"leaning on things", leaning}, {"car into car", carIntoCar}, {"parked cars", parkedCars},
+        {"rifle", rifle}, {"shotgun", shotgun}, {"pistol", pistol}, {"helicopter guns", noseGuns},
         {"fly the easy way", flyEasily}, {"fly by hand", flyByHand}, {"loops and rolls", stunts}, {"caught in the downwash", downwash}, {"helicopter crash", heliCrash}, {"landing without an engine", deadEngine},
         {"into a building and up to its roof", insideBuilding}, {"draw list", tooMuch}};
     for (const auto& t : tests) {

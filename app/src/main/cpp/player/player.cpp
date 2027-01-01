@@ -26,7 +26,9 @@ float deadzone(float v) {
 }  // namespace
 
 void Player::spawn(Vec3 feet, float yaw, PhysicsWorld& physics, const std::vector<Solid>& solids) {
+    auto guns = std::move(isGun);
     *this = Player{};
+    isGun = std::move(guns);
     solids_ = solids;
     feet_ = feet;
     shownFeetY_ = feet.y;
@@ -265,6 +267,7 @@ void Player::updateGrips(float dt, PhysicsWorld& physics, const MayGrab& mayGrab
         if (h.held != kNoBody || h.climbing || h.busy || (!pressed && !g.reaching)) continue;
 
         const BodyId body = physics.nearestBody(h.pose.position, kGrabRadius);
+        if (body != kNoBody && isGun && isGun(body) && hands_[1 - i].held == body) continue;  // steadying it, see Game::useGuns
         if (body != kNoBody && mayGrab && !mayGrab(body)) {
             g.reaching = true;
             continue;
@@ -325,7 +328,7 @@ void Player::letGo(int i, PhysicsWorld& physics, bool thrown) {
 void Player::carry(float dt, PhysicsWorld& physics) {
     for (int i = 0; i < 2; ++i) {
         const BodyId body = hands_[i].held;
-        if (body == kNoBody) continue;
+        if (body == kNoBody || (isGun && isGun(body))) continue;
         if (length(hands_[i].pose.position - (physics.pose(body) * inverse(grips_[i].objectInHand)).position) > 0.6f) {
             letGo(i, physics, false);  // it is stuck behind something
             continue;

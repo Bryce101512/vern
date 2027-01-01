@@ -18,7 +18,13 @@ void Game::start(const SceneMesh& scene, Link* link, unsigned spawn) {
         bodies.push_back(props_.back().body);
         if (isCar(spec.kind)) { cars_.emplace_back(); cars_.back().prop = props_.size() - 1; }
         if (spec.kind == PropKind::Helicopter) heliCar_ = cars_.size() - 1;
+        if (isGun(spec.kind)) { guns_.emplace_back(); guns_.back().prop = props_.size() - 1; guns_.back().kind = gunOf(spec.kind); }
     }
+    player_.isGun = [this](BodyId body) {
+        for (const Gun& g : guns_) if (props_[g.prop].body == body) return true;
+        return false;
+    };
+    for (const Vec3& at : kTargets) { targets_.push_back({at}); targetSun_.push_back(sunAt(at + Vec3{0, kPlateHeight, 0})); }
     link_ = link;
     online_.start(link, &physics_, bodies);
     sound_.start(mixer_, &physics_, scene.trees);
@@ -38,6 +44,7 @@ static WorldSoundKind knockOf(PropKind kind) {
         case PropKind::Ball: return WorldSoundKind::HitBall;
         case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: return WorldSoundKind::Crash;
         case PropKind::Wrench: return WorldSoundKind::HitCan;
+        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: return WorldSoundKind::HitAmmoBox;
     }
     return WorldSoundKind::HitCrate;
 }
@@ -54,13 +61,13 @@ void Game::playSounds(const PlayerInput& input, float dt) {
     const auto ours = [&](const WorldSound& s) { show(s); online_.send(s); };
     for (const WorldSound& s : player_.sounds()) ours(s);
 
-    float loudest[32] = {};  // a tumbling crate knocks several corners at once: one sound
-    Vec3 where[32];
+    float loudest[kMostProps] = {};  // a tumbling crate knocks several corners at once: one sound
+    Vec3 where[kMostProps];
     const std::vector<PhysicsWorld::Impact> hits = physics_.takeImpacts();
     for (const PhysicsWorld::Impact& hit : hits)
-        for (size_t i = 0; i < props_.size() && i < 32; ++i)
+        for (size_t i = 0; i < props_.size() && i < kMostProps; ++i)
             if (props_[i].body == hit.body && online_.isOurs(i) && hit.speed > loudest[i]) { loudest[i] = hit.speed; where[i] = hit.position; }
-    for (size_t i = 0; i < props_.size() && i < 32; ++i) {
+    for (size_t i = 0; i < props_.size() && i < kMostProps; ++i) {
         props_[i].quiet -= dt;
         if (loudest[i] <= 0 || props_[i].quiet > 0) continue;
         props_[i].quiet = 0.07f;
@@ -102,10 +109,11 @@ float Game::ambientAt(Vec3 point) const {  // dimmer under a roof
     return above >= 9.0f ? 1.0f : mixf(0.55f, 0.9f, clampf((above - 2) / 7, 0, 1));
 }
 
-void Game::update(const PlayerInput& input, float dt) {
+void Game::update(const PlayerInput& wanted, float dt) {
     frameTime_ = mixf(frameTime_, dt, 0.02f);
     online_.begin(dt, player_);
     keyBuzz_[0] = keyBuzz_[1] = 0;
+    const PlayerInput input = feelHealth(wanted, dt);
     if (online_.takeSeatLost() && player_.seat()) getOut(input);
     player_.ride(carSoon(dt), input);
     player_.update(input, dt, physics_, [this](BodyId body) { return online_.mayGrab(body); });
@@ -114,6 +122,8 @@ void Game::update(const PlayerInput& input, float dt) {
     useHeli(input, dt);
     physics_.step(dt);
     rideVehicle(input);
+    useGuns(input, dt);
+    useNoseGuns(dt);
     online_.finish(dt, player_);
 
     // Alone, we look after things that escape the map. Online, the server does.
@@ -154,6 +164,7 @@ void Game::update(const PlayerInput& input, float dt) {
                     : mic == MicState::Quiet ? Paint{0.10f, 0.25f, 0.55f, Material::Glow}
                                              : Paint{0.9f, 0.06f, 0.03f, Material::Glow};
     avatar_.update(body, dt);
+    flyBullets(dt);
 
     playSounds(input, dt);
     useKeypad(dt);
@@ -182,6 +193,7 @@ void Game::update(const PlayerInput& input, float dt) {
     drawHeli(dt);
     drawOthers(dt);
     drawBoard();
+    drawGuns();
     effects_.update(dt);
     effects_.draw(draw_, player_.head().position);
 
@@ -280,7 +292,7 @@ void Game::drawBoard() {
     line(std::to_string(int(1.0f / std::max(frameTime_, 0.001f) + 0.5f)) + " FPS - PICTURE " + std::to_string(int(detail_ * 100 + 0.5f)) + (worstCrumple_ > 0 ? " - CRASH " + std::to_string(int(worstCrumple_ * 10 + 0.5f) / 10) + "." + std::to_string(int(worstCrumple_ * 10 + 0.5f) % 10) + " MS" : ""), 0.375f, 0.028f, dim);
     line("ROOM " + roomText(link_ ? link_->room() : 0), 0.28f, 0.105f, white);
     line("FRIENDS TYPE THIS CODE ON THE KEYPAD", 0.155f, 0.036f, dim);
-    line("HELICOPTER - DOWN THE STREET BEHIND YOU", -0.318f, 0.030f, amber);
+    line(online_.score() ? "KNOCKOUTS " + std::to_string(online_.score()) : "GUNS ON YOUR LEFT - HELICOPTER DOWN THE STREET BEHIND YOU", -0.318f, online_.score() ? 0.040f : 0.026f, amber);
     if (voice_) {
         switch (voice_->mic()) {
             case MicState::Unavailable: line("MIC NOT ALLOWED", -0.365f, 0.045f, dim); break;
@@ -317,6 +329,7 @@ static Paint paintOf(PropKind kind) {
         case PropKind::Ball: return {0.55f, 0.42f, 0.06f};
         case PropKind::Jeep: case PropKind::Sedan: case PropKind::Helicopter: break;  // see jeep.cpp
         case PropKind::Wrench: return {0.42f, 0.43f, 0.45f, Material::Metal};
+        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: break;  // see gun_spec.cpp
     }
     return {};
 }
@@ -364,8 +377,16 @@ void Game::drawProp(size_t index) {
             for (float end : {-1.0f, 1.0f})
                 for (float side : {-1.0f, 1.0f}) draw_.add(Shape::RoundedBox, at({end * 0.112f, 0, side * 0.017f}), {0.024f, 0.011f, 0.010f}, paint);
             break;
+        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: {
+            if (length(pose.position - player_.head().position) > 90) return;
+            const Gun* gun = nullptr;
+            for (const Gun& g : guns_) if (g.prop == index) gun = &g;
+            drawGun(draw_, gunOf(p.kind), pose, GunState::of(online_.state(index)), gun ? gun->bolt : 0);
+            if (gun && gun->hand >= 0) return;
+            break;
+        }
     }
-    const float radius = std::max({half.x, half.z, half.y * 0.7f});
+    const float radius = isGun(p.kind) ? half.z * 0.5f : std::max({half.x, half.z, half.y * 0.7f});
     const float below = physics_.raycast(pose.position, {0, -1, 0}, 2.5f, true);
     const float lift = below - std::min(half.y, radius);
     const Vec3 x = flat(rotate(pose.rotation, {1, 0, 0}));

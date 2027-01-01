@@ -20,7 +20,9 @@ add_library(vern_logic STATIC
     ${SRC}/net/net_client.cpp ${SRC}/net/plain_stream.cpp ${SRC}/net/protocol.cpp ${SRC}/net/server_world.cpp ${SRC}/net/websocket.cpp
     ${SRC}/render/text.cpp ${SRC}/render/visible.cpp ${SRC}/physics/car_model.cpp
     ${SRC}/physics/helicopter.cpp
-    ${SRC}/game/seats.cpp ${SRC}/physics/physics_world.cpp ${SRC}/physics/soft_body.cpp ${SRC}/player/avatar.cpp ${SRC}/player/player.cpp
+    ${SRC}/game/seats.cpp
+    ${SRC}/game/gun_spec.cpp
+    ${SRC}/game/game_guns.cpp ${SRC}/physics/physics_world.cpp ${SRC}/physics/soft_body.cpp ${SRC}/player/avatar.cpp ${SRC}/player/player.cpp
     ${SRC}/world/scene.cpp ${SRC}/world/builder.cpp ${SRC}/world/buildings.cpp ${SRC}/world/city.cpp ${SRC}/world/terrain.cpp)
 if(NOT MSVC)
     target_compile_options(vern_logic PRIVATE -fno-rtti)  # as Jolt itself is built

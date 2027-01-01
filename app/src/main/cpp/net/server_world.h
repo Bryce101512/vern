@@ -4,6 +4,7 @@
 
 #include <vector>
 
+#include "../game/props.h"
 #include "../physics/helicopter.h"
 #include "../physics/physics_world.h"
 #include "protocol.h"
@@ -39,6 +40,12 @@ private:
         PlayerNet state;
         BodyId outline = kNoBody;
         std::vector<WorldSound> toHear;
+        float health = 100;
+        double hurtAt = -100, downAt = -1, homeUntil = -1;
+        int score = 0;
+        uint8_t hurtBy = kNobody;
+        std::vector<ShotNet> toWatch;
+        float shotsLeft[4] = {2, 2, 2, 2}, pelletsLeft[4] = {};  // nobody fires faster than the gun can
         std::vector<uint8_t> toSee;  // cars whose new shape it has not been sent
     };
     struct Prop {
@@ -49,6 +56,9 @@ private:
         double heardAt = 0, changedAt = 0;
         PropNet heard;  // what its owner last said
         bool car = false;
+        PropKind kind = PropKind::Crate;
+        uint8_t state = 0;    // guns: what is loaded
+        float lonely = 0;     // seconds lying about with nobody near
         uint8_t lastOwner = kNobody;
         double releasedAt = -10;
         bool mended = false;  // being worked on with a wrench
@@ -69,6 +79,10 @@ private:
     VehicleNet jeep_;  // as last reported by its driver
     HeliNet heli_;
     HeliFlight autopilot_;  // lands it if the pilot is cut off in the air
+    float wear_[2] = {};    // bullet damage to the jeep and the helicopter, 1 is ruined
+    void shoot(int id, const ClientState& in, double now);
+    bool canSee(Vec3 from, const PlayerNet& who) const;
+    Pose seatSpace(const PlayerNet& p) const;
     float wreckAlone_ = 0;  // seconds the helicopter has lain broken with nobody near
 };
 

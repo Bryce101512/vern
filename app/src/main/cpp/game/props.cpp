@@ -8,6 +8,7 @@ const std::vector<PropSpec>& ravenCityProps() {
     static const std::vector<PropSpec> props = [] {
         const float top = kTableHi.y;
         const auto at = [](PropKind k, Vec3 p, float yaw) { return PropSpec{k, {p, yawRotation(yaw)}}; };
+        const auto lying = [](PropKind k, Vec3 p) { return PropSpec{k, {p, yawRotation(1.5708f) * Quat{0, 0, 0.70710678f, 0.70710678f}}}; };
         return std::vector<PropSpec>{
             at(PropKind::AmmoBox, {-2.08f, top + 0.10f, -2.25f}, 0.15f),
             at(PropKind::Can, {-1.72f, top + 0.062f, -2.12f}, 0),
@@ -39,6 +40,20 @@ const std::vector<PropSpec>& ravenCityProps() {
             at(PropKind::Sedan, {-3.35f, 0.01f, -84.0f}, 3.1416f),
             at(PropKind::Sedan, {3.35f, 0.01f, -150.0f}, 0),
             at(PropKind::Helicopter, kHelipad + Vec3{0, 0.03f, 0}, 0),
+            // On the gun table to the left of the start, lying on their sides, grips toward you.
+            lying(PropKind::Rifle, {-4.0f, 0.93f, 1.40f}),
+            lying(PropKind::Rifle, {-4.0f, 0.93f, 1.72f}),
+            lying(PropKind::Rifle, {-4.0f, 0.93f, 2.04f}),
+            lying(PropKind::Shotgun, {-4.0f, 0.93f, 2.36f}),
+            lying(PropKind::Shotgun, {-4.0f, 0.93f, 2.66f}),
+            lying(PropKind::Pistol, {-3.85f, 0.925f, 2.98f}),
+            lying(PropKind::Pistol, {-3.85f, 0.925f, 3.24f}),
+            lying(PropKind::Pistol, {-3.85f, 0.925f, 3.50f}),
+            // And at the base, in the motor pool.
+            lying(PropKind::Rifle, {236.4f, 0.93f, -1.00f}),
+            lying(PropKind::Rifle, {236.4f, 0.93f, -0.65f}),
+            lying(PropKind::Shotgun, {236.4f, 0.93f, -0.30f}),
+            lying(PropKind::Pistol, {236.5f, 0.925f, 0.05f}),
         };
     }();
     return props;
@@ -55,6 +70,7 @@ Vec3 propHalfSize(PropKind kind) {
         case PropKind::Wrench: return {0.135f, 0.014f, 0.026f};
         case PropKind::Sedan: return {0.85f, 0.70f, 2.15f};
         case PropKind::Helicopter: return {0.95f, 1.2f, 4.0f};
+        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: return gunSpec(gunOf(kind)).half;
     }
     return {0.1f, 0.1f, 0.1f};
 }
@@ -71,6 +87,7 @@ BodyId addPropBody(PhysicsWorld& physics, const PropSpec& spec) {
         case PropKind::Wrench: return physics.addBox(half, spec.home, 0.8f);
         case PropKind::Sedan: return physics.addSedan(spec.home);
         case PropKind::Helicopter: return physics.addHelicopter(spec.home);
+        case PropKind::Pistol: case PropKind::Rifle: case PropKind::Shotgun: return physics.addGun(half, spec.home, gunSpec(gunOf(spec.kind)).mass);
     }
     return kNoBody;
 }

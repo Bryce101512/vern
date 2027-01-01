@@ -25,6 +25,10 @@ Recipe recipeFor(WorldSoundKind kind) {
         case WorldSoundKind::HitBall: return {Sound::HitBall, 1.2f, 0.06f};
         case WorldSoundKind::Crash: return {Sound::Crash, 2.6f, 0.08f};
         case WorldSoundKind::Repair: return {Sound::Repair, 0.9f, 0.09f};
+        case WorldSoundKind::MagazineOut: return {Sound::MagazineOut, 0.9f, 0.05f};
+        case WorldSoundKind::MagazineIn: return {Sound::MagazineIn, 0.9f, 0.05f};
+        case WorldSoundKind::Rack: return {Sound::Rack, 1.0f, 0.04f};
+        case WorldSoundKind::DryFire: return {Sound::DryFire, 0.8f, 0.03f};
         case WorldSoundKind::Glass: return {Sound::Glass, 1.6f, 0.10f};
         case WorldSoundKind::Door: return {Sound::Door, 0.9f, 0.05f};
     }
@@ -118,6 +122,16 @@ void Soundscape::worldSound(const WorldSound& s) {
     o.pitch = (1.0f + (random() * 2 - 1) * r.pitchSpread) * mixf(0.94f, 1.05f, s.strength);
     o.blocked = blocked(s.position);
     mixer_->play(r.sound, o);
+}
+
+void Soundscape::play(Sound sound, Vec3 at, float gain, float pitchSpread, float audible) {
+    if (!mixer_ || length(at - head_.position) > audible) return;
+    PlayOptions o;
+    o.position = at;
+    o.gain = gain;
+    o.pitch = 1.0f + (random() * 2 - 1) * pitchSpread;
+    o.blocked = blocked(at);
+    mixer_->play(sound, o);
 }
 
 void Soundscape::notice(Sound sound) {

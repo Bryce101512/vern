@@ -15,6 +15,8 @@ enum class Sound : uint8_t {
     Grab, LadderGrab, LedgeGrab, Throw,
     HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall,
     Bird, Join, Leave, MicOn, MicOff, Key, Crash, Door, Repair, Glass,
+    ShotPistol, ShotRifle, ShotShotgun, ShotHeavy, MagazineOut, MagazineIn, Rack, DryFire, Casing,
+    HitWall, HitMetal, HitDirt, Ping, Whiz, Confirm, Hurt, Down,
     Count
 };
 

@@ -141,13 +141,24 @@ headset from what it knows has happened, and drawn as cards in one GPU call.
   sender's time, and the server moves the car on by however late each one is; otherwise
   uneven delivery would shake a passenger's view. Seats are first come, first served.
 
+## How shooting works
+
+- **Guns** (`game/gun_spec.cpp`) are a table of numbers and a few shapes. `game/game_guns.cpp` does the handling: a held gun is
+  placed exactly in the hand every frame, so it never lags, and passes through things while held.
+- **Bullets** fly at real speeds and drop. Each frame tests the stretch flown against the map, cars, loose things, the
+  steel plates and other players' heads, trunks and legs.
+- **Online:** a shot is one 21-byte message with a seed, from which everyone works out the same pellets, tracers and
+  holes. The shooter's headset says what it hit, where it saw it. The server checks that the shooter has that gun, that
+  it cannot fire that fast, and that there is no wall between, and only then takes health away.
+- **Health** is kept by the server. Hurt and knocked-out views are a tint in the shaders (`withMood` in `frame.glsl`).
+
 ## How the helicopter works
 
 - **Flight** (`physics/helicopter.cpp`) is plain arithmetic on speeds: lift along the mast, drag in three directions,
   a cushion near the ground, extra lift once moving, a rotor that needs the engine or rushing air to keep turning.
-  The stick sets how far it leans, as with a modern stability system. Measurements are in `physics/heli_spec.h`.
-- **Controls** (`game/helicopter.cpp`): a hand on the stick or lever has full say; whatever nobody holds is steered
-  toward standing still at the same height. `game/game_heli.cpp` ties it together and feels with rays for
+  The stick sets how fast it rolls and pitches; in training mode, how far it leans. Measurements are in `physics/heli_spec.h`.
+- **Controls** (`game/helicopter.cpp`): a hand on the stick or lever has full say; in training
+  mode, whatever nobody holds is steered toward standing still at the same height. `game/game_heli.cpp` ties it together and feels with rays for
   walls in the way of the blades.
 - **Body:** the same cage and sheet metal as the cars, with a braced boom and skids that bend in a hard landing.
 - **Online:** seats 5 to 8 (`game/seats.h`) belong to it, and it is shared exactly like the jeep. The server flies it down if

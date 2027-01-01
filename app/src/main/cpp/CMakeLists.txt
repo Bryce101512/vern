@@ -68,6 +68,8 @@ add_library(vern SHARED
     physics/car_model.cpp
     physics/helicopter.cpp
     game/seats.cpp
+    game/gun_spec.cpp
+    game/game_guns.cpp
     physics/physics_world.cpp
     physics/soft_body.cpp
     platform/main_android.cpp

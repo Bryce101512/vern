@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <utility>
 
 namespace vern {
 namespace {
@@ -132,6 +133,30 @@ Wave tones(std::initializer_list<float> notes, float spacing) {
     return w;
 }
 
+// A shot: the crack of the muzzle, a punch in the chest, and the air settling.
+Wave gunshot(Noise& n, float seconds, float punchHz, float punch, float crackHz, float crack, float tail, float tailHz) {
+    Wave w = silence(seconds);
+    hiss(w, n, 0.0f, 0.0002f, 0.0045f, crackHz, 0.5f, crack * 2.2f);
+    hiss(w, n, 0.0005f, 0.0008f, 0.022f, crackHz * 0.45f, 0.6f, crack * 1.5f);
+    ring(w, 0.0004f, punchHz * n.range(0.96f, 1.04f), 0.035f, punch * 1.6f, 1.8f);
+    ring(w, 0.0004f, punchHz * 0.55f, 0.060f, punch, 1.0f);
+    hiss(w, n, 0.002f, 0.004f, tail, tailHz, 0.5f, 0.50f, true);
+    hiss(w, n, 0.030f, 0.030f, tail * 2.2f, tailHz * 0.45f, 0.5f, 0.28f, true);
+    for (float& v : w) v = std::tanh(v * 1.7f);
+    return w;
+}
+
+// Two or three hard clicks: a catch, a spring, metal seating.
+Wave clicks(Noise& n, float seconds, std::initializer_list<std::pair<float, float>> hits) {
+    Wave w = silence(seconds);
+    for (const auto& [at, hz] : hits) {
+        ring(w, at, hz * n.range(0.97f, 1.03f), 0.012f, 0.9f);
+        ring(w, at, hz * 2.37f, 0.007f, 0.5f);
+        hiss(w, n, at, 0.0004f, 0.007f, hz * 1.9f, 0.9f, 1.1f);
+    }
+    return w;
+}
+
 }  // namespace
 
 SoundBank::SoundBank() {
@@ -209,6 +234,43 @@ SoundBank::SoundBank() {
         add(Sound::Glass, w, 0.50f);
     }
     for (int i = 0; i < 6; ++i) add(Sound::StepWater, step(n, 60, 0.35f, 620, 1.7f, 70, 5200), 0.46f);
+    for (int i = 0; i < 4; ++i) {
+        add(Sound::ShotPistol, gunshot(n, 0.75f, 190, 0.9f, 3600, 1.0f, 0.070f, 1500), 0.90f);
+        add(Sound::ShotRifle, gunshot(n, 0.95f, 150, 1.0f, 4300, 1.3f, 0.100f, 1300), 0.94f);
+        add(Sound::ShotShotgun, gunshot(n, 1.15f, 92, 1.5f, 2500, 1.0f, 0.140f, 900), 0.94f);
+        add(Sound::ShotHeavy, gunshot(n, 1.0f, 105, 1.4f, 2900, 1.1f, 0.110f, 1000), 0.94f);
+        add(Sound::Casing, struck(n, 0.35f, {4200, 6900, 9300}, 0.030f, 8000, 0.3f, 0.002f), 0.20f);
+        Wave w = struck(n, 0.35f, {310, 620}, 0.012f, 2600, 2.0f, 0.016f);
+        grit(w, n, 0.01f, 0.20f, 26, 3800, 0.6f);
+        add(Sound::HitWall, w, 0.62f);
+        w = struck(n, 0.40f, {920, 2130, 3370, 5210}, 0.040f, 5200, 1.1f, 0.004f);
+        add(Sound::HitMetal, w, 0.60f);
+        w = silence(0.28f);
+        ring(w, 0.001f, 120, 0.020f, 1.0f, 0.8f);
+        hiss(w, n, 0.001f, 0.002f, 0.030f, 900, 0.7f, 1.2f);
+        add(Sound::HitDirt, w, 0.50f);
+        add(Sound::Ping, struck(n, 1.4f, {1320, 2480, 3950, 5480}, 0.260f, 6000, 0.5f, 0.003f), 0.60f);
+        w = silence(0.30f);
+        Filter f;
+        for (size_t k = 0; k < w.size(); ++k) {  // passing your ear
+            const float t = float(k) / float(w.size());
+            float b;
+            f.run(n.next(), 4600 - 3300 * t, 3.5f, nullptr, &b, nullptr);
+            w[k] = b * std::exp(-t * 7.0f);
+        }
+        hiss(w, n, 0.0f, 0.0002f, 0.0016f, 5200, 0.6f, 1.2f);
+        add(Sound::Whiz, w, 0.55f);
+        add(Sound::MagazineOut, clicks(n, 0.25f, {{0.002f, 1500}, {0.055f, 820}}), 0.42f);
+        add(Sound::MagazineIn, clicks(n, 0.25f, {{0.002f, 900}, {0.040f, 1350}}), 0.50f);
+        add(Sound::Rack, clicks(n, 0.35f, {{0.002f, 1100}, {0.090f, 760}, {0.105f, 1650}}), 0.55f);
+        w = silence(0.35f);
+        ring(w, 0.001f, 78, 0.050f, 1.0f, 0.7f);
+        hiss(w, n, 0.001f, 0.002f, 0.025f, 700, 0.7f, 0.9f);
+        add(Sound::Hurt, w, 0.70f);
+    }
+    add(Sound::DryFire, clicks(n, 0.08f, {{0.001f, 2100}}), 0.32f);
+    add(Sound::Confirm, tones({1480.0f}, 0.03f), 0.12f);
+    add(Sound::Down, tones({196.0f, 147.0f}, 0.22f), 0.35f);
 }
 
 }  // namespace vern

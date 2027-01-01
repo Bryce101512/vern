@@ -36,6 +36,7 @@ struct PlayerInput {
     bool stance = false;
     bool sprint = false;
     bool mute = false;
+    bool reload = false;
     bool handbrake = false;
 };
 
@@ -60,6 +61,9 @@ public:
     using MayGrab = std::function<bool(BodyId)>;
     void update(const PlayerInput& input, float dt, PhysicsWorld& physics, const MayGrab& mayGrab = {});
     void takeAway(BodyId body);  // someone else got it first
+    // Guns are placed by game/game_guns.cpp rather than pulled along, and the second hand steadies instead of carrying.
+    std::function<bool(BodyId)> isGun;
+    void drop(PhysicsWorld& physics) { for (int i = 0; i < 2; ++i) if (hands_[i].held != kNoBody) letGo(i, physics, false); }
 
     // Sitting in a vehicle. Tracking space is fixed to the car from the moment
     // you sit, so turning your real head looks around the cabin.
