@@ -45,10 +45,11 @@ private:
         bool wasGripping = true;
         Vec3 offset;       // from the hand to where the grip was when taken
         Pose onControl;    // hand relative to the grip
+        Quat taken;        // how the hand was held when it took the stick
         float buzz = 0;
     };
     Grab grabs_[2];
-    float right_ = 0, forward_ = 0, lever_ = 0;
+    float right_ = 0, forward_ = 0, twist_ = 0, lever_ = 0;
     float keepHeight_ = 0;
     bool keeping_ = false, training_ = false;
     float angle_ = 0, tailAngle_ = 0;

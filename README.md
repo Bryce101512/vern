@@ -81,9 +81,9 @@ three more people can come along. The rotor takes about seven seconds to get up 
 
 | Control | Action |
 |---|---|
-| Right hand: grip the stick between your knees and lean it | It rolls or pitches that way for as long as you lean it, right round if you let it |
-| Left hand: grip the lever beside your seat | Up is power |
-| Left thumbstick left / right | Turn (pedals) |
+| Left hand: grip the yellow lever beside your seat | Lift it to go up, lower it to come down |
+| Right hand: grip the stick and tilt your wrist, or lean it with your arm | It rolls or pitches that way for as long as you lean it, right round if you let it |
+| Twist the stick, or left thumbstick left / right | Turn |
 | Right trigger | The two guns on the nose. They overheat if you hold it |
 | B | Training mode on or off |
 | A | Get out, on the ground |

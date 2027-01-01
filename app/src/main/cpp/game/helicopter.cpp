@@ -45,7 +45,7 @@ Pose Helicopter::handOnControl(int hand) const {
 
 void Helicopter::leavePilot() {
     for (Grab& g : grabs_) g = Grab{};
-    right_ = forward_ = 0;
+    right_ = forward_ = twist_ = 0;
     keeping_ = false;
 }
 
@@ -62,11 +62,12 @@ HeliControls Helicopter::flyWith(const DriverHand hands[2], float stickX, float 
             const float toStick = length(at - stick.position), toLever = length(at - lever.position);
             const bool stickFree = grabs_[1 - i].what != Held::Stick, leverFree = grabs_[1 - i].what != Held::Lever;
             if (stickFree && toStick < 0.16f && (toStick <= toLever || !leverFree)) g.what = Held::Stick;
-            else if (leverFree && toLever < 0.19f) g.what = Held::Lever;
+            else if (leverFree && toLever < 0.27f) g.what = Held::Lever;  // easy to find without looking
             if (g.what != Held::Nothing) {
                 const Pose grip = g.what == Held::Stick ? stick : lever;
                 g.offset = grip.position - at;
                 g.onControl = {{}, conjugate(grip.rotation) * hands[i].pose.rotation};
+                g.taken = hands[i].pose.rotation;
                 g.buzz = 0.45f;
             }
         }
@@ -75,8 +76,13 @@ HeliControls Helicopter::flyWith(const DriverHand hands[2], float stickX, float 
             stickHeld = true;
             const Vec3 top = at + g.offset - stickPose(0, 0).position;
             const float reach = kStickLength * std::sin(kStickLean);
-            right_ = clampf(top.x / reach, -1, 1);
-            forward_ = clampf(-top.z / reach, -1, 1);
+            // Lean it with your arm or tilt your wrist, whichever you like. Twisting turns.
+            Quat bent = hands[i].pose.rotation * conjugate(g.taken);
+            if (bent.w < 0) bent = {-bent.x, -bent.y, -bent.z, -bent.w};
+            constexpr float kFull = 0.50f;  // radians of wrist for the whole way
+            right_ = clampf(top.x / reach - 2 * bent.z / kFull, -1, 1);
+            forward_ = clampf(-top.z / reach - 2 * bent.x / kFull, -1, 1);
+            twist_ = clampf(-2 * bent.y / kFull, -1, 1);
         } else if (g.what == Held::Lever) {
             leverHeld = true;
             const float y = (at + g.offset).y - kLeverFoot.y;
@@ -89,7 +95,9 @@ HeliControls Helicopter::flyWith(const DriverHand hands[2], float stickX, float 
     const Quat heading = yawRotation(yawOf(state.pose.rotation));
     const Vec3 drift = rotate(conjugate(heading), state.velocity);  // +x right, -z ahead
     HeliControls c;
+    if (!stickHeld) twist_ = 0;
     c.turn = std::fabs(stickX) > 0.12f ? std::copysign((std::fabs(stickX) - 0.12f) / 0.88f, stickX) : 0;
+    if (std::fabs(twist_) > 0.18f) c.turn = clampf(c.turn + std::copysign((std::fabs(twist_) - 0.18f) / 0.82f, twist_), -1, 1);
     if (stickHeld) {
         const auto soft = [](float v) {  // gentle near the middle
             const float a = std::max(0.0f, std::fabs(v) - 0.05f) / 0.95f;
@@ -238,7 +246,14 @@ void Helicopter::draw(DrawList& out, Pose pose, const HeliNet& state, const Soft
     out.limb(kStickFoot, stick.position - rotate(stick.rotation, {0, 0.06f, 0}), 0.014f, 0.012f, kSteel, false, false);
     out.limb(stick.position - rotate(stick.rotation, {0, 0.065f, 0}), stick.position + rotate(stick.rotation, {0, 0.055f, 0}), 0.021f, 0.023f, state.rotor > 0.05f ? kBlack : Paint{0.50f, 0.34f, 0.05f});
     out.limb(kLeverFoot, lever.position + rotate(lever.rotation, {0, 0, 0.07f}), 0.017f, 0.014f, kSteel, false, false);
-    out.limb(lever.position + rotate(lever.rotation, {0, 0, 0.08f}), lever.position - rotate(lever.rotation, {0, 0, 0.06f}), 0.021f, 0.023f, state.rotor > 0.05f ? kBlack : Paint{0.50f, 0.34f, 0.05f});
+    const bool flown = grabs_[0].what == Held::Lever || grabs_[1].what == Held::Lever;
+    out.limb(lever.position + rotate(lever.rotation, {0, 0, 0.08f}), lever.position - rotate(lever.rotation, {0, 0, 0.06f}), 0.023f, 0.025f, flown ? kBlack : Paint{0.85f, 0.55f, 0.06f, Material::Glow});
+    // A scale beside it: this is the one that takes you up and down.
+    const Vec3 scale{kLeverFoot.x - 0.055f, 0, kLeverFoot.z - 0.50f};
+    box({scale.x, 0.90f, scale.z}, {0.004f, 0.165f, 0.012f}, kBlack);
+    for (int i = 0; i <= 8; ++i) box({scale.x, 0.765f + 0.0335f * float(i), scale.z + 0.013f}, {0.006f, 0.0018f, 0.001f}, i == 4 ? amber : dim);
+    drawText(out, "UP", {scale.x, 1.085f, scale.z + 0.013f}, right, up, 0.026f, lit);
+    drawText(out, "DOWN", {scale.x, 0.715f, scale.z + 0.013f}, right, up, 0.022f, lit);
     for (float s : {-1.0f, 1.0f}) box({0.42f + s * 0.13f, 0.66f, -1.28f - s * 0.05f * state.turn}, {0.05f, 0.06f, 0.008f}, kSteel);
 
     // Rotors. The blades bend up with the load and droop when stopped.

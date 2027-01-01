@@ -792,6 +792,15 @@ static void flyByHand() {
     EXPECT(v.z < -5 && rotate(s.craft().rotation, {0, 0, -1}).y < -0.10f);
     s.pull(1, {0.10f, 0, 0}, 0.15f); s.run(0.4f);  // and to the right
     EXPECT(rotate(s.craft().rotation, {1, 0, 0}).y < -0.10f);
+    // The wrist alone will do as well: tilt to lean, twist to turn.
+    s.pull(1, {-0.10f, 0, 0}, 0.15f);
+    const Quat straight = s.in.hands[1].pose.rotation;
+    const auto wrist = [&](Vec3 axis, float angle) { const float k = std::sin(angle * 0.5f); return Quat{axis.x * k, axis.y * k, axis.z * k, std::cos(angle * 0.5f)} * straight; };
+    s.in.hands[1].pose.rotation = wrist({0, 0, 1}, 0.35f); s.run(0.1f);
+    EXPECT(s.game.heliLook().right < -0.3f && std::fabs(s.game.heliLook().turn) < 0.1f);
+    s.in.hands[1].pose.rotation = wrist({0, 1, 0}, -0.40f); s.run(0.1f);
+    EXPECT(s.game.heliLook().turn > 0.5f && std::fabs(s.game.heliLook().right) < 0.15f);
+    s.in.hands[1].pose.rotation = straight; s.run(0.1f);
     // Hands that drift off the grips must not matter: they stay drawn on them.
     EXPECT(length(s.game.player().hand(1).shown.position - s.inCraft(Helicopter::stickPose(s.game.heliLook().right, s.game.heliLook().forward).position)) < 0.12f);
 }

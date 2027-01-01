@@ -169,7 +169,7 @@ void Game::drawHeli(float dt) {
     if (inHelicopter(Seat(player_.seat())) && sincePlacard_ < 40.0f) {  // how it works, above the instruments, for a little while
         const bool pilot = Seat(player_.seat()) == Seat::Pilot;
         const Paint p{0.75f, 0.78f, 0.76f, Material::Glow};
-        const char* const howTo[] = {"RIGHT HAND - GRIP THE STICK. IT ROLLS WHILE YOU LEAN IT", "LEFT HAND - GRIP THE LEVER BY YOUR SEAT. UP IS POWER", "LEFT THUMBSTICK - TURN",
+        const char* const howTo[] = {"LEFT HAND - GRIP THE YELLOW LEVER ON YOUR LEFT. LIFT TO GO UP", "RIGHT HAND - GRIP THE STICK AND TILT IT TO FLY", "TWIST THE STICK OR LEFT THUMBSTICK - TURN",
                                      "RIGHT TRIGGER - GUNS     B - TRAINING MODE", "A - GET OUT ON THE GROUND"};
         draw_.space = f.pose;
         for (int i = pilot ? 0 : 4; i < 5; ++i) drawText(draw_, howTo[i], Vec3{pilot ? 0.30f : -0.42f, 1.42f - 0.026f * float(i), -1.30f}, {1, 0, 0}, {0, 1, 0}, 0.0145f, p);
