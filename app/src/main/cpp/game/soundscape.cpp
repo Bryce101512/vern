@@ -24,6 +24,7 @@ Recipe recipeFor(WorldSoundKind kind) {
         case WorldSoundKind::HitBottle: return {Sound::HitBottle, 1.1f, 0.06f};
         case WorldSoundKind::HitBall: return {Sound::HitBall, 1.2f, 0.06f};
         case WorldSoundKind::Crash: return {Sound::Crash, 2.6f, 0.08f};
+        case WorldSoundKind::Repair: return {Sound::Repair, 0.9f, 0.09f};
         case WorldSoundKind::Door: return {Sound::Door, 0.9f, 0.05f};
     }
     return {Sound::Grab, 0.5f, 0.1f};
@@ -103,7 +104,7 @@ void Soundscape::footstep(Vec3 at, float speed, bool own) {
     o.gain = clampf(0.25f + speed * 0.20f, 0.2f, 1.1f) * (own ? 0.55f : 1.15f);
     o.pitch = 0.93f + random() * 0.14f;
     o.blocked = own ? 0 : blocked(at);
-    mixer_->play(s == Surface::Asphalt ? Sound::StepAsphalt : s == Surface::Concrete ? Sound::StepConcrete : Sound::StepGrass, o);
+    mixer_->play(s == Surface::Asphalt ? Sound::StepAsphalt : s == Surface::Concrete ? Sound::StepConcrete : s == Surface::Water ? Sound::StepWater : Sound::StepGrass, o);
 }
 
 void Soundscape::worldSound(const WorldSound& s) {

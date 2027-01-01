@@ -1,5 +1,7 @@
 #include "player.h"
 
+#include "../world/surface.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -127,6 +129,7 @@ void Player::update(const PlayerInput& input, float dt, PhysicsWorld& physics, c
             if (eyes < 0.65f) speed = kProneSpeed;
             else if (eyes < 1.25f) speed = kCrouchSpeed;
             else if (sprinting_) speed = kSprintSpeed;
+            if (surfaceAt(feet_) == Surface::Water) speed = std::min(speed, 1.3f);  // wading
             const Quat facing = yawRotation(yawOf(head_.rotation));
             Vec3 wanted = rotate(facing, {x, 0, -y});
             const float len = length(wanted);

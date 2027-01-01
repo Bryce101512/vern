@@ -16,7 +16,7 @@ static int failures = 0;
 #define EXPECT(cond) \
     do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++failures; } } while (0)
 static constexpr float kDt = 1.0f / 90.0f;
-static const SceneMesh& scene() { static const SceneMesh s = buildRavenCityBlock(false); return s; }
+static const SceneMesh& scene() { static const SceneMesh s = buildRavenCity(false); return s; }
 
 // One direction of a TCP connection: late, uneven, but always in order.
 struct Pipe {
@@ -114,7 +114,7 @@ struct World {
         for (int i = 0; i < 900; ++i) {
             const Vec3 d = flat(Vec3{x, 0, z} - p.head());
             if (length(d) < 0.08f) break;
-            p.in.head.rotation = yawRotation(std::atan2(-d.x, -d.z));
+            p.in.head.rotation = yawRotation(std::atan2(-d.x, -d.z) - yawOf(p.game.player().rig().rotation));
             p.in.moveY = std::min(1.0f, 0.3f + length(d));
             tick();
         }
@@ -460,12 +460,59 @@ static void sameSeat() {
     EXPECT(w.disagreement(kJeep) < 0.05f);
 }
 
+static void sharedDamage() {
+    World w;
+    w.walkTo(0, -0.4f, -5.0f); w.walkTo(0, -1.35f, -7.0f); w.walkTo(0, -1.35f, -9.7f);
+    w.getIn(0, Seat::Driver);
+    w.run(0.3f);
+    EXPECT(w.seat(0) == int(Seat::Driver));
+    auto& physics = const_cast<PhysicsWorld&>(w.people[0].game.physics());
+    const BodyId jeep = w.people[0].game.propBody(kJeep);
+    physics.setVelocity(jeep, {-9, 0, 0}, {});  // thrown sideways into the kerb and the wall
+    w.run(0.2f);
+    physics.teleport(jeep, {{2, 0.03f, -6}, yawRotation(1.5708f)});
+    physics.setVelocity(jeep, {-12, 0, 0}, {});
+    w.run(2);
+    const auto total = [&](int who) { float sum = 0; for (const Dent& d : w.people[who].game.jeepLook().dents) sum += length(d.push); return sum; };
+    std::printf("  after a crash: driver sees %.2f m of dents, the other player %.2f m; crash heard %d times\n", total(0), total(1), w.people[1].link.heard[int(WorldSoundKind::Crash)]);
+    EXPECT(total(0) > 0.1f && std::fabs(total(0) - total(1)) < 0.03f);
+    EXPECT(w.people[1].link.heard[int(WorldSoundKind::Crash)] >= 1);
+    w.people[0].in.hands[0].trigger = 1; w.run(1); w.people[0].in.hands[0].trigger = 0;
+    w.people[0].in.jump = true; w.run(0.05f); w.people[0].in.jump = false;
+    w.run(3);
+    EXPECT(w.seat(0) == 0 && !w.people[0].game.online().isOurs(kJeep) && total(0) > 0.1f);  // still dented when parked
+    // The same player fetches the wrench from the table and mends it; both see it.
+    const Vec3 at = w.prop(0, 11);
+    w.walkTo(0, 0.0f, w.jeep(0).position.z + 2.5f > 0 ? 2.0f : 0.5f);
+    w.walkTo(0, -0.4f, -1.6f);
+    w.walkTo(0, -1.5f, -1.5f);
+    w.reach(0, 1, at + Vec3{0, 0.03f, 0}, 0.4f);
+    w.people[0].in.hands[1].grip = 1;
+    w.run(0.4f);
+    EXPECT(w.people[0].game.player().hand(1).held == w.people[0].game.propBody(11));
+    const Vec3 car = w.jeep(0).position;
+    std::printf("  the jeep rests at %.1f %.1f\n", car.x, car.z);
+    w.reach(0, 1, w.people[0].head() + Vec3{0.1f, -0.35f, -0.25f}, 0.4f);
+    // Carry it over (the crates are in the way, so step round them).
+    w.walkTo(0, 0.0f, -1.6f); w.walkTo(0, 0.0f, -4.6f);
+    const Pose jeepNow = w.jeep(0);
+    const Vec3 spot = (jeepNow * Pose{{0, 0, 2.55f}, {}}).position;  // behind it
+    w.walkTo(0, spot.x + 2, spot.z); w.walkTo(0, spot.x, spot.z);
+    for (int i = 0; i < 60 && total(0) > 0; ++i) {
+        w.reach(0, 1, (jeepNow * Pose{{-0.3f, 1.0f, 2.12f}, {}}).position, 0.25f);
+        w.reach(0, 1, (jeepNow * Pose{{-0.3f, 1.25f, 2.12f}, {}}).position, 0.25f);
+    }
+    w.run(1);
+    std::printf("  after mending: %.2f and %.2f m\n", total(0), total(1));
+    EXPECT(total(0) == 0 && total(1) == 0);
+}
+
 int main() {
     struct { const char* name; void (*run)(); } tests[] = {
         {"websocket", webSocket}, {"see each other", seeEachOther}, {"smooth movement", smoothMotion}, {"throw", throwToFriend},
         {"catch", catchBall}, {"grab the same thing, hand it over", fightOverCan}, {"walk into crates", knockOver},
         {"dropout and return", dropout}, {"sounds travel", soundsTravel}, {"bad network", badNetwork}, {"cheating and garbage", cheating},
-        {"ride together", rideTogether}, {"two people, one seat", sameSeat}};
+        {"ride together", rideTogether}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

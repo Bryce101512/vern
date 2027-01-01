@@ -10,12 +10,13 @@
 #include <vector>
 
 #include "../core/math.h"
+#include "../game/damage.h"
 
 namespace vern {
 
 // Raise this whenever the format or the prop list changes. The server turns
 // away headsets with a different number and they show "UPDATE NEEDED".
-inline constexpr uint16_t kProtocolVersion = 4;
+inline constexpr uint16_t kProtocolVersion = 5;
 
 inline constexpr int kMaxPlayers = 8;
 inline constexpr uint8_t kNobody = 0xff;
@@ -51,6 +52,7 @@ struct VehicleNet {
     float rpm = 0;       // 0 when switched off
     int gear = 1;
     float spring[4] = {0.31f, 0.31f, 0.31f, 0.31f};
+    Dents dents;
 };
 
 struct PropNet {
@@ -62,8 +64,8 @@ struct PropNet {
 };
 
 // Short sounds caused by a player, heard by everyone.
-enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door };
-inline constexpr uint8_t kWorldSoundKinds = 12;
+enum class WorldSoundKind : uint8_t { Grab, LadderGrab, LedgeGrab, Throw, Land, HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall, Crash, Door, Repair };
+inline constexpr uint8_t kWorldSoundKinds = 13;
 struct WorldSound {
     WorldSoundKind kind = WorldSoundKind::Grab;
     Vec3 position;
@@ -87,6 +89,7 @@ struct ClientState {
     std::vector<PropNet> props;  // everything this player controls or has just let go of
     std::vector<WorldSound> sounds;
     VehicleNet jeep;     // read only from whoever drives it
+    float repair = 0;    // share of the jeep's damage this player has just mended
 };
 
 struct Snapshot {

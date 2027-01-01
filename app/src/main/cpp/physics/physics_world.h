@@ -29,8 +29,11 @@ public:
     PhysicsWorld(const PhysicsWorld&) = delete;
     PhysicsWorld& operator=(const PhysicsWorld&) = delete;
 
-    void addSolids(const std::vector<Solid>& solids);  // call once, adds the ground too
-    void addGround(const std::vector<Vec3>& points, const std::vector<uint32_t>& triangles);  // hills
+    // The fixed parts of the map, prepared once and then shared: a server with
+    // twenty rooms needs only one copy.
+    struct Map;
+    static std::shared_ptr<const Map> makeMap(const std::vector<Solid>& solids, const CountryHills& land);
+    void addMap(const std::shared_ptr<const Map>& map);
 
     BodyId addBox(Vec3 halfSize, Pose pose, float mass);
     BodyId addCylinder(float radius, float halfHeight, Pose pose, float mass);
@@ -66,6 +69,7 @@ public:
     BodyId addJeep(Pose pose);
     void drive(BodyId id, float throttle, float steer, float brake, float handbrake);  // throttle below 0 is reverse
     VehicleState vehicle(BodyId id) const;
+    void setTyreGrip(BodyId id, int wheel, float grip);  // 1 good, less when flat
 
     // Another player's solid outline. Pushes loose objects, blocks walking.
     BodyId addOutline(Vec3 feet, float height);
@@ -90,7 +94,13 @@ public:
     void step(float dt);
 
     // New knocks since the last call: a loose body met something at this speed.
-    struct Impact { BodyId body; Vec3 position; float speed; };
+    struct Impact {
+        BodyId body;
+        Vec3 position;
+        float speed;
+        Vec3 into;     // direction the body was pushed in
+        float weight;  // how heavy the other thing is beside it: 1 a wall, near 0 a tin can
+    };
     std::vector<Impact> takeImpacts();
 
 private:

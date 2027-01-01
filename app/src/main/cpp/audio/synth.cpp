@@ -202,6 +202,8 @@ SoundBank::SoundBank() {
         hiss(w, n, 0.055f, 0.002f, 0.010f, 2600, 0.8f, 0.5f);
         add(Sound::Door, w, 0.50f);
     }
+    for (int i = 0; i < 4; ++i) add(Sound::Repair, struck(n, 0.5f, {640, 1410, 2290, 3720}, 0.060f, 4200, 0.35f, 0.004f), 0.45f);  // spanner on a bolt
+    for (int i = 0; i < 6; ++i) add(Sound::StepWater, step(n, 60, 0.35f, 620, 1.7f, 70, 5200), 0.46f);
 }
 
 }  // namespace vern

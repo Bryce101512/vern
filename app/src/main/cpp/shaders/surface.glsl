@@ -11,6 +11,8 @@ const int MAT_FOLIAGE = 6;
 const int MAT_METAL = 7;
 const int MAT_EMISSIVE = 8;
 const int MAT_GLOW = 9;
+const int MAT_WATER = 10;
+const int MAT_WOOD = 11;
 
 float hash21(vec2 p) {
     vec3 q = fract(vec3(p.xyx) * 0.1031);
@@ -77,6 +79,22 @@ vec3 shadeSurface(vec3 world, vec3 pattern, vec3 n, vec3 albedo, float sunVis, f
         return cameraResponse(albedo * (0.25 + 6.0 * pulse));
     }
 
+    if (material == MAT_WATER) {  // slow current, small ripples that fade out with distance
+        float fade = 1.0 - smoothstep(20.0, 160.0, dist);
+        vec2 q = world.xz * 0.9 + vec2(time * 0.45, 0.0);
+        float e = 0.12;
+        float h0 = valueNoise(q) + 0.5 * valueNoise(q * 2.7 - time * 0.3);
+        float hx = valueNoise(q + vec2(e, 0.0)) + 0.5 * valueNoise((q + vec2(e, 0.0)) * 2.7 - time * 0.3);
+        float hz = valueNoise(q + vec2(0.0, e)) + 0.5 * valueNoise((q + vec2(0.0, e)) * 2.7 - time * 0.3);
+        vec3 wn = normalize(vec3((h0 - hx) * 0.55 * fade, 1.0, (h0 - hz) * 0.55 * fade));
+        float fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(wn, v), 0.0), 5.0);
+        vec3 r = reflect(-v, wn);
+        r.y = abs(r.y);
+        vec3 c = albedo * 1.3 + skyColor(r, sun) * fresnel + sunLight * 1.5 * pow(max(dot(r, sun), 0.0), 220.0);
+        float haze = 1.0 - exp(-dist * 0.0032);
+        return cameraResponse(mix(c, skyColor(normalize(vec3(-v.x, 0.03, -v.z)), sun) * 0.92, haze));
+    }
+
     float gloss = 0.0;       // 0 = matte
     float mirror = 0.0;      // share of sky reflection
     // Wall coordinates: metres along the wall, metres up.
@@ -97,6 +115,12 @@ vec3 shadeSurface(vec3 world, vec3 pattern, vec3 n, vec3 albedo, float sunVis, f
             float line = max(smoothstep(0.588 - px, 0.588 + px, j.x), smoothstep(0.588 - px, 0.588 + px, j.y));
             albedo *= 1.0 - 0.45 * line * (1.0 - smoothstep(0.03, 0.15, px));
         }
+    } else if (material == MAT_BRICK) {  // brick walls, and tiles on sloping roofs
+        float fade = 1.0 - smoothstep(0.004, 0.016, px);
+        float course = abs(fract(wall.y / (n.y > 0.5 ? 0.16 : 0.075)) - 0.5) * 2.0;
+        albedo *= 1.0 - (n.y > 0.5 ? 0.35 : 0.22) * fade * smoothstep(0.72, 0.95, course);
+        albedo *= 0.80 + 0.25 * valueNoise(wall * 0.55) + 0.12 * valueNoise(wall * vec2(3.0, 0.35));
+        if (n.y < 0.5) albedo *= 0.72 + 0.28 * smoothstep(0.0, 1.6, world.y);
     } else if (material == MAT_FACADE && abs(n.y) < 0.5) {
         // 3.2 m storeys and 2.8 m bays, each with one window.
         vec2 bay = vec2(2.8, 3.2);
@@ -120,6 +144,13 @@ vec3 shadeSurface(vec3 world, vec3 pattern, vec3 n, vec3 albedo, float sunVis, f
         albedo = mix(albedo, room, glass);
         mirror = glass * 0.85;
         gloss = glass;
+    } else if (material == MAT_WOOD) {
+        vec2 q = abs(n.y) > 0.5 ? pattern.xz : wall;
+        float plank = floor(q.x / 0.14);
+        float gap = smoothstep(0.455 - px * 3.0, 0.48, abs(fract(q.x / 0.14) - 0.5));
+        albedo *= 0.75 + 0.45 * hash21(vec2(plank, floor(q.y / 2.3 + hash21(vec2(plank, 3.0)) * 7.0)));
+        albedo *= (0.85 + 0.3 * valueNoise(q * vec2(40.0, 2.5))) * (1.0 - 0.55 * gap * (1.0 - smoothstep(0.004, 0.02, px)));
+        gloss = 0.15;
     } else if (material == MAT_GRASS) {
         float near = 1.0 - smoothstep(6.0, 30.0, dist);
         float blades = mix(0.5, valueNoise(pattern.xz * vec2(38.0, 31.0)), near);

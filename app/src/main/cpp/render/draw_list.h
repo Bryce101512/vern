@@ -33,6 +33,15 @@ struct ContactShadow {
 };
 static_assert(sizeof(ContactShadow) == 32);
 
+// A card of smoke, dust or light that always faces the viewer. 24 bytes.
+struct Puff {
+    float center[3];
+    float size;
+    uint8_t color[4];   // linear colour, density
+    uint8_t shape[4];   // rotation, glow (0 or 255), seed, stretch
+};
+static_assert(sizeof(Puff) == 24);
+
 struct Paint {
     float r = 0.5f, g = 0.5f, b = 0.5f;  // linear
     Material material = Material::Plain;
@@ -41,9 +50,11 @@ struct Paint {
 struct DrawList {
     static constexpr size_t kMaxInstances = 4096;
     static constexpr size_t kMaxShadows = 128;
+    static constexpr size_t kMaxPuffs = 320;
 
     std::vector<Instance> shapes[size_t(Shape::Count)];
     std::vector<ContactShadow> shadows;
+    std::vector<Puff> puffs;  // furthest first
     float sun = 1.0f;      // light applied to whatever is added next
     float ambient = 0.9f;
     Pose space;            // everything added is placed relative to this
@@ -51,6 +62,7 @@ struct DrawList {
     void clear() {
         for (auto& s : shapes) s.clear();
         shadows.clear();
+        puffs.clear();
         space = {};
     }
 

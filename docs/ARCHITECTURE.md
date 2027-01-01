@@ -83,6 +83,28 @@ for lag. There are no accounts.
 **Rooms:** the server runs up to 24 separate worlds, one per six-digit code. A room exists
 while someone is in it and for 40 seconds after. Codes never appear in the server's log.
 
+## How the city works
+
+`world/` builds everything in code at start-up: `terrain.cpp` (ground, river, hills, roads),
+`buildings.cpp` (towers, buildings with rooms, halls, trees, cars), `city.cpp` (which
+district has what) and `builder.cpp` (baked light, shared between cores, and map squares).
+
+- **Map squares** are 48 m wide. Each has parts that are always drawn, parts drawn only within
+  75 m, and cheaper stand-ins for further away. A building belongs to one square as a whole.
+- **Each frame** `render/visible.cpp` keeps the squares either eye can see, nearest first.
+- **Physics** holds all walls as one shared shape, so the server keeps a single copy for all rooms.
+- Triangles in the whole map: about 870,000. Drawn at once: 40,000 to 225,000.
+
+Not in yet: hiding what is behind a building, dynamic resolution and foveated rendering.
+
+## How damage works
+
+Every hard knock leaves a **dent**: a place, a direction and a depth, at most eight of them
+(`game/damage.cpp`). Panels near a dent are drawn in pieces that follow the metal; engine power,
+steering pull and flat tyres are worked out from the same dents. A dent is six bytes, so all players
+see the same wreck. Smoke, dust, sparks and debris (`game/effects.cpp`) are made by each
+headset from what it knows has happened, and drawn as cards in one GPU call.
+
 ## How the jeep works
 
 - **Physics** (`physics/physics_world.cpp`, measurements in `physics/jeep_spec.h`): Jolt's wheeled vehicle with
@@ -124,9 +146,8 @@ while someone is in it and for 40 seconds after. Codes never appear in the serve
 | Requests 90 Hz, accepts the default | 72 is the floor, 90 the goal |
 | Viewport set every frame | Dynamic resolution can be added without rebuilding anything |
 
-Foveated rendering, dynamic resolution, level of detail and culling are **not**
-in yet. A scene of about 92,000 triangles does not need them. They belong with
-the real map in Phase 3, when there is something to measure.
+Foveated rendering and dynamic resolution are **not** in yet. They come next if the
+headset shows less than 90 frames per second; the board displays the number.
 
 ## Libraries planned for later phases
 
@@ -155,8 +176,8 @@ distortion should stay out of the headset view because it causes motion sickness
 1. Foundation (done)
 2. Player: hands, body, movement, grabbing (done)
 3. Multiplayer, voice chat and sound (done), private rooms (done)
-4. **Jeep (this stage)**, then other ground vehicles and damage
-5. Raven City map, streaming, level of detail, foveation
+4. Jeep, crash damage and the bigger Raven City (done). **Next: measure on the headset**
+5. More ground vehicles
 6. Helicopter, then planes
 7. Combat
 8. Full multiplayer: teams and matches

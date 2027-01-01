@@ -4,6 +4,7 @@
 
 #include "../physics/jeep_spec.h"
 #include "../render/text.h"
+#include "../render/visible.h"
 #include "game.h"
 
 namespace vern {
@@ -90,7 +91,12 @@ void Game::useJeep(const PlayerInput& input, float dt) {
     }
     for (int i = 0; i < 2; ++i) wasSqueezing_[i] = player_.hand(i).tracked && player_.hand(i).grip > 0.5f;
 
-    if (!ours && Seat(player_.seat()) != Seat::Driver) return;  // someone else, or the server, runs it
+    if (!ours && Seat(player_.seat()) != Seat::Driver) {  // someone else, or the server, runs it
+        ranJeep_ = false;
+        return;
+    }
+    if (!ranJeep_) dents_ = online_.jeep().dents;  // carry on with it as it is
+    ranJeep_ = true;
     VehicleNet look;
     DriveCommand c{0, jeep_.wheelAngle() / jeep::kMaxWheelTurn, 0.35f, 1};
     const PhysicsWorld::VehicleState now = physics_.vehicle(body);
@@ -117,6 +123,22 @@ void Game::useJeep(const PlayerInput& input, float dt) {
             flipped_ = 0;
         }
         look.rpm = std::max(now.rpm, 1.0f);
+        // Damage: less power and a stumbling engine, a pull to one side, dragging flat tyres.
+        const float health = engineHealth(dents_);
+        float power = 0.30f + 0.70f * health;
+        if (health < 0.5f && std::fmod(sincePlacard_ * 1.7f, 1.0f) < 0.5f - health) power *= 0.25f;
+        c.throttle *= power;
+        c.steer = clampf(c.steer + steeringPull(dents_) * clampf(std::fabs(speed) / 4, 0, 1), -1, 1);
+        int flats = 0;
+        for (int i = 0; i < 4; ++i) {
+            const bool flat = tyreFlat(dents_, i);
+            flats += flat;
+            physics_.setTyreGrip(body, i, flat ? 0.55f : 1.0f);
+        }
+        if (flats && std::fabs(speed) > 1) {
+            c.brake = std::max(c.brake, 0.035f * float(flats));
+            for (float& b : keyBuzz_) b = std::max(b, 0.12f);
+        }
     }
     physics_.drive(body, c.throttle, c.steer, c.brake, c.handbrake);
     look.wheel = jeep_.wheelAngle();
@@ -124,8 +146,52 @@ void Game::useJeep(const PlayerInput& input, float dt) {
     look.brake = driving ? std::max(c.brake, c.handbrake) : 0;
     look.slip = now.slip;
     look.gear = jeep_.reverse() ? -1 : 1;
+    look.dents = dents_;
     std::copy(std::begin(now.spring), std::end(now.spring), std::begin(look.spring));
     online_.setJeep(look);
+}
+
+// Turns this frame's knocks into dents.
+void Game::dentJeep(const std::vector<PhysicsWorld::Impact>& hits) {
+    if (!online_.isOurs(kJeep)) return;
+    const Pose toCar = inverse(online_.propPose(kJeep));
+    const PhysicsWorld::Impact* worst = nullptr;
+    for (const PhysicsWorld::Impact& h : hits) {
+        if (h.body != props_[kJeep].body) continue;
+        if (rotate(toCar.rotation, h.into).y > 0.75f) continue;  // landing on the underside is the springs' business
+        if (!worst || h.speed * h.weight > worst->speed * worst->weight) worst = &h;
+    }
+    if (worst) addDent(dents_, (toCar * Pose{worst->position, {}}).position, rotate(toCar.rotation, worst->into), worst->speed * worst->weight);
+}
+
+// Work a wrench against the body to knock it back into shape.
+void Game::useWrench(float dt) {
+    clank_ -= dt;
+    const Pose toCar = inverse(online_.propPose(kJeep));
+    const VehicleNet look = online_.jeep();
+    for (int i = 0; i < 2; ++i) {
+        const HandState& h = player_.hand(i);
+        bool wrench = false;
+        for (const Prop& p : props_) wrench |= p.kind == PropKind::Wrench && p.body == h.held;
+        if (!wrench || h.held == kNoBody) continue;
+        const Vec3 at = (toCar * h.pose).position;
+        const float moved = length(at - wrenchWas_);
+        wrenchWas_ = at;
+        const float away = distanceToBox(at, {-0.85f, 0.35f, -2.0f}, {0.85f, 1.25f, 2.05f});
+        if (player_.seat() || look.dents.empty() || look.rpm > 0 || away > 0.22f || moved > 0.3f) continue;
+        if (moved < 0.20f * dt) continue;
+        const float amount = std::min(moved * 0.10f, 0.05f);
+        if (online_.joined()) online_.mendJeep(amount);
+        else repairDents(dents_, amount);
+        if (clank_ <= 0) {
+            clank_ = 0.34f;
+            keyBuzz_[i] = 0.5f;
+            const WorldSound s{WorldSoundKind::Repair, h.pose.position, 0.7f};
+            sound_.worldSound(s);
+            online_.send(s);
+            effects_.sparks(h.pose.position, {0, 1, 0}, 3);
+        }
+    }
 }
 
 // After physics: fix the player to where the car really went, and keep hands on the rim.
@@ -144,7 +210,7 @@ void Game::drawJeep(float dt) {
     const float speed = dot(velocity, rotate(car.rotation, {0, 0, -1}));
     jeepSun_ = mixf(jeepSun_, sunAt(car.position + Vec3{0, 1.9f, 0}), easing(8.0f, dt));
     draw_.sun = jeepSun_;
-    draw_.ambient = 1.0f;
+    draw_.ambient = ambientAt(car.position + Vec3{0, 1.9f, 0});
     bool taken[kSeats + 1];
     seatsTaken(taken);
     jeep_.draw(draw_, car, state, speed, taken, dt);
@@ -166,7 +232,15 @@ void Game::drawJeep(float dt) {
     e.load = state.throttle;
     e.skid = state.slip;
     e.speed = length(velocity);
+    e.health = engineHealth(state.dents);
     sound_.engine(e);
+
+    for (int i = 0; i < 4; ++i) {
+        const Vec3 ground = (car * Pose{jeep::wheelTop(i) - Vec3{0, state.spring[i] + jeep::kWheelRadius, 0}, {}}).position;
+        if (state.spring[i] < jeep::kSpringMax - 0.01f) effects_.wheel(ground, velocity, surfaceAt(ground), state.slip, dt);
+    }
+    if (state.rpm > 0) effects_.exhaust((car * Pose{{-0.5f, 0.42f, 2.0f}, {}}).position, velocity, state.throttle, dt);
+    if (state.rpm > 0 || e.health < 0.35f) effects_.engineSmoke((car * Pose{bend(state.dents, {0, 1.0f, -1.3f}), {}}).position, velocity, e.health, dt);
 
     const float below = physics_.raycast(car.position + Vec3{0, 0.5f, 0}, {0, -1, 0}, 4.0f, true) - 0.5f;
     draw_.shadow(car.position + Vec3{0, 0.014f - below, 0}, 1.15f, 2.35f, rotate(yawRotation(yawOf(car.rotation)), {1, 0, 0}),

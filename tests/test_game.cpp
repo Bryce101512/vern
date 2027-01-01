@@ -12,7 +12,7 @@ static int failures = 0;
     do { if (!(cond)) { std::printf("FAIL line %d: %s\n", __LINE__, #cond); ++failures; } } while (0)
 
 static constexpr float kDt = 1.0f / 90.0f;
-static const SceneMesh& scene() { static const SceneMesh s = buildRavenCityBlock(); return s; }
+static const SceneMesh& scene() { static const SceneMesh s = buildRavenCity(); return s; }
 
 struct Sim {
     Game game;
@@ -444,11 +444,105 @@ static void roughDriving() {
     s.run(6);
     EXPECT(rotate(s.car().rotation, {0, 1, 0}).y > 0.97f && s.state().wheelsDown == 4);
     // Up into the hills: the ground there is real.
-    physics.teleport(s.jeep(), {{-330, 30, -330}, yawRotation(0.785f)});
+    physics.teleport(s.jeep(), {{-420, 40, -420}, yawRotation(0.785f)});
     physics.setVelocity(s.jeep(), {}, {});
     s.run(6);
     std::printf("  in the hills: height %.1f m, wheels down %d\n", s.car().position.y, s.state().wheelsDown);
     EXPECT(s.car().position.y > 1.0f && s.state().wheelsDown >= 3);
+}
+
+static void crashing() {
+    Driver s;
+    s.walkToJeep();
+    s.getIn(Seat::Driver);
+    auto& physics = const_cast<PhysicsWorld&>(s.game.physics());
+    const auto ram = [&](float speed) {  // head-on into the wall of the grey building on the left
+        physics.teleport(s.jeep(), {{2, 0.03f, 0}, yawRotation(1.5708f)});
+        physics.setVelocity(s.jeep(), {-speed, 0, 0}, {});
+        s.run(1.5f);
+        s.in.hands[0].trigger = 1; s.run(1.0f); s.in.hands[0].trigger = 0;
+    };
+    ram(3.0f);
+    const float tap = frontDamage(s.game.jeepLook().dents);
+    EXPECT(tap < 0.10f);  // a nudge at walking pace
+    ram(9);
+    const Dents once = s.game.jeepLook().dents;
+    std::printf("  a 3 m/s nudge: %.2f m, then 9 m/s: %.2f m in %zu dents, engine %.0f%%\n", tap, frontDamage(once), once.size(), engineHealth(once) * 100);
+    EXPECT(frontDamage(once) > 0.12f && engineHealth(once) < 1);
+    for (const Dent& d : once) EXPECT(d.push.z > 0 && d.at.z < -0.8f);  // pushed backwards, at the front
+    EXPECT(s.game.effects().count() > 5);
+    for (int i = 0; i < 4; ++i) ram(15);
+    const Dents many = s.game.jeepLook().dents;
+    std::printf("  after four more at 15 m/s: engine %.0f%%, %zu dents\n", engineHealth(many) * 100, many.size());
+    EXPECT(engineHealth(many) < 0.3f && many.size() <= kMaxDents);
+    // It still limps along, slowly.
+    s.openRoad();
+    s.in.hands[1].trigger = 1; s.run(4);
+    std::printf("  a wreck reaches %.1f m/s in 4 s\n", s.state().speed);
+    EXPECT(s.state().speed > 1.0f && s.state().speed < 11);
+    s.in.hands[1].trigger = 0; s.in.hands[0].trigger = 1; s.run(5); s.in.hands[0].trigger = 0;
+    size_t shapes = 0;
+    for (const auto& l : s.game.drawList().shapes) shapes += l.size();
+    std::printf("  wreck and effects: %zu shapes, %zu puffs\n", shapes, s.game.drawList().puffs.size());
+    EXPECT(shapes < DrawList::kMaxInstances && s.game.drawList().puffs.size() <= DrawList::kMaxPuffs);
+    // Get out, put a wrench in a hand, and work on the bonnet.
+    s.in.jump = true; s.run(0.05f); s.in.jump = false; s.run(0.5f);
+    EXPECT(s.game.player().seat() == 0);
+    const BodyId wrench = s.game.propBody(11);
+    s.moveHand(1, s.inCar({-1.1f, 1.1f, -0.3f}), 0.3f);
+    physics.teleport(wrench, {s.game.player().hand(1).pose.position, {}});
+    s.in.hands[1].grip = 1; s.run(0.1f);
+    EXPECT(s.game.player().hand(1).held == wrench);
+    float worked = 0;
+    for (; worked < 60 && !s.game.jeepLook().dents.empty(); worked += 0.5f) {
+        s.moveHand(1, s.inCar({-0.95f, 1.0f, -0.55f}), 0.25f);
+        s.moveHand(1, s.inCar({-0.95f, 1.15f, -0.25f}), 0.25f);
+    }
+    std::printf("  mended in %.0f s of work\n", worked);
+    EXPECT(s.game.jeepLook().dents.empty() && worked > 4 && worked < 40);
+}
+static void kerbsDoNotDent() {
+    Driver s;
+    s.walkToJeep();
+    s.getIn(Seat::Driver);
+    auto& physics = const_cast<PhysicsWorld&>(s.game.physics());
+    physics.teleport(s.jeep(), {{0, 0.03f, 15}, yawRotation(-1.0f)});
+    s.in.hands[1].trigger = 0.45f;
+    for (int i = 0; i < 400 && s.car().position.x < 5.6f; ++i) s.run(kDt);
+    EXPECT(s.game.jeepLook().dents.empty());
+}
+// Through a doorway, up the stairs of the building on the left and out onto its roof.
+static void insideBuilding() {
+    Sim s;
+    const auto walkTo = [&](float x, float z) {
+        for (int i = 0; i < 1200; ++i) {
+            const Vec3 d = flat(Vec3{x, 0, z} - s.head());
+            if (length(d) < 0.10f) break;
+            s.face(std::atan2(-d.x, -d.z) - yawOf(s.game.player().rig().rotation));
+            s.in.moveY = std::min(1.0f, 0.3f + length(d));
+            s.run(kDt);
+        }
+        s.in.moveY = 0;
+        s.run(0.1f);
+    };
+    // 7 x 5 bays from (-22, 13); the street door is in bay 3.
+    const float door = 13 + 3.5f * kBayWidth, west = -22.0f;
+    walkTo(-1.5f, 4); walkTo(-6.5f, door); walkTo(-10.5f, door);
+    float gap = 0;  // find the doorway in the middle wall
+    for (float z = 14; z < 32; z += 0.1f)
+        if (s.game.physics().raycast({-12.5f, 1.2f, z}, {-1, 0, 0}, 2.5f, true) >= 2.5f && s.game.physics().raycast({-12.5f, 1.2f, z + 0.9f}, {-1, 0, 0}, 2.5f, true) >= 2.5f) { gap = z + 0.45f; break; }
+    EXPECT(gap > 0);
+    std::printf("  inside at %.1f %.2f %.1f\n", s.feet().x, s.feet().y, s.feet().z);
+    EXPECT(s.feet().x < -9 && std::fabs(s.feet().y - 0.14f) < 0.03f);
+    EXPECT(s.game.drawList().ambient <= 1.0f);
+    walkTo(-12.5f, gap); walkTo(-15, gap);
+    for (int floor = 0; floor < 3; ++floor) {
+        walkTo(west + 3.0f, 14.0f); walkTo(west + 0.9f, 13.9f);  // around the railing to the foot of the stairs
+        walkTo(west + 0.9f, 13.22f + 1.2f + 16 * 0.29f + 0.5f);
+        std::printf("  floor %d: height %.2f\n", floor + 1, s.feet().y);
+        EXPECT(std::fabs(s.feet().y - 3.2f * float(floor + 1)) < 0.06f);
+        walkTo(west + 3.0f, 20.5f);
+    }
 }
 
 int main() {
@@ -456,7 +550,8 @@ int main() {
         {"standing", standing}, {"walking", walking}, {"room-scale movement", roomScale}, {"turning", turning},
         {"jump, crouch, prone", jumpAndStance}, {"grab and throw", grabAndThrow}, {"two-handed carry", twoHands},
         {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"room keypad", keypad}, {"getting in and out of the jeep", getInAndOut},
-        {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"draw list", tooMuch}};
+        {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"crashing and mending", crashing}, {"kerbs do not dent", kerbsDoNotDent},
+        {"into a building and up to its roof", insideBuilding}, {"draw list", tooMuch}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

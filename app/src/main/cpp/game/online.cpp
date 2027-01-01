@@ -83,6 +83,7 @@ void Online::joinedServer(const Welcome& welcome, const Player& player) {
 
 void Online::leftServer() {
     joined_ = false;
+    if (!history_.empty() && !props_[kJeep].ours) ourJeep_ = history_.back().jeep;
     history_.clear();
     times_.clear();
     for (auto& o : others_) if (o->outline != kNoBody) physics_->removeBody(o->outline);
@@ -324,6 +325,8 @@ void Online::finish(float dt, const Player& player) {
     if (s.me.seat != sentSeat_) seatSince_ = s.sequence;
     sentSeat_ = s.me.seat;
     s.jeep = ourJeep_;
+    s.repair = std::min(repair_, 1.0f);
+    repair_ = 0;
     s.me.head = local * player.head();
     s.me.feet = player.seat() ? Vec3{} : player.feet();
     s.me.velocity = player.velocity();

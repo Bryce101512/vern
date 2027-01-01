@@ -9,8 +9,7 @@
 namespace vern {
 
 void Game::start(const SceneMesh& scene, Link* link, unsigned spawn) {
-    physics_.addSolids(scene.solids);
-    physics_.addGround(countryHills().points, countryHills().triangles);
+    physics_.addMap(PhysicsWorld::makeMap(scene.solids, countryHills()));
     constexpr Vec3 kSpots[] = {{0, 0, 0}, {1.3f, 0, 0.4f}, {-1.4f, 0, 0.5f}, {0.3f, 0, 1.6f}, {1.9f, 0, 1.9f}, {-1.2f, 0, 2.1f}, {0.6f, 0, 3.1f}, {-0.6f, 0, 3.4f}};
     player_.spawn(kSpots[spawn % 8], 0, physics_, scene.solids);
     std::vector<BodyId> bodies;
@@ -36,6 +35,7 @@ static WorldSoundKind knockOf(PropKind kind) {
         case PropKind::Bottle: return WorldSoundKind::HitBottle;
         case PropKind::Ball: return WorldSoundKind::HitBall;
         case PropKind::Jeep: return WorldSoundKind::Crash;
+        case PropKind::Wrench: return WorldSoundKind::HitCan;
     }
     return WorldSoundKind::HitCrate;
 }
@@ -44,12 +44,19 @@ static WorldSoundKind knockOf(PropKind kind) {
 // cause arrives the same way, so both sides hear the same world.
 void Game::playSounds(const PlayerInput& input, float dt) {
     sound_.update(player_.head(), dt);
-    const auto ours = [&](const WorldSound& s) { sound_.worldSound(s); online_.send(s); };
+    const auto show = [&](const WorldSound& s) {
+        sound_.worldSound(s);
+        if (s.kind == WorldSoundKind::Crash) effects_.crash(s.position, s.strength, physics_);
+        if (s.kind == WorldSoundKind::Repair) effects_.sparks(s.position, {0, 1, 0}, 3);
+    };
+    const auto ours = [&](const WorldSound& s) { show(s); online_.send(s); };
     for (const WorldSound& s : player_.sounds()) ours(s);
 
     float loudest[32] = {};  // a tumbling crate knocks several corners at once: one sound
     Vec3 where[32];
-    for (const PhysicsWorld::Impact& hit : physics_.takeImpacts())
+    const std::vector<PhysicsWorld::Impact> hits = physics_.takeImpacts();
+    dentJeep(hits);
+    for (const PhysicsWorld::Impact& hit : hits)
         for (size_t i = 0; i < props_.size() && i < 32; ++i)
             if (props_[i].body == hit.body && online_.isOurs(i) && hit.speed > loudest[i]) { loudest[i] = hit.speed; where[i] = hit.position; }
     for (size_t i = 0; i < props_.size() && i < 32; ++i) {
@@ -63,7 +70,7 @@ void Game::playSounds(const PlayerInput& input, float dt) {
         }
         ours({knockOf(props_[i].kind), where[i], clampf(loudest[i] / (i == kJeep ? 12.0f : 6.0f), 0.03f, 1)});
     }
-    for (const WorldSound& s : online_.takeSounds()) sound_.worldSound(s);
+    for (const WorldSound& s : online_.takeSounds()) show(s);
 
     Vec3 foot;
     if (avatar_.takeStep(&foot) && !player_.seat()) sound_.footstep(foot, length(player_.velocity()), true);
@@ -89,7 +96,13 @@ float Game::sunAt(Vec3 point) const {
     return physics_.raycast(point + sun * 0.05f, sun, 60.0f, true) >= 60.0f ? 1.0f : 0.0f;
 }
 
+float Game::ambientAt(Vec3 point) const {  // dimmer under a roof
+    const float above = physics_.raycast(point, {0, 1, 0}, 9.0f, true);
+    return above >= 9.0f ? 1.0f : mixf(0.55f, 0.9f, clampf((above - 2) / 7, 0, 1));
+}
+
 void Game::update(const PlayerInput& input, float dt) {
+    frameTime_ = mixf(frameTime_, dt, 0.02f);
     online_.begin(dt, player_);
     keyBuzz_[0] = keyBuzz_[1] = 0;
     if (online_.takeSeatLost() && player_.seat()) getOut(input);
@@ -103,7 +116,10 @@ void Game::update(const PlayerInput& input, float dt) {
     // Alone, we look after things that escape the map. Online, the server does.
     if (!online_.joined())
         for (Prop& p : props_)
-            if (propIsLost(physics_.pose(p.body).position)) physics_.teleport(p.body, p.home);
+            if (propIsLost(physics_.pose(p.body).position)) {
+                physics_.teleport(p.body, p.home);
+                if (p.kind == PropKind::Jeep) dents_.clear();
+            }
 
     AvatarInput body;
     const bool seated = player_.seat() != 0;
@@ -137,12 +153,14 @@ void Game::update(const PlayerInput& input, float dt) {
 
     playSounds(input, dt);
     useKeypad(dt);
+    useWrench(dt);
 
     draw_.clear();
     const Vec3 chest = player_.head().position + Vec3{0, -0.35f, 0};
     bodySun_ = mixf(bodySun_, sunAt(chest), easing(12.0f, dt));
     draw_.sun = bodySun_;
-    draw_.ambient = 1.0f;
+    bodyAmbient_ = mixf(bodyAmbient_, ambientAt(chest), easing(8.0f, dt));
+    draw_.ambient = bodyAmbient_;
     draw_.space = space;
     avatar_.draw(body, draw_);
     draw_.space = {};
@@ -151,11 +169,14 @@ void Game::update(const PlayerInput& input, float dt) {
     if (!props_.empty()) {
         nextProp_ = (nextProp_ + 1) % props_.size();
         props_[nextProp_].sun = sunAt(online_.propPose(nextProp_).position);
+        props_[nextProp_].ambient = ambientAt(online_.propPose(nextProp_).position + Vec3{0, 0.1f, 0});
     }
     for (size_t i = 0; i < props_.size(); ++i) if (i != kJeep) drawProp(i);
     drawJeep(dt);
     drawOthers(dt);
     drawBoard();
+    effects_.update(dt);
+    effects_.draw(draw_, player_.head().position);
 
     if (seated) return;  // the car's own shadow covers it
     // Soft shadow under the body.
@@ -172,7 +193,7 @@ void Game::drawOthers(float dt) {
         const PlayerNet& n = o->state;
         o->sun = mixf(o->sun, sunAt(o->headInWorld() + Vec3{0, -0.3f, 0}), easing(12.0f, dt));
         draw_.sun = o->sun;
-        draw_.ambient = 1.0f;
+        draw_.ambient = ambientAt(o->headInWorld());
         draw_.space = o->space;
         o->avatar.draw(Online::bodyOf(*o), draw_);
         draw_.space = {};
@@ -249,6 +270,7 @@ void Game::drawBoard() {
         line(typed_.size() == 6 ? "NOW PRESS JOIN" : "THEN PRESS JOIN", -0.22f, 0.065f, typed_.size() == 6 ? green : dim);
         return;
     }
+    line(std::to_string(int(1.0f / std::max(frameTime_, 0.001f) + 0.5f)) + " FPS", 0.375f, 0.028f, dim);
     line("ROOM " + roomText(link_ ? link_->room() : 0), 0.28f, 0.105f, white);
     line("FRIENDS TYPE THIS CODE ON THE KEYPAD", 0.155f, 0.036f, dim);
     if (voice_) {
@@ -286,6 +308,7 @@ static Paint paintOf(PropKind kind) {
         case PropKind::Bottle: return {0.035f, 0.105f, 0.060f};
         case PropKind::Ball: return {0.55f, 0.42f, 0.06f};
         case PropKind::Jeep: break;  // see jeep.cpp
+        case PropKind::Wrench: return {0.42f, 0.43f, 0.45f, Material::Metal};
     }
     return {};
 }
@@ -297,7 +320,7 @@ void Game::drawProp(size_t index) {
     const Paint paint = paintOf(p.kind);
     const auto at = [&](Vec3 v) { return Pose{pose.position + rotate(pose.rotation, v), pose.rotation}; };
     draw_.sun = p.sun;
-    draw_.ambient = 1.0f;
+    draw_.ambient = p.ambient;
     const Paint dark{paint.r * 0.55f, paint.g * 0.55f, paint.b * 0.55f};
     switch (p.kind) {
         case PropKind::Crate:
@@ -328,6 +351,11 @@ void Game::drawProp(size_t index) {
             draw_.add(Shape::Sphere, pose, half, paint);
             break;
         case PropKind::Jeep: break;
+        case PropKind::Wrench:
+            draw_.add(Shape::RoundedBox, pose, {0.095f, 0.007f, 0.014f}, paint);
+            for (float end : {-1.0f, 1.0f})
+                for (float side : {-1.0f, 1.0f}) draw_.add(Shape::RoundedBox, at({end * 0.112f, 0, side * 0.017f}), {0.024f, 0.011f, 0.010f}, paint);
+            break;
     }
     const float radius = std::max({half.x, half.z, half.y * 0.7f});
     const float below = physics_.raycast(pose.position, {0, -1, 0}, 2.5f, true);

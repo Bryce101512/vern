@@ -32,9 +32,8 @@ Pose after(Pose p, Vec3 velocity, Vec3 spin, float seconds) {
 }  // namespace
 
 ServerWorld::ServerWorld() {
-    static const std::vector<Solid> solids = buildRavenCityBlock(false).solids;  // the same for every room
-    physics_.addSolids(solids);
-    physics_.addGround(countryHills().points, countryHills().triangles);
+    static const auto map = PhysicsWorld::makeMap(buildRavenCity(false).solids, countryHills());  // the same for every room
+    physics_.addMap(map);
     for (const PropSpec& spec : ravenCityProps()) {
         Prop p;
         p.home = spec.home;
@@ -83,9 +82,10 @@ void ServerWorld::release(Prop& prop) {
     prop.claim = Claim::None;
     if (&prop == &props_[kJeep]) {  // nobody at the wheel: roll to a stop and stay there
         physics_.drive(prop.body, 0, 0, 0.35f, 1);
-        const float wheel = jeep_.wheel;
-        jeep_ = VehicleNet{};
-        jeep_.wheel = wheel;
+        VehicleNet parked;
+        parked.wheel = jeep_.wheel;
+        parked.dents = std::move(jeep_.dents);
+        jeep_ = std::move(parked);
     }
     physics_.setMotion(prop.body, false, true);  // also wakes it, so the change is sent
 }
@@ -187,6 +187,13 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
             if (i != id && players_[i].connected && players_[i].toHear.size() < 24) players_[i].toHear.push_back(sound);
     }
 
+    // Mending the jeep with a wrench: only beside it, and only while nobody drives.
+    if (in.repair > 0 && props_[kJeep].owner == kNobody && !p.state.seat &&
+        length(p.state.feet - physics_.pose(props_[kJeep].body).position) < 5.0f) {
+        repairDents(jeep_.dents, std::min(in.repair, 0.10f));
+        props_[kJeep].changedAt = now;
+    }
+
     bool listed[256] = {};
     for (const PropNet& n : in.props) {
         if (n.id >= props_.size()) continue;
@@ -215,10 +222,14 @@ void ServerWorld::step(float dt, double now) {
     for (Prop& prop : props_)
         if (prop.owner != kNobody || !physics_.asleep(prop.body)) prop.changedAt = now;
     for (Prop& prop : props_)
-        if (prop.owner == kNobody && propIsLost(physics_.pose(prop.body).position)) physics_.teleport(prop.body, prop.home);
+        if (prop.owner == kNobody && propIsLost(physics_.pose(prop.body).position)) {
+            physics_.teleport(prop.body, prop.home);
+            if (&prop == &props_[kJeep]) jeep_.dents.clear();  // a fresh one
+        }
 
     if (!tidy_ && playerCount() == 0 && now - emptySince_ > kTidyAfter) {
         for (Prop& prop : props_) { release(prop); physics_.teleport(prop.body, prop.home); }
+        jeep_ = {};
         tidy_ = true;
     }
 }

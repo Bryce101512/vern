@@ -33,6 +33,7 @@ constexpr uint32_t kBothEyes = 0b11;
 
 constexpr VkDeviceSize kInstanceBytes = DrawList::kMaxInstances * sizeof(Instance);
 constexpr VkDeviceSize kShadowBytes = DrawList::kMaxShadows * sizeof(ContactShadow);
+constexpr VkDeviceSize kPuffBytes = DrawList::kMaxPuffs * sizeof(Puff);
 
 }  // namespace
 
@@ -246,7 +247,7 @@ bool Renderer::createFrames() {
             return false;
         VK_TRY(vkMapMemory(gpu_.device, f.uniforms.memory, 0, VK_WHOLE_SIZE, 0, &f.mapped));
 
-        if (!createBuffer(kInstanceBytes + kShadowBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
+        if (!createBuffer(kInstanceBytes + kShadowBytes + kPuffBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
                           VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, &f.moving))
             return false;
         VK_TRY(vkMapMemory(gpu_.device, f.moving.memory, 0, VK_WHOLE_SIZE, 0, &f.movingMapped));
@@ -279,7 +280,8 @@ bool Renderer::createPipelines(const ShaderSet& shaders) {
     return createPipeline(shaders.worldVert, shaders.worldFrag, Layout::World, &worldPipeline_) &&
            createPipeline(shaders.skyVert, shaders.skyFrag, Layout::None, &skyPipeline_) &&
            createPipeline(shaders.objectVert, shaders.objectFrag, Layout::Object, &objectPipeline_) &&
-           createPipeline(shaders.shadowVert, shaders.shadowFrag, Layout::Shadow, &shadowPipeline_);
+           createPipeline(shaders.shadowVert, shaders.shadowFrag, Layout::Shadow, &shadowPipeline_) &&
+           createPipeline(shaders.puffVert, shaders.puffFrag, Layout::Puff, &puffPipeline_);
 }
 
 bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, Layout layout, VkPipeline* out) {
@@ -327,6 +329,11 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, La
         bindings.push_back({0, sizeof(ContactShadow), VK_VERTEX_INPUT_RATE_INSTANCE});
         field(0, VK_FORMAT_R32G32B32A32_SFLOAT, 0);
         field(0, VK_FORMAT_R32G32B32A32_SFLOAT, 4 * sizeof(float));
+    } else if (layout == Layout::Puff) {
+        bindings.push_back({0, sizeof(Puff), VK_VERTEX_INPUT_RATE_INSTANCE});
+        field(0, VK_FORMAT_R32G32B32A32_SFLOAT, 0);
+        field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Puff, color));
+        field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Puff, shape));
     }
     VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vertexInput.vertexBindingDescriptionCount = uint32_t(bindings.size());
@@ -336,7 +343,7 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, La
     const bool solid = layout == Layout::World || layout == Layout::Object;
 
     VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-    assembly.topology = layout == Layout::Shadow ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    assembly.topology = layout == Layout::Shadow || layout == Layout::Puff ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
     VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     viewport.viewportCount = 1;
@@ -359,9 +366,9 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode& frag, La
     depth.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
 
     VkPipelineColorBlendAttachmentState blendAttachment{};
-    if (layout == Layout::Shadow) {
+    if (layout == Layout::Shadow || layout == Layout::Puff) {
         blendAttachment.blendEnable = VK_TRUE;
-        blendAttachment.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
+        blendAttachment.srcColorBlendFactor = layout == Layout::Puff ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
         blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         blendAttachment.colorBlendOp = VK_BLEND_OP_ADD;
         blendAttachment.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
@@ -405,6 +412,7 @@ bool Renderer::uploadScene(const SceneMesh& scene) {
     // The unit shapes share the map's buffers, placed after it.
     SceneMesh shapes;
     indexCount_ = uint32_t(scene.indices.size());
+    chunks_ = scene.chunks;
     for (size_t i = 0; i < size_t(Shape::Count); ++i) {
         const size_t before = shapes.indices.size();
         appendShape(Shape(i), shapes);
@@ -505,6 +513,8 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
     }
     const uint32_t shadowCount = uint32_t(std::min(objects.shadows.size(), DrawList::kMaxShadows));
     if (shadowCount) std::memcpy(static_cast<char*>(f.movingMapped) + kInstanceBytes, objects.shadows.data(), shadowCount * sizeof(ContactShadow));
+    const uint32_t puffCount = uint32_t(std::min(objects.puffs.size(), DrawList::kMaxPuffs));
+    if (puffCount) std::memcpy(static_cast<char*>(f.movingMapped) + kInstanceBytes + kShadowBytes, objects.puffs.data(), puffCount * sizeof(Puff));
 
     VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
@@ -541,7 +551,12 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
     }
 
     vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, worldPipeline_);
-    vkCmdDrawIndexed(f.commands, indexCount_, 1, 0, 0, 0);
+    findVisible(chunks_, u.viewProj, (eyes[0].position + eyes[1].position) * 0.5f, &visible_);
+    trianglesDrawn_ = 0;
+    for (const DrawRange& r : visible_) {
+        vkCmdDrawIndexed(f.commands, r.count, 1, r.first, 0, 0);
+        trianglesDrawn_ += r.count / 3;
+    }
 
     vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, skyPipeline_);
     vkCmdDraw(f.commands, 3, 1, 0, 0);
@@ -550,6 +565,12 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
         vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, shadowPipeline_);
         vkCmdBindVertexBuffers(f.commands, 0, 1, &f.moving.handle, &kInstanceBytes);
         vkCmdDraw(f.commands, 4, shadowCount, 0, 0);
+    }
+    if (puffCount) {  // last, because you can see through them
+        vkCmdBindPipeline(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, puffPipeline_);
+        const VkDeviceSize at = kInstanceBytes + kShadowBytes;
+        vkCmdBindVertexBuffers(f.commands, 0, 1, &f.moving.handle, &at);
+        vkCmdDraw(f.commands, 4, puffCount, 0, 0);
     }
 
     vkCmdEndRenderPass(f.commands);
@@ -581,6 +602,7 @@ void Renderer::shutdown() {
     vkDestroyPipeline(d, skyPipeline_, nullptr);
     vkDestroyPipeline(d, objectPipeline_, nullptr);
     vkDestroyPipeline(d, shadowPipeline_, nullptr);
+    vkDestroyPipeline(d, puffPipeline_, nullptr);
     vkDestroyPipelineLayout(d, pipelineLayout_, nullptr);
     vkDestroyDescriptorPool(d, descriptorPool_, nullptr);
     vkDestroyDescriptorSetLayout(d, setLayout_, nullptr);

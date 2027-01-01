@@ -1,5 +1,4 @@
-// The world geometry. Phase 1 contains one street block, built in code, which
-// is the seed of Raven City. Phase 3 replaces this with streamed map tiles.
+// The world geometry: Raven City, built in code when the game starts.
 //
 // This file knows nothing about Vulkan or OpenXR, so it also builds and runs
 // on a normal computer (see /tests).
@@ -24,6 +23,8 @@ enum class Material : uint8_t {
     Metal = 7,
     Emissive = 8,  // blinks
     Glow = 9,      // steady light
+    Water = 10,
+    Wood = 11,     // floorboards
 };
 
 // 24 bytes. The layout is mirrored in render/renderer.cpp.
@@ -46,9 +47,21 @@ struct Solid {
     bool ladder = false;  // can be climbed anywhere, not only at its top edge
 };
 
+// How a piece of the map depends on distance.
+enum class Detail : uint8_t { Always = 0, Near = 1, Far = 2 };
+
+// One square of the map. Its triangles lie together in the index list, in three
+// runs: always drawn, drawn when near, drawn when far.
+struct Chunk {
+    Vec3 lo, hi;
+    uint32_t first[3] = {}, count[3] = {};
+};
+inline constexpr float kNearDetail = 75.0f;  // metres to the edge of a chunk
+
 struct SceneMesh {
     std::vector<Vertex> vertices;
     std::vector<uint32_t> indices;
+    std::vector<Chunk> chunks;
     std::vector<Solid> solids;  // the ground itself (y = 0) is not listed
     std::vector<Vec3> trees;    // middle of each crown, for the sound of leaves
 };
@@ -75,6 +88,6 @@ Vec3 sunDirection();
 
 // The player starts at the origin, standing in the road, looking down -Z.
 // The server needs only the solids, so it skips the slow light baking.
-SceneMesh buildRavenCityBlock(bool bakeLight = true);
+SceneMesh buildRavenCity(bool bakeLight = true);
 
 }  // namespace vern

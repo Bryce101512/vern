@@ -8,6 +8,7 @@
 #include "../render/draw_list.h"
 #include "../audio/voice_chat.h"
 #include "room_code.h"
+#include "effects.h"
 #include "jeep.h"
 #include "keypad.h"
 #include "online.h"
@@ -34,6 +35,7 @@ public:
     Pose propPose(size_t i) const { return online_.propPose(i); }
     BodyId propBody(size_t i) const { return props_[i].body; }
     std::function<void(uint32_t)> onRoomChanged;  // so the app can remember it
+    const Effects& effects() const { return effects_; }
     VehicleNet jeepLook() const { return online_.jeep(); }
     bool showOwnHead = false;  // used by tests to picture the body from outside
 
@@ -42,7 +44,7 @@ private:
         PropKind kind;
         BodyId body;
         Pose home;
-        float sun = 1.0f;
+        float sun = 1.0f, ambient = 1.0f;
         float quiet = 0;   // seconds until it may make another sound
     };
 
@@ -58,6 +60,9 @@ private:
     void rideJeep(const PlayerInput& input);
     void getOut(const PlayerInput& input);
     void drawJeep(float dt);
+    void dentJeep(const std::vector<PhysicsWorld::Impact>& hits);
+    void useWrench(float dt);
+    float ambientAt(Vec3 point) const;
     float sunAt(Vec3 point) const;
 
     PhysicsWorld physics_;
@@ -73,6 +78,12 @@ private:
     bool exitWasDown_ = false, shiftWasDown_ = false, wasSqueezing_[2] = {};
     float flipped_ = 0;        // seconds the jeep has been lying on its side
     float jeepSun_ = 1, sincePlacard_ = 99;
+    Effects effects_;
+    Dents dents_;              // the jeep's, while we run it
+    bool ranJeep_ = false;
+    float clank_ = 0;
+    Vec3 wrenchWas_;
+    float frameTime_ = 1.0f / 90;
     Keypad keypad_;
     std::string typed_;        // room code so far
     float sinceTyped_ = 0;
@@ -81,7 +92,7 @@ private:
     size_t playersBefore_ = 0;
     DrawList draw_;
     std::vector<Prop> props_;
-    float bodySun_ = 1.0f;
+    float bodySun_ = 1.0f, bodyAmbient_ = 1.0f;
     float handSun_[2] = {1.0f, 1.0f};
     size_t nextProp_ = 0;
 };

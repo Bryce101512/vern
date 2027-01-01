@@ -12,6 +12,7 @@
 #include "../core/math.h"
 #include "draw_list.h"
 #include "../world/scene.h"
+#include "visible.h"
 
 namespace vern {
 
@@ -28,7 +29,7 @@ struct ShaderCode {
 };
 
 struct ShaderSet {
-    ShaderCode worldVert, worldFrag, skyVert, skyFrag, objectVert, objectFrag, shadowVert, shadowFrag;
+    ShaderCode worldVert, worldFrag, skyVert, skyFrag, objectVert, objectFrag, shadowVert, shadowFrag, puffVert, puffFrag;
 };
 
 // The shaders compiled into the app by CMake.
@@ -42,6 +43,8 @@ public:
 
     // Records and submits one stereo frame into targets[targetIndex].
     bool render(uint32_t targetIndex, const EyeView eyes[2], float timeSeconds, const DrawList& objects);
+
+    uint32_t trianglesDrawn() const { return trianglesDrawn_; }  // in the last frame, per eye
 
     // Safe to call at any time, including after a failed init().
     void shutdown();
@@ -74,7 +77,7 @@ private:
         uint32_t firstIndex = 0, indexCount = 0;
         int32_t firstVertex = 0;
     };
-    enum class Layout { None, World, Object, Shadow };
+    enum class Layout { None, World, Object, Shadow, Puff };
 
     bool findMemory(uint32_t typeBits, VkMemoryPropertyFlags wanted, uint32_t* index) const;
     bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, Buffer* out);
@@ -103,6 +106,10 @@ private:
     VkPipeline skyPipeline_ = VK_NULL_HANDLE;
     VkPipeline objectPipeline_ = VK_NULL_HANDLE;
     VkPipeline shadowPipeline_ = VK_NULL_HANDLE;
+    VkPipeline puffPipeline_ = VK_NULL_HANDLE;
+    std::vector<Chunk> chunks_;
+    std::vector<DrawRange> visible_;
+    uint32_t trianglesDrawn_ = 0;
     ShapeRange shapes_[size_t(Shape::Count)];
     Buffer vertices_, indices_;
     uint32_t indexCount_ = 0;

@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "../app/src/main/cpp/core/math.h"
+#include "../app/src/main/cpp/render/visible.h"
 #include "../app/src/main/cpp/world/scene.h"
 
 using namespace vern;
@@ -55,11 +56,11 @@ static void testViewAndSky() {
 
 static void testScene(const char* dumpPath) {
     const auto t0 = std::chrono::steady_clock::now();
-    const SceneMesh s = buildRavenCityBlock();
+    const SceneMesh s = buildRavenCity();
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     std::printf("world: %zu vertices, %zu triangles, built in %.0f ms\n", s.vertices.size(), s.indices.size() / 3, ms);
     EXPECT(s.indices.size() % 3 == 0);
-    EXPECT(s.indices.size() / 3 < 300000);                  // Phase 1 triangle budget
+    EXPECT(s.indices.size() / 3 < 1100000);                 // whole map, in memory
     bool inRange = true, windingOk = true, finite = true;
     int lit = 0, shadowed = 0, wrong = 0;
     for (uint32_t i : s.indices) inRange &= i < s.vertices.size();
@@ -91,10 +92,56 @@ static void testScene(const char* dumpPath) {
     }
 }
 
+// From all over the city: nothing in view may be skipped, and what is drawn must fit the budget.
+static void testVisibility() {
+    const SceneMesh s = buildRavenCity(false);
+    size_t total = 0;
+    for (const Chunk& c : s.chunks) total += c.count[0] + c.count[1] + c.count[2];
+    EXPECT(total == s.indices.size());
+    const FovTan fov{-1.28f, 0.84f, 0.90f, -1.11f}, other{-0.84f, 1.28f, 0.90f, -1.11f};  // like a Quest 3
+    const struct { const char* name; Vec3 at; } spots[] = {{"start", {0, 1.65f, 0}}, {"downtown", {0, 1.65f, -131}}, {"roof", {16, 11.5f, 15}}, {"suburb", {-65, 1.65f, 20}},
+        {"industry", {65, 1.65f, 30}}, {"base", {230, 1.65f, 45}}, {"forest", {-230, 1.65f, 60}}, {"bridge", {0, 1.65f, 200}}, {"tower", {20, 25, -100}}};
+    for (const auto& spot : spots) {
+        uint32_t most = 0;
+        size_t calls = 0;
+        for (int turn = 0; turn < 12; ++turn) {
+            const Quat q = yawRotation(float(turn) * 0.5236f);
+            const Mat4 vp[2] = {projectionFromFov(fov, 0.05f) * viewFromPose(spot.at - rotate(q, {0.032f, 0, 0}), q),
+                                projectionFromFov(other, 0.05f) * viewFromPose(spot.at + rotate(q, {0.032f, 0, 0}), q)};
+            std::vector<DrawRange> seen;
+            findVisible(s.chunks, vp, spot.at, &seen);
+            uint32_t drawn = 0;
+            std::vector<bool> is(s.indices.size() / 3);
+            for (const DrawRange& r : seen) { drawn += r.count / 3; for (uint32_t t = r.first / 3; t < (r.first + r.count) / 3; ++t) is[t] = true; }
+            most = std::max(most, drawn);
+            calls = std::max(calls, seen.size());
+            if (turn % 4) continue;
+            int missing = 0;
+            for (const Chunk& c : s.chunks) {
+                const size_t extra = distanceToBox(spot.at, c.lo, c.hi) < kNearDetail ? 1 : 2;
+                for (size_t part : {size_t(0), extra})
+                    for (uint32_t i = c.first[part]; i < c.first[part] + c.count[part]; i += 3) {
+                        bool in = false;
+                        for (uint32_t k = 0; k < 3; ++k) {
+                            const float* v = s.vertices[s.indices[i + k]].position;
+                            const V4 p = mul(vp[0], {v[0], v[1], v[2]}, 1);
+                            in |= p.w > 0 && std::fabs(p.x) < p.w && std::fabs(p.y) < p.w;
+                        }
+                        missing += in && !is[i / 3];
+                    }
+            }
+            EXPECT(missing == 0);
+        }
+        std::printf("  %-9s at most %6u triangles in %3zu draws\n", spot.name, most, calls);
+        EXPECT(most < 330000 && calls < 420);
+    }
+}
+
 int main(int argc, char** argv) {
     testProjection();
     testViewAndSky();
     testScene(argc > 1 ? argv[1] : nullptr);
+    testVisibility();
     std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

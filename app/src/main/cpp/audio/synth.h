@@ -11,10 +11,10 @@ namespace vern {
 inline constexpr int kSampleRate = 48000;
 
 enum class Sound : uint8_t {
-    StepAsphalt, StepConcrete, StepGrass, Land,
+    StepAsphalt, StepConcrete, StepGrass, StepWater, Land,
     Grab, LadderGrab, LedgeGrab, Throw,
     HitCrate, HitAmmoBox, HitCan, HitBottle, HitBall,
-    Bird, Join, Leave, MicOn, MicOff, Key, Crash, Door,
+    Bird, Join, Leave, MicOn, MicOff, Key, Crash, Door, Repair,
     Count
 };
 

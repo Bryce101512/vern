@@ -168,6 +168,8 @@ struct Mixer::Impl {
     EngineSound engine;
     Placed motor, tyres;
     float turn = 0, rpm = 0, load = 0, skid = 0, motorLow = 0, motorLow2 = 0, airLow = 0, roadLow = 0, squealPhase = 0, squealWander = 0;
+    float fires = 1;
+    int lastCylinder = -1;
     void runEngine(float* out, float* echoIn);
     float windSlow = 0, windGoal = 0.5f, windLow[2] = {}, windMid[2] = {}, hum[2] = {}, leafLow = 0, leafIn = 0;
     int gustIn = 0;
@@ -301,8 +303,12 @@ void Mixer::Impl::runEngine(float* out, float* echoIn) {
         if (turn >= 2.0f) turn -= 2.0f;      // four firings every two turns
         const float beat = turn * 2.0f;
         const int cylinder = int(beat) & 3;
+        if (cylinder != lastCylinder) {
+            lastCylinder = cylinder;
+            fires = std::fabs(random.next()) > (1 - engine.health) * 0.55f ? 1.0f : 0.12f;  // misfire
+        }
         const float t = beat - std::floor(beat);
-        const float thump = (std::exp(-t * (7.0f - 3.0f * load)) - 0.16f) * kUneven[cylinder];
+        const float thump = (std::exp(-t * (7.0f - 3.0f * load)) - 0.16f) * kUneven[cylinder] * fires;
         motorLow += cut * (thump - motorLow);
         motorLow2 += cut * (motorLow - motorLow2);
         const float n = random.next();

@@ -234,7 +234,7 @@ bool XrApp::createSwapchain(JavaVM* vm) {
     std::vector<VkImage> targets;
     for (const auto& image : images_) targets.push_back(image.image);
 
-    const SceneMesh scene = buildRavenCityBlock();
+    const SceneMesh scene = buildRavenCity();
     game_ = std::make_unique<Game>();
     mixer_ = std::make_unique<Mixer>();
     audio_ = std::make_unique<AudioDevice>(mixer_.get(), &microphone_);

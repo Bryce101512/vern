@@ -9,7 +9,7 @@
 
 namespace vern {
 
-enum class PropKind : uint8_t { Crate, AmmoBox, Can, Ball, Bottle, Jeep };
+enum class PropKind : uint8_t { Crate, AmmoBox, Can, Ball, Bottle, Jeep, Wrench };
 
 struct PropSpec {
     PropKind kind;

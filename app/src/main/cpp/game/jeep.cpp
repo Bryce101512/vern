@@ -124,9 +124,43 @@ void Jeep::draw(DrawList& out, Pose pose, const VehicleNet& state, float speed, 
     using namespace jeep;
     const Pose outer = out.space;
     out.space = pose;
-    const auto box = [&](Vec3 c, Vec3 half, Paint p, bool round = false, float taper = 1) {
-        out.add(round ? Shape::RoundedBox : Shape::Cube, {c, {}}, half, p, taper);
+    const Dents& dents = state.dents;
+    // Every body part follows the dents: its middle and its edges move to where
+    // the metal has gone. Crushed metal is darker where the paint has cracked.
+    const auto put = [&](Shape shape, Vec3 c, Vec3 x, Vec3 y, Vec3 z, Paint p, float taper = 1) {
+        if (!dents.empty()) {
+            const Vec3 to = bend(dents, c);
+            const float worn = 1 - std::min(0.55f, length(to - c) * 1.9f);
+            x = (bend(dents, c + x) - bend(dents, c - x)) * 0.5f;
+            y = (bend(dents, c + y) - bend(dents, c - y)) * 0.5f;
+            z = (bend(dents, c + z) - bend(dents, c - z)) * 0.5f;
+            c = to;
+            if (p.material != Material::Glow) p = {p.r * worn, p.g * worn, p.b * worn, p.material};
+        }
+        out.add(shape, c, x, y, z, p, taper);
     };
+    const auto box = [&](Vec3 c, Vec3 half, Paint p, bool round = false, float taper = 1) {
+        bool near = false;
+        for (const Dent& d : dents) near |= length(d.at - c) < 0.95f + length(half);
+        if (!near) { out.add(round ? Shape::RoundedBox : Shape::Cube, {c, {}}, half, p, taper); return; }
+        // Near a dent, big panels are drawn in pieces so that they can crumple.
+        const int nx = std::clamp(int(half.x / 0.14f), 1, 5), ny = std::clamp(int(half.y / 0.14f), 1, 3), nz = std::clamp(int(half.z / 0.14f), 1, 5);
+        const Vec3 h{half.x / float(nx), half.y / float(ny), half.z / float(nz)};
+        for (int i = 0; i < nx; ++i) for (int k = 0; k < ny; ++k) for (int m = 0; m < nz; ++m) {
+            if (i > 0 && i < nx - 1 && k > 0 && k < ny - 1 && m > 0 && m < nz - 1) continue;  // never seen
+            const Vec3 at = c - half + Vec3{h.x * float(2 * i + 1), h.y * float(2 * k + 1), h.z * float(2 * m + 1)};
+            put(nx * ny * nz == 1 && round ? Shape::RoundedBox : Shape::Cube, at, {h.x * 1.03f, 0, 0}, {0, h.y * 1.03f, 0}, {0, 0, h.z * 1.03f}, p, taper);
+        }
+    };
+    const auto bar = [&](Vec3 a, Vec3 b, float r, Paint p) {
+        const Vec3 mid = bend(dents, (a + b) * 0.5f);
+        a = bend(dents, a);
+        b = bend(dents, b);
+        if (dents.empty()) { out.limb(a, b, r, r, p); return; }
+        out.limb(a, mid, r, r, p);
+        out.limb(mid, b, r, r, p, false, true);
+    };
+    const bool frontGone = frontDamage(dents) > 0.42f, rearGone = rearDamage(dents) > 0.42f;  // parts that have fallen off
     const auto mirrored = [&](Vec3 c, Vec3 half, Paint p, bool round = false) {
         box(c, half, p, round);
         box({-c.x, c.y, c.z}, half, p, round);
@@ -137,8 +171,9 @@ void Jeep::draw(DrawList& out, Pose pose, const VehicleNet& state, float speed, 
     box({0, 0.74f, -1.90f}, {0.56f, 0.17f, 0.03f}, kBodyDark);
     for (int i = -3; i <= 3; ++i) box({0.055f * float(i), 0.78f, -1.935f}, {0.012f, 0.11f, 0.006f}, kBlack);  // grille
     for (int s = -1; s <= 1; s += 2) {
-        out.add(Shape::Cylinder, {float(s) * 0.40f, 0.78f, -1.93f}, {0.088f, 0, 0}, {0, 0, -0.022f}, {0, 0.088f, 0}, {0.55f, 0.55f, 0.50f});
-        out.add(Shape::Cylinder, {float(s) * 0.66f, 0.62f, 1.925f}, {0.045f, 0, 0}, {0, 0, 0.012f}, {0, -0.045f, 0},
+        put(Shape::Cylinder, {float(s) * 0.40f, 0.78f, -1.93f}, {0.088f, 0, 0}, {0, 0, -0.022f}, {0, 0.088f, 0},
+            length(bend(dents, {float(s) * 0.40f, 0.78f, -1.93f}) - Vec3{float(s) * 0.40f, 0.78f, -1.93f}) > 0.07f ? kBlack : Paint{0.55f, 0.55f, 0.50f});
+        put(Shape::Cylinder, {float(s) * 0.66f, 0.62f, 1.925f}, {0.045f, 0, 0}, {0, 0, 0.012f}, {0, -0.045f, 0},
                 state.brake > 0.05f ? Paint{1.0f, 0.05f, 0.03f, Material::Glow} : Paint{0.25f, 0.02f, 0.02f});
     }
     box({0, 0.53f, 0.32f}, {0.72f, 0.03f, 1.02f}, kBodyDark);                    // floor
@@ -151,19 +186,21 @@ void Jeep::draw(DrawList& out, Pose pose, const VehicleNet& state, float speed, 
     box({0, 0.76f, 1.88f}, {0.76f, 0.24f, 0.025f}, kBody);                       // tailgate
     mirrored({0.72f, 0.865f, kFrontAxle}, {0.16f, 0.022f, 0.50f}, kBodyDark, true);
     mirrored({0.70f, 0.90f, kRearAxle}, {0.11f, 0.07f, 0.46f}, kBodyDark, true); // rear wheel boxes
-    box({0, 0.53f, -1.97f}, {0.72f, 0.055f, 0.05f}, kSteelPaint);                // bumpers
-    box({0, 0.53f, 1.96f}, {0.72f, 0.05f, 0.04f}, kSteelPaint);
-    out.add(Shape::Cylinder, {0.30f, 0.98f, 2.02f}, {0.36f, 0, 0}, {0, 0, 0.10f}, {0, -0.36f, 0}, kTyre);  // spare
-    out.add(Shape::Cylinder, {0.30f, 0.98f, 2.08f}, {0.21f, 0, 0}, {0, 0, 0.016f}, {0, -0.21f, 0}, kBodyDark);
+    if (!frontGone) box({0, 0.53f, -1.97f}, {0.72f, 0.055f, 0.05f}, kSteelPaint);                // bumpers
+    if (!rearGone) box({0, 0.53f, 1.96f}, {0.72f, 0.05f, 0.04f}, kSteelPaint);
+    if (!rearGone) {
+    put(Shape::Cylinder, {0.30f, 0.98f, 2.02f}, {0.36f, 0, 0}, {0, 0, 0.10f}, {0, -0.36f, 0}, kTyre);  // spare
+    put(Shape::Cylinder, {0.30f, 0.98f, 2.08f}, {0.21f, 0, 0}, {0, 0, 0.016f}, {0, -0.21f, 0}, kBodyDark);
+    }
 
     // Windscreen frame (you look through it, so no glass to smear the view) and roll bar.
     const Paint frame = kBodyDark;
-    out.limb({-0.68f, 1.00f, -0.70f}, {-0.64f, 1.60f, -0.60f}, 0.022f, 0.022f, frame);
-    out.limb({0.68f, 1.00f, -0.70f}, {0.64f, 1.60f, -0.60f}, 0.022f, 0.022f, frame);
-    out.limb({-0.64f, 1.60f, -0.60f}, {0.64f, 1.60f, -0.60f}, 0.022f, 0.022f, frame);
-    out.limb({-0.70f, 0.95f, 0.62f}, {-0.62f, 1.78f, 0.62f}, 0.028f, 0.028f, kBlack);
-    out.limb({0.70f, 0.95f, 0.62f}, {0.62f, 1.78f, 0.62f}, 0.028f, 0.028f, kBlack);
-    out.limb({-0.62f, 1.78f, 0.62f}, {0.62f, 1.78f, 0.62f}, 0.028f, 0.028f, kBlack);
+    bar({-0.68f, 1.00f, -0.70f}, {-0.64f, 1.60f, -0.60f}, 0.022f, frame);
+    bar({0.68f, 1.00f, -0.70f}, {0.64f, 1.60f, -0.60f}, 0.022f, frame);
+    bar({-0.64f, 1.60f, -0.60f}, {0.64f, 1.60f, -0.60f}, 0.022f, frame);
+    bar({-0.70f, 0.95f, 0.62f}, {-0.62f, 1.78f, 0.62f}, 0.028f, kBlack);
+    bar({0.70f, 0.95f, 0.62f}, {0.62f, 1.78f, 0.62f}, 0.028f, kBlack);
+    bar({-0.62f, 1.78f, 0.62f}, {0.62f, 1.78f, 0.62f}, 0.028f, kBlack);
 
     // Dashboard with working instruments.
     box({0, 1.00f, -0.66f}, {0.72f, 0.10f, 0.06f}, kBodyDark, true);
@@ -195,6 +232,11 @@ void Jeep::draw(DrawList& out, Pose pose, const VehicleNet& state, float speed, 
     // Pedals move with your triggers. Gear lever follows the gear.
     box({-0.30f, 0.66f, -0.60f + 0.045f * state.throttle}, {0.030f, 0.055f, 0.008f}, kSteelPaint);
     box({-0.42f, 0.68f, -0.60f + 0.035f * state.brake}, {0.040f, 0.040f, 0.008f}, kSteelPaint);
+    if (engineHealth(dents) < 0.60f) {
+        const bool bad = engineHealth(dents) < 0.25f;
+        drawText(out, "ENGINE DAMAGED", {0.38f, 1.02f, -0.592f}, right, up, 0.022f, {1.0f, 0.20f, 0.04f, Material::Glow});
+        drawText(out, bad ? "GET OUT AND USE A WRENCH" : "A WRENCH WILL FIX IT", {0.38f, 0.98f, -0.592f}, right, up, 0.014f, dim);
+    }
     const float lean = state.gear < 0 ? 0.07f : -0.05f;
     out.limb({0, 0.60f, -0.10f}, {0, 0.90f, -0.10f + lean}, 0.010f, 0.009f, kSteelPaint, false, false);
     out.ball({0, 0.91f, -0.10f + lean}, 0.026f, kBlack);
@@ -215,12 +257,16 @@ void Jeep::draw(DrawList& out, Pose pose, const VehicleNet& state, float speed, 
     // Road wheels: springs, steering and rolling.
     roll_ = std::fmod(roll_ - speed / jeep::kWheelRadius * dt, 6.2831853f);
     for (int i = 0; i < 4; ++i) {
-        const Vec3 c = wheelTop(i) - Vec3{0, state.spring[i], 0};
+        const Vec3 rest = wheelTop(i) - Vec3{0, state.spring[i], 0}, c = rest + (bend(dents, rest) - rest) * 0.35f;
         const Quat turn = yawRotation(roadAngle(i, state.wheel / kMaxWheelTurn));
         const float side = i & 1 ? 1.0f : -1.0f;
-        const Vec3 axle = rotate(turn, {side, 0, 0});
+        Vec3 axle = rotate(turn, {side, 0, 0});
+        const bool flat = tyreFlat(dents, i);
+        if (flat) axle = normalize(axle + Vec3{0, std::sin(roll_) * 0.10f + side * 0.10f, std::cos(roll_) * 0.10f});  // buckled: it wobbles
         const Quat spun = turn * about({1, 0, 0}, roll_);
-        const Vec3 u = rotate(spun, {0, 1, 0}), v = rotate(spun, {0, 0, 1});
+        Vec3 u = rotate(spun, {0, 1, 0});
+        u = normalize(u - axle * dot(u, axle));
+        const Vec3 v = cross(axle, u) * side;
         out.add(Shape::Cylinder, c, u * jeep::kWheelRadius, axle * (kWheelWidth * 0.5f), v * (-side * jeep::kWheelRadius), kTyre);
         out.add(Shape::Cylinder, c + axle * 0.10f, u * 0.225f, axle * 0.022f, v * (-side * 0.225f), kBodyDark);
         for (int k = 0; k < 5; ++k) {  // wheel nuts and tread make the rolling visible

@@ -36,6 +36,9 @@ public:
         u16(uint16_t(clampf(v.rpm, 0, 9000)));
         u8(uint8_t(v.gear + 1));
         for (float s : v.spring) unit(s * 2.0f);
+        const auto small = [&](Vec3 p, float most) { for (float x : {p.x, p.y, p.z}) u8(uint8_t(int8_t(std::lround(clampf(x / most, -1, 1) * 127.0f)))); };
+        u8(uint8_t(std::min(v.dents.size(), kMaxDents)));
+        for (size_t i = 0; i < std::min(v.dents.size(), kMaxDents); ++i) { small(v.dents[i].at, 2.6f); small(v.dents[i].push, 0.5f); }
     }
     void sounds(const std::vector<WorldSound>& list) {
         u8(uint8_t(list.size()));
@@ -102,6 +105,10 @@ public:
         v.gear = int(u8()) - 1;
         if (v.gear > 8) ok_ = false;
         for (float& s : v.spring) s = unit() * 0.5f;
+        const auto small = [&](float most) { Vec3 p; for (float* x : {&p.x, &p.y, &p.z}) *x = float(int8_t(u8())) / 127.0f * most; return p; };
+        const size_t count = u8();
+        if (count > kMaxDents) ok_ = false;
+        for (size_t i = 0; i < count && ok_; ++i) { Dent d; d.at = small(2.6f); d.push = small(0.5f); v.dents.push_back(d); }
         return v;
     }
     void sounds(std::vector<WorldSound>* list) {
@@ -150,6 +157,7 @@ Bytes encode(const ClientState& m) {
     for (const PropNet& p : m.props) w.prop(p);
     w.sounds(m.sounds);
     w.car(m.jeep);
+    w.unit(m.repair);
     return w.out;
 }
 Bytes encode(const Snapshot& m) {
@@ -186,6 +194,7 @@ bool decode(const Bytes& b, ClientState* m) {
     for (int i = 0; i < n && r.ok(); ++i) m->props.push_back(r.prop());
     r.sounds(&m->sounds);
     m->jeep = r.car();
+    m->repair = r.unit();
     return r.done();
 }
 bool decode(const Bytes& b, Snapshot* m) {

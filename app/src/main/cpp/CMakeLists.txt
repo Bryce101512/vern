@@ -17,7 +17,7 @@ set(SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 file(MAKE_DIRECTORY "${SHADER_OUT}")
 set(SHADER_INCLUDES "${SHADER_DIR}/frame.glsl" "${SHADER_DIR}/surface.glsl")
 set(SHADER_OUTPUTS "")
-foreach(name world.vert world.frag sky.vert sky.frag object.vert object.frag shadow.vert shadow.frag)
+foreach(name world.vert world.frag sky.vert sky.frag object.vert object.frag shadow.vert shadow.frag puff.vert puff.frag)
     add_custom_command(
         OUTPUT "${SHADER_OUT}/${name}.inc"
         COMMAND "${GLSLC}" --target-env=vulkan1.1 -O -mfmt=num -I "${SHADER_DIR}"
@@ -49,6 +49,8 @@ add_library(vern SHARED
     audio/mixer.cpp
     audio/synth.cpp
     audio/voice_chat.cpp
+    game/damage.cpp
+    game/effects.cpp
     game/game.cpp
     game/game_jeep.cpp
     game/jeep.cpp
@@ -70,7 +72,12 @@ add_library(vern SHARED
     render/shaders_builtin.cpp
     render/shapes.cpp
     render/text.cpp
+    render/visible.cpp
+    world/builder.cpp
+    world/buildings.cpp
+    world/city.cpp
     world/scene.cpp
+    world/terrain.cpp
     xr/xr_app.cpp
     xr/xr_input.cpp
     ${SHADER_OUTPUTS})

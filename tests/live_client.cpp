@@ -110,7 +110,7 @@ int main(int argc, char** argv) {
         JavaVMInitArgs args{JNI_VERSION_1_6, jint(options.size()), options.data(), JNI_FALSE};
         if (JNI_CreateJavaVM(&vm, reinterpret_cast<void**>(&env), &args) != JNI_OK) return 2;
     }
-    const SceneMesh scene = buildRavenCityBlock(false);
+    const SceneMesh scene = buildRavenCity(false);
     std::vector<std::unique_ptr<NetClient>> links;
     std::vector<std::unique_ptr<Game>> games;
     std::vector<std::unique_ptr<Parrot>> parrots;

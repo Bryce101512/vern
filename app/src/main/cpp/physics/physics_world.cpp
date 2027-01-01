@@ -33,6 +33,7 @@
 #include <Jolt/RegisterTypes.h>
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <utility>
 
@@ -84,13 +85,19 @@ class LooseObjects final : public JPH::ObjectLayerFilter {
 class KnockListener final : public JPH::ContactListener {
 public:
     std::vector<PhysicsWorld::Impact> knocks;
+    static float weight(const JPH::Body& other, const JPH::Body& self) {
+        if (!other.IsDynamic()) return 1;
+        const float a = other.GetMotionProperties()->GetInverseMass(), b = self.GetMotionProperties()->GetInverseMass();
+        return a + b > 0 ? b / (a + b) : 1;
+    }
     void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& m, JPH::ContactSettings&) override {
         const JPH::RVec3 at = m.GetWorldSpaceContactPointOn1(0);
         const float speed = std::fabs((b.GetPointVelocity(at) - a.GetPointVelocity(at)).Dot(m.mWorldSpaceNormal));
         if (speed < 0.35f || knocks.size() > 64) return;
         for (const JPH::Body* body : {&a, &b})
             if (body->GetObjectLayer() == layer::Moving || body->GetObjectLayer() == layer::Held || body->GetObjectLayer() == layer::Vehicle)
-                knocks.push_back({body->GetID().GetIndexAndSequenceNumber(), fromJolt(JPH::Vec3(at)), speed});
+                knocks.push_back({body->GetID().GetIndexAndSequenceNumber(), fromJolt(JPH::Vec3(at)), speed,
+                                  fromJolt(m.mWorldSpaceNormal) * (body == &a ? -1.0f : 1.0f), weight(body == &a ? b : a, *body)});
     }
 };
 
@@ -113,7 +120,9 @@ public:
 };
 
 struct PhysicsWorld::Impl {
+    std::shared_ptr<const Map> map;
     std::map<BodyId, JPH::Ref<JPH::VehicleConstraint>> cars;
+    std::map<BodyId, std::array<float, 4>> tyres;
     KnockListener knocks;
     JPH::BroadPhaseLayerInterfaceTable phases{layer::Count, phase::Count};
     JPH::ObjectLayerPairFilterTable pairs{layer::Count};
@@ -184,29 +193,50 @@ PhysicsWorld::~PhysicsWorld() {
     }
 }
 
-void PhysicsWorld::addSolids(const std::vector<Solid>& solids) {
+struct PhysicsWorld::Map {
+    JPH::RefConst<JPH::Shape> boxes, land;
+};
+
+std::shared_ptr<const PhysicsWorld::Map> PhysicsWorld::makeMap(const std::vector<Solid>& solids, const CountryHills& land) {
+    startJoltOnce();
+    auto map = std::make_shared<Map>();
+    JPH::StaticCompoundShapeSettings parts;
     const auto add = [&](Vec3 lo, Vec3 hi) {
         const Vec3 half = (hi - lo) * 0.5f;
         const float rounding = std::min(0.02f, 0.3f * std::min({half.x, half.y, half.z}));
-        JPH::BodyCreationSettings s(new JPH::BoxShape(toJolt(half), rounding), toJolt((lo + hi) * 0.5f),
-                                    JPH::Quat::sIdentity(), JPH::EMotionType::Static, layer::Static);
-        s.mFriction = 0.8f;
-        impl_->bodies().CreateAndAddBody(s, JPH::EActivation::DontActivate);
+        parts.AddShape(toJolt((lo + hi) * 0.5f), JPH::Quat::sIdentity(), new JPH::BoxShape(toJolt(half), rounding));
     };
-    add({-1000, -2, -1000}, {1000, 0, 1000});
+    // Flat ground on both sides of the river, and the river's bed.
+    add({-1000, -4, -1000}, {1000, 0, kRiverZ - kRiverHalf});
+    add({-1000, -4, kRiverZ + kRiverHalf}, {1000, 0, 1000});
+    add({-1000, -4, kRiverZ - kRiverHalf}, {1000, kRiverBed, kRiverZ + kRiverHalf});
     for (const Solid& s : solids) add(s.lo, s.hi);
-    impl_->system.OptimizeBroadPhase();
+    map->boxes = parts.Create().Get();
+
+    // Everything that slopes: river banks and hills.
+    JPH::VertexList vertices;
+    for (Vec3 p : land.points) vertices.push_back({p.x, p.y, p.z});
+    JPH::IndexedTriangleList list;
+    for (size_t i = 0; i + 2 < land.triangles.size(); i += 3) {
+        const uint32_t a = land.triangles[i], b = land.triangles[i + 1], c = land.triangles[i + 2];
+        const auto flatHere = [&](uint32_t k) { return std::fabs(land.points[k].y) < 0.03f || land.points[k].y < kRiverBed + 0.01f; };
+        const bool level = std::fabs(land.points[a].y - land.points[b].y) + std::fabs(land.points[a].y - land.points[c].y) < 0.001f;
+        if (!(level && flatHere(a))) list.push_back({a, b, c, 0});
+    }
+    JPH::MeshShapeSettings mesh(std::move(vertices), std::move(list));
+    mesh.Sanitize();
+    map->land = mesh.Create().Get();
+    return map;
 }
 
-void PhysicsWorld::addGround(const std::vector<Vec3>& points, const std::vector<uint32_t>& triangles) {
-    JPH::VertexList vertices;
-    for (Vec3 p : points) vertices.push_back({p.x, p.y, p.z});
-    JPH::IndexedTriangleList list;
-    for (size_t i = 0; i + 2 < triangles.size(); i += 3) list.push_back({triangles[i], triangles[i + 1], triangles[i + 2], 0});
-    JPH::MeshShapeSettings mesh(std::move(vertices), std::move(list));
-    JPH::BodyCreationSettings s(mesh.Create().Get(), JPH::Vec3::sZero(), JPH::Quat::sIdentity(), JPH::EMotionType::Static, layer::Static);
-    s.mFriction = 0.8f;
-    impl_->bodies().CreateAndAddBody(s, JPH::EActivation::DontActivate);
+void PhysicsWorld::addMap(const std::shared_ptr<const Map>& map) {
+    impl_->map = map;
+    for (const JPH::Shape* shape : {map->boxes.GetPtr(), map->land.GetPtr()}) {
+        JPH::BodyCreationSettings s(shape, JPH::Vec3::sZero(), JPH::Quat::sIdentity(), JPH::EMotionType::Static, layer::Static);
+        s.mFriction = 0.8f;
+        impl_->bodies().CreateAndAddBody(s, JPH::EActivation::DontActivate);
+    }
+    impl_->system.OptimizeBroadPhase();
 }
 
 // ------------------------------------------------------------ loose objects
@@ -355,15 +385,17 @@ BodyId PhysicsWorld::addJeep(Pose pose) {
     JPH::Ref<VehicleConstraint> constraint = new VehicleConstraint(*chassis, car);
     constraint->SetVehicleCollisionTester(new VehicleCollisionTesterCastCylinder(layer::Vehicle, 0.06f));
     VehicleConstraint* self = constraint;
-    constraint->SetCombineFriction([self](uint wheel, float& along, float& across, const Body&, const SubShapeID&) {
+    const BodyId id = chassis->GetID().GetIndexAndSequenceNumber();
+    std::array<float, 4>* tyres = &(w.tyres[id] = {1, 1, 1, 1});
+    constraint->SetCombineFriction([self, tyres](uint wheel, float& along, float& across, const Body&, const SubShapeID&) {
         const Vec3 at = fromJolt(JPH::Vec3(self->GetWheel(wheel)->GetContactPosition()));
-        const float grip = surfaceAt(at) == Surface::Grass ? 0.62f : 1.0f;
+        const Surface surface = surfaceAt(at);
+        const float grip = (surface == Surface::Grass ? 0.62f : surface == Surface::Dirt ? 0.75f : surface == Surface::Water ? 0.55f : 1.0f) * (*tyres)[wheel];
         along *= grip;
         across *= grip;
     });
     w.system.AddConstraint(constraint);
     w.system.AddStepListener(constraint);
-    const BodyId id = chassis->GetID().GetIndexAndSequenceNumber();
     w.cars[id] = constraint;
     return id;
 }
@@ -372,7 +404,11 @@ void PhysicsWorld::drive(BodyId id, float throttle, float steer, float brake, fl
     JPH::VehicleConstraint& car = *impl_->cars.at(id);
     static_cast<JPH::WheeledVehicleController*>(car.GetController())->SetDriverInput(throttle, steer, brake, handbrake);
     if (std::fabs(throttle) + std::fabs(steer) > 0.01f) impl_->bodies().ActivateBody(JPH::BodyID(id));
+    const float deep = kWaterLevel - pose(id).position.y;  // fording the river takes effort
+    if (deep > 0) impl_->bodies().AddForce(JPH::BodyID(id), toJolt(velocity(id) * (-jeep::kMass * 1.1f * std::min(deep, 1.0f))), JPH::EActivation::DontActivate);
 }
+
+void PhysicsWorld::setTyreGrip(BodyId id, int wheel, float grip) { impl_->tyres.at(id)[size_t(wheel)] = grip; }
 
 PhysicsWorld::VehicleState PhysicsWorld::vehicle(BodyId id) const {
     const JPH::VehicleConstraint& car = *impl_->cars.at(id);

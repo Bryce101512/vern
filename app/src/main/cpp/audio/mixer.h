@@ -40,6 +40,7 @@ struct EngineSound {
     float skid = 0;           // tyres sliding, 0 to 1
     float speed = 0;          // metres per second, for road noise
     float blocked = 0;
+    float health = 1;         // a damaged engine misses beats and rattles
 };
 
 class Mixer {

@@ -3,15 +3,30 @@
 Native VR combat game for Meta Quest 3. C++20, OpenXR and Vulkan. No game engine.
 
 **Current stage: multiplayer prototype with a drivable jeep.** You and up to seven others
-share the first streets of Raven City in a private room. Everyone sees each other's head,
+share Raven City in a private room. Everyone sees each other's head,
 hands, body and movement, and every loose object is shared: pick it up, throw it, catch it,
 hand it over or knock it down. One of you can drive the jeep while up to three ride along.
 You can talk to each other, and the world has sound. A dedicated server hosts it all.
-There are no weapons yet, and the jeep does not show damage yet.
+There are no weapons yet, and nobody can be hurt.
 
 ![Computer preview of the starting view](docs/preview.png)
 
 *Rendered on a computer by the game's own renderer. It is not a headset capture.*
+
+![Raven City from above](docs/city.png)
+
+## Raven City
+
+| Direction from the start | What is there |
+|---|---|
+| North (ahead of you) | Downtown: towers on a grid of streets |
+| West (left) | Suburb with houses, then a forest with dirt tracks and a cabin |
+| East (right) | Warehouses, a factory, a container yard and a garage, then the military base with a hangar, barracks, watchtowers and a helicopter pad |
+| South (behind you) | The river, a bridge, and a farm |
+
+About 30 buildings have rooms, stairs and furniture, including the red one on the left and the
+one on the right of the starting street; towers with flat painted windows are closed. You can
+drive into the warehouses, and ford the river slowly.
 
 ## Controls (Touch controllers)
 
@@ -48,7 +63,13 @@ seat beside it; the front left one is the driver's.
 It behaves like a car: the steering wheel turns 450 degrees each way, the front wheels up
 to 35 degrees, and the wheel straightens itself as you roll. Tyres slide if you ask too much of them and
 grip less on grass. If it ends up on its roof, stay in the driver's seat for two seconds.
-The road past the checkpoint leads to a loop around the town.
+
+**Crashes** bend the jeep where it was hit. A crushed front weakens the engine, which smokes, then
+burns; a bent front pulls to one side; a hard hit on a wheel flattens the tyre. It always keeps
+enough power to limp home. To mend it, get out and work a wrench against the body. There is
+one on the table at the start and one in the garage (east, on the industrial lane).
+
+![A wrecked jeep](docs/damage.png)
 
 To climb over a wall or barrier, grab its top edge and pull down. Things to try: the
 table in front of you, the crates, the barrier, and the ladder to the red building's roof.
@@ -102,6 +123,9 @@ It redeploys on every push, which drops players for a moment; they reconnect by 
 | Two players with network delay: seeing each other, throwing, catching, grabbing the same object, handing over, dropouts, garbage data (`tests/test_online.cpp`) | Pass |
 | Jeep: getting in and out, steering with both hands and hand over hand, speed, braking, sliding, kerbs, walls, hills, righting itself (`tests/test_game.cpp`) | Pass |
 | Jeep with two players: riding along, both reaching for one seat, a driver dropping out (`tests/test_online.cpp`) | Pass |
+| Crash damage, smoke, mending with a wrench, and both players seeing the same damage | Pass |
+| The city: nothing in view is ever skipped, and at most about 225,000 triangles are drawn from nine test places | Pass |
+| Walking in through a door and up three flights of stairs to a roof | Pass |
 | Private rooms on a real server: two rooms at once, full rooms, guessing codes | Pass |
 | Sound: direction, distance, walls, echoes, loudness, voice quality under an uneven network (`tests/test_sound.cpp`) | Pass, measured by computer, not by ear |
 | Encrypted connection with the headset's own network code, including refusing fake servers | Pass |
@@ -178,7 +202,8 @@ such app from its store, so the `adb` route above is the dependable one.
 - [ ] Your hands stay on the steering wheel and turning it feels natural
 - [ ] The speed feels right, and braking is not uncomfortable
 - [ ] A friend in the other seat sees the same drive, without shaking
-- [ ] The frame rate stays at 90, also on the loop road
+- [ ] The frame rate (small number at the top of the board) stays at 90 or at least 72
+- [ ] Driving downtown, in smoke and in the forest stays smooth
 
 ## If something goes wrong
 
