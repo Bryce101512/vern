@@ -39,6 +39,7 @@ drive into the warehouses, and ford the river slowly.
 | Grip | Grab an object, a ladder or a ledge. Let go while moving your hand to throw |
 | Grip with both hands | Carry one object together |
 | X | Mute or unmute your microphone |
+| Menu button (left hand, ☰) | Opens a small panel. Press **RESPAWN ME** or **RESPAWN HELICOPTER** with a fingertip, even in the air |
 | Trigger | Closes the index finger (used for more in later phases) |
 
 ### Driving the jeep
@@ -84,7 +85,7 @@ three more people can come along. The rotor takes about seven seconds to get up 
 | Left hand: grip the yellow lever beside your seat | Lift it to go up, lower it to come down |
 | Right hand: grip the stick and tilt your wrist, or lean it with your arm | It rolls or pitches that way for as long as you lean it, right round if you let it |
 | Twist the stick, or left thumbstick left / right | Turn |
-| Right trigger | The two miniguns on the nose: 40 rounds a second, so loud that you cannot hear your friends. Seven seconds without a break overheats them |
+| Right trigger | The two miniguns on the nose: 100 rounds a second, so loud that you cannot hear your friends. Ten seconds without a break overheats them |
 | B | Training mode on or off |
 | A | Get out, on the ground |
 
@@ -99,6 +100,11 @@ If the pilot loses connection in the air, it lands itself.
 
 To climb over a wall or barrier, grab its top edge and pull down. Things to try: the
 table in front of you, the crates, the barrier, and the ladder to the red building's roof.
+
+![The menu panel in the helicopter](docs/menu.png)
+
+Respawning brings you back to the start with the guns you carry. A new helicopter appears on its pad, and if you were flying you stay in
+your seat. Nobody else can take it away while you are flying.
 
 Bare-hand tracking is not supported yet; controllers are required.
 

@@ -75,6 +75,9 @@ public:
     bool hasOther(size_t index) const;  // somebody else has taken it
     bool nudge(size_t index);  // we are about to push this. False if somebody else has it.
 
+    // From the menu. The next message tells the server, and carries where we are by then.
+    void cameHome() { respawn_ |= kRespawnMe; }
+    void newHelicopter();
     void mendCar(size_t index, float amount) { repair_ += amount; repairing_ = uint8_t(index); }
     bool takeSeatLost() { return std::exchange(seatLost_, false); }  // someone else sat there first
     const std::vector<std::unique_ptr<Remote>>& others() const { return others_; }
@@ -126,6 +129,7 @@ private:
     bool seatLost_ = false;
     float repair_ = 0;
     uint8_t repairing_ = 0;
+    uint8_t respawn_ = 0;
     std::deque<std::pair<double, CarShape>> shapes_;  // bent cars, waiting for the picture to catch up
     std::vector<WorldSound> outbox_, due_;
     std::deque<std::pair<double, WorldSound>> early_;  // waiting for the picture to catch up

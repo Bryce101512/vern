@@ -277,6 +277,36 @@ void Effects::impact(Vec3 at, Vec3 normal, int what, float size) {
     }
 }
 
+void Effects::minigunHit(Vec3 at, Vec3 normal, int what) {
+    Particle flash{};
+    flash.position = at + normal * 0.04f;
+    flash.size = range(0.10f, 0.20f);
+    flash.life = 0.05f;
+    flash.drag = 0.1f;
+    flash.r = flash.g = flash.b = 1;
+    flash.density = what == 3 ? 0 : 0.8f;
+    flash.seed = random(); flash.turn = random();
+    flash.glow = true;
+    flash.flame = 170;
+    if (what != 3) add(flash);
+    Particle p{};
+    p.position = at + normal * 0.08f;
+    p.velocity = normal * range(2.5f, 6.0f) + scatter(1.0f) + Vec3{0, 0.8f, 0};
+    p.size = range(0.08f, 0.16f);
+    p.grow = range(0.9f, 1.7f);
+    p.life = range(0.6f, 1.1f);
+    p.rise = what == 3 ? -7.0f : -0.5f;
+    p.drag = 3.5f;
+    if (what == 2) { p.r = 0.24f; p.g = 0.19f; p.b = 0.12f; }
+    else if (what == 3) { p.r = p.g = 0.55f; p.b = 0.58f; }
+    else if (what == 1) { p.r = p.g = p.b = 0.25f; }
+    else { p.r = 0.42f; p.g = 0.39f; p.b = 0.35f; }
+    p.density = what == 1 ? 0.25f : 0.60f;
+    p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
+    p.soft = 0.03f;
+    add(p);
+}
+
 void Effects::casing(Vec3 at, Vec3 velocity, bool shell, const PhysicsWorld& physics) {
     if (bits_.size() >= kMostBits) bits_.erase(bits_.begin());
     const float ground = at.y - physics.raycast(at, {0, -1, 0}, 8.0f, true) + 0.006f;

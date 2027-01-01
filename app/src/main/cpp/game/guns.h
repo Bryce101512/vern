@@ -25,7 +25,7 @@ struct Gun {
 
 struct Bullet {
     Vec3 position, velocity;
-    float age = 0;
+    float age = 0;            // below zero: has yet to leave the barrel
     GunKind gun = GunKind::Pistol;
     int shooter = -1;         // -1 is us
     size_t ignore = size_t(-1);  // the vehicle it was fired from

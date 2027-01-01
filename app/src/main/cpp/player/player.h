@@ -39,6 +39,7 @@ struct PlayerInput {
     bool reload = false;         // Y: for a gun in the left hand
     bool reloadRight = false;    // B, while the right hand holds a gun
     bool handbrake = false;
+    bool menu = false;           // left hand: opens the small panel
 };
 
 enum class Stance { Stand, Crouch, Prone };
@@ -64,7 +65,7 @@ public:
     void takeAway(BodyId body);  // someone else got it first
     // Guns are placed by game/game_guns.cpp rather than pulled along, and the second hand steadies instead of carrying.
     std::function<bool(BodyId)> isGun;
-    void drop(PhysicsWorld& physics) { for (int i = 0; i < 2; ++i) if (hands_[i].held != kNoBody) letGo(i, physics, false); }
+    void drop(PhysicsWorld& physics, bool gunsToo = true) { for (int i = 0; i < 2; ++i) if (hands_[i].held != kNoBody && (gunsToo || !isGun || !isGun(hands_[i].held))) letGo(i, physics, false); }
 
     // Sitting in a vehicle. Tracking space is fixed to the car from the moment
     // you sit, so turning your real head looks around the cabin.

@@ -18,7 +18,7 @@ add_library(vern_logic STATIC
     ${SRC}/audio/mixer.cpp ${SRC}/audio/synth.cpp ${SRC}/audio/recordings.S ${SRC}/audio/voice_chat.cpp
     ${SRC}/game/car_skin.cpp ${SRC}/game/effects.cpp ${SRC}/game/game.cpp ${SRC}/game/game_jeep.cpp ${SRC}/game/jeep.cpp
     ${SRC}/game/helicopter.cpp
-    ${SRC}/game/game_heli.cpp ${SRC}/game/keypad.cpp ${SRC}/game/room_code.cpp ${SRC}/game/online.cpp ${SRC}/game/props.cpp ${SRC}/game/soundscape.cpp
+    ${SRC}/game/game_heli.cpp ${SRC}/game/keypad.cpp ${SRC}/game/quick_menu.cpp ${SRC}/game/room_code.cpp ${SRC}/game/online.cpp ${SRC}/game/props.cpp ${SRC}/game/soundscape.cpp
     ${SRC}/net/net_client.cpp ${SRC}/net/plain_stream.cpp ${SRC}/net/protocol.cpp ${SRC}/net/server_world.cpp ${SRC}/net/websocket.cpp
     ${SRC}/render/text.cpp ${SRC}/render/visible.cpp ${SRC}/physics/car_model.cpp
     ${SRC}/physics/helicopter.cpp

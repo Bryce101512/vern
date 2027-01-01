@@ -128,6 +128,38 @@ void ServerWorld::release(Prop& prop) {
     physics_.setMotion(prop.body, false, true);  // also wakes it, so the change is sent
 }
 
+void ServerWorld::newHelicopter(double now) {
+    Prop& heli = props_[kHeli];
+    wreckAlone_ = 0;
+    physics_.teleport(heli.body, heli.home);
+    physics_.setVelocity(heli.body, {}, {});
+    physics_.setMetal(heli.body, {});
+    showShape(kHeli, -1);
+    heli_ = {};
+    wear_[1] = 0;
+    heli.changedAt = now;
+}
+
+// Asked for with the menu.
+void ServerWorld::respawn(int id, uint8_t what, double now) {
+    Player& p = players_[id];
+    if (what & kRespawnMe) {
+        p.state.seat = 0;
+        p.health = 100;
+        p.downAt = -1;
+        p.hurtBy = kNobody;
+        p.homeUntil = now + 4;
+        for (Prop& prop : props_) if (prop.owner == id && isGun(prop.kind)) prop.moved = true;  // the guns they carry come along
+    }
+    Prop& heli = props_[kHeli];
+    if ((what & kRespawnHeli) && now - p.renewedAt > 1 && !(heli.owner != kNobody && heli.owner != id && heli.claim == Claim::Hold)) {  // not from under another pilot
+        p.renewedAt = now;
+        if (heli.owner != kNobody && heli.owner != id) release(heli);
+        newHelicopter(now);
+        heli.heardAt = now;
+    }
+}
+
 bool ServerWorld::mayClaim(int id, const Prop& prop, const PropNet& wanted) const {
     const PlayerNet& me = players_[id].state;
     const Vec3 at = physics_.pose(prop.body).position;
@@ -154,7 +186,8 @@ void ServerWorld::applyOwner(Prop& prop, PropNet s, double now, float late) {
     if (prop.car) s.pose = after(s.pose, s.velocity, s.spin, late);
     const float top = prop.car ? kMaxCarSpeed : kMaxPropSpeed;
     const float allowed = 1.0f + top * float(std::min(now - prop.heardAt, 1.0));
-    if (length(s.pose.position - physics_.pose(prop.body).position) > std::max(allowed, 4.0f)) return;
+    if (length(s.pose.position - physics_.pose(prop.body).position) > std::max(allowed, 4.0f) && !prop.moved) return;
+    prop.moved = false;
     prop.heardAt = now;
     prop.heard = s;
     if (isGun(prop.kind)) prop.state = s.state;
@@ -188,6 +221,8 @@ void ServerWorld::receive(int id, const ClientState& in, double now) {
     const double difference = now - in.timeMs * 0.001;
     p.clock = p.clock > 1e17 ? difference : std::min(p.clock + 0.0002, difference);
     const float late = float(std::clamp(difference - p.clock, 0.0, 0.25));
+
+    if (in.respawn) respawn(id, in.respawn, now);
 
     // Movement is run by the headset so it feels instant. The server checks it.
     PlayerNet s = in.me;
@@ -391,13 +426,7 @@ void ServerWorld::step(float dt, double now) {
         if (p.connected && p.placed && (inHelicopter(Seat(p.state.seat)) || (!p.state.seat && length(p.state.feet - lies) < 25))) alone = false;
     wreckAlone_ = alone ? wreckAlone_ + dt : 0;
     if (wreckAlone_ > 45) {
-        wreckAlone_ = 0;
-        physics_.teleport(heli.body, heli.home);
-        physics_.setMetal(heli.body, {});
-        showShape(kHeli, -1);
-        heli_ = {};
-        wear_[1] = 0;
-        heli.changedAt = now;
+        newHelicopter(now);
     }
 
     for (size_t i = 0; i < props_.size(); ++i)

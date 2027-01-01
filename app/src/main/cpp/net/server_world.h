@@ -43,6 +43,7 @@ private:
         float health = 100;
         double hurtAt = -100, downAt = -1, homeUntil = -1;
         int score = 0;
+        double renewedAt = -10;   // last asked for a new helicopter
         uint8_t hurtBy = kNobody;
         std::vector<ShotNet> toWatch;
         float shotsLeft[4] = {2, 2, 2, 2}, pelletsLeft[4] = {};  // nobody fires faster than the gun can
@@ -61,6 +62,7 @@ private:
         float lonely = 0;     // seconds lying about with nobody near
         uint8_t lastOwner = kNobody;
         double releasedAt = -10;
+        bool moved = false;   // its owner has just respawned: may turn up anywhere once
         bool mended = false;  // being worked on with a wrench
         double shownAt = 0;
     };
@@ -69,6 +71,8 @@ private:
     bool mayClaim(int id, const Prop& prop, const PropNet& wanted) const;
     void applyOwner(Prop& prop, PropNet s, double now, float late);
     void release(Prop& prop);
+    void newHelicopter(double now);
+    void respawn(int id, uint8_t what, double now);
     void receiveSeated(int id, const PlayerNet& state, double now);
 
     PhysicsWorld physics_;

@@ -15,7 +15,7 @@ namespace vern {
 
 // Raise this whenever the format or the prop list changes. The server turns
 // away headsets with a different number and they show "UPDATE NEEDED".
-inline constexpr uint16_t kProtocolVersion = 9;
+inline constexpr uint16_t kProtocolVersion = 10;
 
 inline constexpr int kMaxPlayers = 8;
 inline constexpr uint8_t kNobody = 0xff;
@@ -106,6 +106,8 @@ enum class RejectReason : uint8_t {
 };
 struct Reject { RejectReason reason = RejectReason::Full; };
 
+inline constexpr uint8_t kRespawnMe = 1, kRespawnHeli = 2;
+
 struct ClientState {
     uint32_t sequence = 0;
     uint32_t timeMs = 0;  // on the sender's own clock, so the server can tell how late this is
@@ -116,6 +118,7 @@ struct ClientState {
     HeliNet heli;
     float repair = 0;    // share of a car's damage this player has just mended
     uint8_t repairing = 0;  // which car
+    uint8_t respawn = 0;     // kRespawnMe, kRespawnHeli: asked for with the menu
     std::vector<ShotNet> shots;
     std::vector<HitNet> hits;
 };

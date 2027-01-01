@@ -13,6 +13,7 @@
 #include "helicopter.h"
 #include "jeep.h"
 #include "keypad.h"
+#include "quick_menu.h"
 #include "online.h"
 #include "props.h"
 #include "soundscape.h"
@@ -47,6 +48,7 @@ public:
     const std::vector<Target>& targets() const { return targets_; }
     size_t holes() const { return holes_.size(); }
     float noseSpin() const { return noseSpin_; }
+    const QuickMenu& menu() const { return menu_; }
     bool knockedOut() const { return down_; }
     HeliNet heliLook() const { return online_.heli(); }
     FlightState flight() const;
@@ -65,6 +67,9 @@ private:
     void playSounds(const PlayerInput& input, float dt);
     void drawBoard();
     void useKeypad(float dt);
+    void useMenu(const PlayerInput& input, float dt);
+    void respawnNow(const PlayerInput& input);  // what the menu asked for last frame
+    void goHome(const PlayerInput& input);
     void drawOthers(float dt);
     // game_jeep.cpp
     Pose carSoon(float dt) const;  // the vehicle we sit in
@@ -147,6 +152,9 @@ private:
     Vec3 wrenchWas_;
     float frameTime_ = 1.0f / 90, detail_ = 1;
     Keypad keypad_;
+    QuickMenu menu_;
+    bool menuWasDown_ = false;
+    MenuChoice chosen_ = MenuChoice::None;
     std::string typed_;        // room code so far
     float sinceTyped_ = 0;
     float keyBuzz_[2] = {};

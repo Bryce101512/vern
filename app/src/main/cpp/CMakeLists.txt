@@ -62,6 +62,7 @@ add_library(vern SHARED
     game/helicopter.cpp
     game/game_heli.cpp
     game/keypad.cpp
+    game/quick_menu.cpp
     game/online.cpp
     game/props.cpp
     game/room_code.cpp

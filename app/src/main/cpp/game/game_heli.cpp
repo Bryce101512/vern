@@ -170,7 +170,7 @@ void Game::drawHeli(float dt) {
         const bool pilot = Seat(player_.seat()) == Seat::Pilot;
         const Paint p{0.75f, 0.78f, 0.76f, Material::Glow};
         const char* const howTo[] = {"LEFT HAND - GRIP THE YELLOW LEVER ON YOUR LEFT. LIFT TO GO UP", "RIGHT HAND - GRIP THE STICK AND TILT IT TO FLY", "TWIST THE STICK OR LEFT THUMBSTICK - TURN",
-                                     "RIGHT TRIGGER - MINIGUNS     B - TRAINING MODE", "A - GET OUT ON THE GROUND"};
+                                     "RIGHT TRIGGER - MINIGUNS     B - TRAINING MODE", "A - GET OUT ON THE GROUND     LEFT MENU BUTTON - RESPAWN"};
         draw_.space = f.pose;
         for (int i = pilot ? 0 : 4; i < 5; ++i) drawText(draw_, howTo[i], Vec3{pilot ? 0.30f : -0.42f, 1.42f - 0.026f * float(i), -1.30f}, {1, 0, 0}, {0, 1, 0}, 0.0145f, p);
         draw_.space = {};

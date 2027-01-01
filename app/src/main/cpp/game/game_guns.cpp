@@ -316,7 +316,7 @@ void Game::useNoseGuns(float dt) {
             spawnBullets(shot, -1);
             noseFlash(shot);
             online_.fire(shot);
-            noseHeat_ += 1.0f / (7.0f * spec.perSecond);  // seven seconds without a break
+            noseHeat_ += 1.0f / (10.0f * spec.perSecond);  // ten seconds without a break
         }
         if (noseHeat_ >= 1) noseHot_ = true;  // let them cool
         if (online_.isOurs(kHeli)) {  // it pushes the whole machine back
@@ -370,7 +370,7 @@ void Game::coolGuns(float dt) {
 void Game::noseFlash(const ShotNet& s) {
     const Vec3 side = rotate(online_.propPose(kHeli).rotation, {0.66f, 0, 0});
     for (float k : {-1.0f, 1.0f}) {
-        effects_.muzzle(s.from + side * k, s.direction, 2.1f, 0.5f);
+        effects_.muzzle(s.from + side * k, s.direction, 2.1f, 0.3f);
         if (s.seed % 3 == 0) effects_.casing(s.from + side * k - s.direction * 0.5f, side * k + Vec3{0, -2.0f, 0}, false, physics_);
     }
 }
@@ -386,14 +386,15 @@ void Game::spawnBullets(const ShotNet& s, int shooter) {
     Seat seat = shooter < 0 ? Seat(player_.seat()) : Seat::None;
     for (const auto& o : online_.others()) if (o->id == shooter) seat = Seat(o->state.seat);
     for (int i = 0; i < spec.pellets; ++i) {
-        if (bullets_.size() > 220) bullets_.erase(bullets_.begin());
+        if (bullets_.size() > 260) bullets_.erase(bullets_.begin());
         const float a = random() * 6.2831853f, off = std::sqrt(random()) * spec.spread;
         Bullet b;
         b.position = s.from;
         b.velocity = normalize(s.direction + side * (std::cos(a) * off) + up * (std::sin(a) * off)) * spec.speed;
-        if (GunKind(s.gun) == GunKind::Nose) {  // one from each side; every fourth burns red
-            b.position = b.position + side * (i ? 0.66f : -0.66f);
-            b.tracer = (s.seed + i) % 4 == 0;
+        if (GunKind(s.gun) == GunKind::Nose) {  // two from each side, one after the other; every second one burns red
+            b.position = b.position + side * (i & 1 ? 0.66f : -0.66f);
+            b.tracer = i < 2;
+            if (i >= 2) b.age = -0.5f / spec.perSecond;
         }
         b.gun = GunKind(s.gun);
         b.shooter = shooter;
@@ -433,6 +434,7 @@ void Game::flyBullets(float dt) {
     int loud = 0;
     for (Bullet& b : bullets_) {
         b.age += dt;
+        if (b.age < 0) continue;
         const Vec3 from = b.position;
         b.velocity = b.velocity * (1 - 0.25f * dt) + Vec3{0, -9.81f * dt, 0};
         const Vec3 to = from + b.velocity * dt;
@@ -487,7 +489,8 @@ void Game::flyBullets(float dt) {
             const Surface ground = surfaceAt(at);
             const bool floor = wall.fixed && wall.normal.y > 0.7f && at.y < 0.25f;
             const int kind = metal ? 1 : floor && ground == Surface::Water ? 3 : floor && (ground == Surface::Grass || ground == Surface::Dirt) ? 2 : 0;
-            effects_.impact(at, wall.normal, kind, 1);
+            if (b.gun == GunKind::Nose) effects_.minigunHit(at, wall.normal, kind);
+            else effects_.impact(at, wall.normal, kind, 1);
             if (loud++ < 5) sound_.play(kind == 1 ? Sound::HitMetal : kind >= 2 ? Sound::HitDirt : Sound::HitWall, at, 1.2f, 0.12f, 90);
             if (kind < 2) {
                 if (holes_.size() >= 70) holes_.pop_front();
@@ -505,7 +508,7 @@ void Game::flyBullets(float dt) {
             }
         }
     }
-    bullets_.erase(std::remove_if(bullets_.begin(), bullets_.end(), [](const Bullet& b) { return b.age > 2.0f || b.position.y < -20; }), bullets_.end());
+    bullets_.erase(std::remove_if(bullets_.begin(), bullets_.end(), [](const Bullet& b) { return b.age > (b.gun == GunKind::Nose ? 1.2f : 2.0f) || b.position.y < -20; }), bullets_.end());
     for (Target& t : targets_) {
         t.down = std::max(0.0f, t.down - dt);
         t.lean += ((t.down > 0 ? 1.0f : 0.0f) - t.lean) * easing(t.down > 0 ? 16.0f : 4.0f, dt);
@@ -537,9 +540,7 @@ PlayerInput Game::feelHealth(const PlayerInput& input, float dt) {
     if (health > 0 && healthWas_ == 0) {  // up again, back at the start
         down_ = false;
         pain_ = 0;
-        dice_ = dice_ * 1664525u + 1013904223u;
-        if (player_.seat()) getOut(input);
-        player_.stand({-1.5f + 3.0f * float((dice_ >> 8) & 255) / 255.0f, 0, 2.5f + 3.0f * float((dice_ >> 16) & 255) / 255.0f}, 0, input, physics_);
+        goHome(input);
     }
     healthWas_ = health;
     pain_ = std::max(0.0f, pain_ - dt * 0.9f);
@@ -575,8 +576,8 @@ void Game::drawGuns() {
         if (b.gun == GunKind::Nose) {
             if (!b.tracer) continue;
             const Vec3 way = normalize(b.velocity), side = normalize(cross(way, std::fabs(way.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0}));
-            const float thick = 0.010f + length(b.position - eye) * 0.00060f;
-            draw_.add(Shape::Cube, b.position - way * 3.2f, side * thick, cross(side, way) * thick, way * 3.2f, {1.0f, 0.10f, 0.09f, Material::Glow});
+            const float thick = 0.013f + length(b.position - eye) * 0.00095f, half = std::min(6.0f, length(b.velocity) * b.age * 0.5f);
+            draw_.add(Shape::Cube, b.position - way * half, side * thick, cross(side, way) * thick, way * half, {1.0f, 0.035f, 0.012f, Material::Glow});
             continue;
         }
         const Vec3 way = normalize(b.velocity);

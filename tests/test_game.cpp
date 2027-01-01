@@ -827,8 +827,67 @@ static void noseGuns() {
     float ran = 0.7f;
     for (; ran < 12 && s.game.noseSpin() > 0.9f; ran += 0.1f) { s.run(0.1f); most = std::max(most, s.game.bullets().size()); int n = 0; for (const auto& l : s.game.drawList().shapes) n += int(l.size()); shapes = std::max(shapes, n); }
     std::printf("  miniguns: fire for %.1f s before they overheat, %zu bullets in the air, %d shapes\n", ran, most, shapes);
-    EXPECT(ran > 6 && ran < 9 && shapes < 4000);
+    EXPECT(ran > 9 && ran < 12 && shapes < 4000);
     s.in.hands[1].trigger = 0;
+    // A hundred rounds a second, seen from a place where none of them has hit anything yet.
+    s.run(12);
+    s.physics().teleport(s.heli(), {{18, 120, 90}, yawRotation(3.1416f)});
+    s.physics().setVelocity(s.heli(), {}, {});
+    s.in.hands[1].trigger = 1; s.run(0.45f);
+    const size_t start = s.game.bullets().size(); s.run(0.5f);
+    std::printf("  %zu rounds in half a second\n", s.game.bullets().size() - start);
+    EXPECT(s.game.bullets().size() - start >= 46 && s.game.effects().count() < 250);
+    s.in.hands[1].trigger = 0;
+}
+// The menu button: a panel within reach, two buttons, on foot and in the air.
+static void quickMenu() {
+    Flyer s;
+    const auto openMenu = [&] { s.in.menu = true; s.run(0.05f); s.in.menu = false; s.run(0.05f); };
+    const auto press = [&](int hand, int button) {
+        const QuickMenu& m = s.game.menu();
+        // Work out where the grip has to be for the fingertip to touch.
+        const auto tip = [&] { const HandInput& h = s.in.hands[hand]; return indexFingertip(h.pose, hand, h.grip, h.trigger); };
+        const Vec3 face = m.centerOf(button), out = m.facing();
+        for (const Vec3 goal : {face + out * 0.10f, face - out * 0.01f, face + out * 0.10f})
+            for (int i = 0; i < 25; ++i) { s.in.hands[hand].pose.position = s.in.hands[hand].pose.position + (goal - tip()) * 0.2f; s.game.update(s.in, kDt); }
+    };
+    openMenu();
+    EXPECT(s.game.menu().open());
+    EXPECT(length(s.game.menu().centerOf(0) - s.in.head.position) < 0.6f);  // within reach
+    openMenu();
+    EXPECT(!s.game.menu().open());
+
+    // On foot, far from the start, with a gun in the left hand.
+    s.physics().setWalkerFeet({40, 0, -40}); s.run(0.3f);
+    openMenu(); press(1, 0);
+    EXPECT(length(flat(s.game.player().feet())) < 7 && std::fabs(s.game.player().feet().y) < 0.1f);
+    s.run(2.5f);
+    EXPECT(!s.game.menu().open());
+
+    // Flying, a wreck of a machine: a new one on the pad, still in the seat.
+    s.getIn(Seat::Pilot); s.run(8);
+    s.physics().teleport(s.heli(), {{18, 60, 130}, {}});
+    std::vector<Vec3> bent(s.physics().metal(s.heli()).cage().nodes.size(), Vec3{0.1f, 0, 0});
+    s.physics().setMetal(s.heli(), bent); s.run(0.2f);
+    EXPECT(s.craft().position.y > 50 && s.physics().metal(s.heli()).isDented());
+    openMenu(); press(0, 1);
+    EXPECT(length(s.craft().position - kHelipad) < 0.3f && !s.physics().metal(s.heli()).isDented() && s.game.player().seat() == uint8_t(Seat::Pilot));
+    EXPECT(length(s.head() - s.inCraft(seatEyes(Seat::Pilot))) < 0.1f);
+    s.run(9);
+    s.in.stance = true; s.run(0.1f); s.in.stance = false;
+    s.in.moveY = 1; s.run(3); s.in.moveY = 0;
+    EXPECT(s.craft().position.y > 3);  // and it flies
+    // Out of the air, back to the start.
+    openMenu(); press(0, 0);
+    EXPECT(s.game.player().seat() == 0 && length(flat(s.game.player().feet())) < 7 && s.game.player().feet().y < 0.1f);
+    s.run(3);
+    EXPECT(length(flat(s.game.player().feet())) < 7);
+
+    // Standing on the pad when the new one arrives: beside it, not inside.
+    s.physics().setWalkerFeet(kHelipad + Vec3{0.3f, 0.1f, 0}); s.physics().teleport(s.heli(), {{18, 0.03f, 100}, {}}); s.run(0.3f);
+    openMenu(); press(1, 1); s.run(1);
+    std::printf("  a new helicopter lands %.1f m from someone standing on the pad\n", length(flat(s.game.player().feet() - s.craft().position)));
+    EXPECT(length(s.craft().position - kHelipad) < 0.3f && length(flat(s.game.player().feet() - kHelipad)) > 1.8f && s.game.player().feet().y < 0.5f);
 }
 // Fire for an instant, smoke that drifts off, and threads of it from a hot barrel.
 static void muzzleFire() {
@@ -988,7 +1047,7 @@ int main() {
         {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"room keypad", keypad}, {"getting in and out of the jeep", getInAndOut},
         {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"crashing and mending", crashing}, {"kerbs do not dent", kerbsDoNotDent},
         {"leaning on things", leaning}, {"car into car", carIntoCar}, {"parked cars", parkedCars},
-        {"rifle", rifle}, {"shotgun", shotgun}, {"pistol", pistol}, {"helicopter guns", noseGuns}, {"fire and smoke", muzzleFire},
+        {"rifle", rifle}, {"shotgun", shotgun}, {"pistol", pistol}, {"helicopter guns", noseGuns}, {"fire and smoke", muzzleFire}, {"menu and respawning", quickMenu},
         {"fly the easy way", flyEasily}, {"fly by hand", flyByHand}, {"loops and rolls", stunts}, {"caught in the downwash", downwash}, {"helicopter crash", heliCrash}, {"landing without an engine", deadEngine},
         {"into a building and up to its roof", insideBuilding}, {"draw list", tooMuch}};
     for (const auto& t : tests) {

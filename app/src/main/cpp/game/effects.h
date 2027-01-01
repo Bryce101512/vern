@@ -23,6 +23,7 @@ public:
     void muzzle(Vec3 at, Vec3 along, float fire, float smoke);  // 1 is a rifle
     void barrel(Vec3 at, Vec3 velocity, float heat, float dt);  // smoke curling out after shooting
     void impact(Vec3 at, Vec3 normal, int what, float size);  // 0 wall, 1 metal, 2 ground, 3 water, 4 clothing
+    void minigunHit(Vec3 at, Vec3 normal, int what);  // one of very many: a spout of dust and a flash
     void casing(Vec3 at, Vec3 velocity, bool shell, const PhysicsWorld& physics);
     void engineSmoke(Vec3 at, Vec3 velocity, float health, float dt);
     void sparks(Vec3 at, Vec3 direction, int count);

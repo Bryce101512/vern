@@ -184,7 +184,7 @@ struct Mixer::Impl {
     std::array<std::pair<float, float>, kPast> gunPast{};  // firing, spin
     size_t gunNow = 0;
     Placed roar, whirr;
-    float fire = 0, gunSpin = 0, beat = 0, beatStep = 40.0f / kRate, thud = 0, roll = 0, rollLow = 0;
+    float fire = 0, gunSpin = 0, beat = 0, beatStep = 50.0f / kRate, thud = 0, roll = 0, rollLow = 0;
     struct Round { const std::vector<float>* wave = nullptr; size_t at = 0; float gain = 0; };
     std::array<Round, 28> rounds{};        // still ringing
     size_t nextRound = 0;
@@ -396,7 +396,7 @@ void Mixer::Impl::runRotor(float* out, float* echoIn) {
     turbine.add(jet, out, echoIn);
 }
 
-// Forty rounds a second run together into one tearing growl. Each round is a
+// Fifty rounds a second from each gun run together into one tearing growl. Each round is a
 // recorded rifle shot, started again before the last one has died away, with a
 // push of air under it. The crack is gone after a few hundred metres, which
 // leaves the deep buzz people know from a distance, and the rumble rolls on after it stops.
@@ -422,7 +422,7 @@ void Mixer::Impl::runMinigun(float* out, float* echoIn) {
         beat += beatStep;
         if (beat >= 1) {
             beat -= 1;
-            beatStep = (40.0f + 1.6f * random.next()) / kRate;  // never quite even
+            beatStep = (50.0f + 2.0f * random.next()) / kRate;  // never quite even
             thud = 0;
             if (firing > 0.5f) {
                 const int kinds = bank.variants(Sound::ShotHeavy);

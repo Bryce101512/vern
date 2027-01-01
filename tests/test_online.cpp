@@ -58,6 +58,8 @@ struct World {
     double now = 1, serverStep = 1, snapshotAt = 1;
     float delay = 0.04f, jitter = 0.03f;
     uint32_t dice = 7;
+    bool lateShapes = false;  // news of a wreck that has just been replaced is turned away
+    int refused = 0;
 
     World() {
         for (int i = 0; i < 2; ++i) {
@@ -92,7 +94,7 @@ struct World {
             ClientState s;
             while (p.id >= 0 && p.link.up.take(&m, now)) {
                 CarShape bent;
-                if (decode(m, &bent)) { EXPECT(server.receiveShape(p.id, bent, now)); continue; }
+                if (decode(m, &bent)) { const bool taken = server.receiveShape(p.id, bent, now); EXPECT(taken || lateShapes); refused += !taken; continue; }
                 EXPECT(decode(m, &s));
                 server.receive(p.id, s, now);
             }
@@ -131,6 +133,11 @@ struct World {
     Pose jeep(int who) const { return people[who].game.propPose(kJeep); }
     void getIn(int who, Seat seat) {
         reach(who, 1, (jeep(who) * Pose{seatHandle(seat), {}}).position, 0.3f);
+        people[who].in.hands[1].grip = 1; run(0.1f);
+        people[who].in.hands[1].grip = 0; run(0.1f);
+    }
+    void getHeli(int who, Seat seat) {
+        reach(who, 1, (people[who].game.propPose(kHeli) * Pose{seatHandle(seat), {}}).position, 0.3f);
         people[who].in.hands[1].grip = 1; run(0.1f);
         people[who].in.hands[1].grip = 0; run(0.1f);
     }
@@ -498,6 +505,61 @@ static void flyTogether() {
 }
 
 // Two players shoot it out. The server keeps the score.
+// Respawning from the menu: the server and the other player have to agree.
+static void respawning() {
+    World w;
+    const auto choose = [&](int who, int button) {
+        Person& p = w.people[who];
+        p.in.menu = true; w.run(0.05f); p.in.menu = false; w.run(0.05f);
+        const auto tip = [&] { const HandInput& h = p.in.hands[0]; return indexFingertip(h.pose, 0, h.grip, h.trigger); };
+        const Vec3 face = p.game.menu().centerOf(button), out = p.game.menu().facing();
+        for (const Vec3 goal : {face + out * 0.10f, face - out * 0.01f, face + out * 0.10f})
+            for (int i = 0; i < 25; ++i) { p.in.hands[0].pose.position = p.in.hands[0].pose.position + (goal - tip()) * 0.2f; w.tick(); }
+    };
+    const auto seen = [&](int by) { return w.people[by].game.online().others().at(0)->state; };
+    // Walk to the gun table, take a rifle, walk off, respawn: the gun comes too.
+    size_t gun = 0;
+    for (const Gun& g : w.people[0].game.guns()) if (g.kind == GunKind::Rifle) { gun = g.prop; break; }
+    const Vec3 lies = w.prop(0, gun);
+    w.walkTo(0, lies.x + 0.75f, lies.z);
+    w.reach(0, 1, (w.people[0].game.propPose(gun) * Pose{gunSpec(GunKind::Rifle).grip, {}}).position, 0.4f);
+    w.people[0].in.hands[1].grip = 1; w.run(0.2f);
+    w.reach(0, 1, w.people[0].head() + Vec3{0.25f, -0.4f, -0.2f}, 0.3f);
+    w.walkTo(0, -2, 1); w.walkTo(0, 0, 20); w.walkTo(0, 0, 40);
+    std::printf("  gun %.2f m from the head, friend sees them at %.1f %.1f\n", length(w.prop(0, gun) - w.people[0].head()), seen(1).feet.x, seen(1).feet.z);
+    EXPECT(length(w.prop(0, gun) - w.people[0].head()) < 1.2f && seen(1).feet.z > 38);
+    choose(0, 0); w.run(0.5f);
+    EXPECT(w.people[0].game.player().feet().z < 7 && length(seen(1).feet - w.people[0].game.player().feet()) < 0.1f);
+    EXPECT(length(w.prop(0, gun) - w.people[0].head()) < 1.2f && w.disagreement(gun) < 0.15f);
+    w.people[0].in.hands[1].grip = 0; w.run(0.5f);
+
+    // Nobody flies the helicopter: anyone may have it back on its pad.
+    choose(0, 0);
+    w.people[0].in.hands[0].pose.position = {-0.2f, 1.1f, -0.3f};
+    const Vec3 exit = (w.people[0].game.propPose(kHeli) * Pose{seatExit(Seat::Pilot), {}}).position;
+    for (Vec3 p : {Vec3{0, 0, 20}, {0, 0, 38}, {0, 0, 54}, {8, 0, 64}, {exit.x < 18 ? 14.0f : 22.0f, 0, 64}, {exit.x < 18 ? 15.0f : 21.0f, 0, exit.z}, {exit.x, 0, exit.z}}) w.walkTo(0, p.x, p.z);
+    w.getHeli(0, Seat::Pilot);
+    EXPECT(w.seat(0) == int(Seat::Pilot));
+    w.run(8);
+    w.people[0].in.stance = true; w.run(0.1f); w.people[0].in.stance = false;
+    w.people[0].in.moveY = 1; w.run(4); w.people[0].in.moveY = 0;
+    EXPECT(w.prop(1, kHeli).y > 6);
+    choose(1, 1); w.run(0.5f);  // not from under its pilot
+    EXPECT(w.prop(0, kHeli).y > 6 && w.prop(1, kHeli).y > 6);
+    w.people[1].in.hands[0].pose.position = {-0.2f, 1.1f, -0.3f}; w.run(3);
+    choose(0, 1); w.run(0.6f);  // the pilot may
+    std::printf("  new helicopter: pilot sees it %.2f m from the pad, friend %.2f m\n", length(w.prop(0, kHeli) - kHelipad), length(w.prop(1, kHeli) - kHelipad));
+    EXPECT(length(w.prop(0, kHeli) - kHelipad) < 0.4f && length(w.prop(1, kHeli) - kHelipad) < 0.4f && w.seat(0) == int(Seat::Pilot));
+    w.run(8);
+    w.people[0].in.stance = true; w.run(0.1f); w.people[0].in.stance = false;
+    w.people[0].in.moveY = 1; w.run(4); w.people[0].in.moveY = 0;
+    choose(0, 0); w.run(6);  // leaves it in the air
+    EXPECT(w.seat(0) == 0 && length(flat(seen(1).feet)) < 8 && seen(1).seat == 0);
+    w.lateShapes = true;
+    choose(1, 1); w.run(1.5f);
+    EXPECT(length(w.prop(0, kHeli) - kHelipad) < 0.4f && w.refused < 3 && w.disagreement(kHeli) < 0.1f);
+    EXPECT(!const_cast<PhysicsWorld&>(w.people[0].game.physics()).metal(w.people[0].game.propBody(kHeli)).isDented());
+}
 static void shootOut() {
     World w;
     size_t rifle = 0;
@@ -664,7 +726,7 @@ int main() {
         {"websocket", webSocket}, {"see each other", seeEachOther}, {"smooth movement", smoothMotion}, {"throw", throwToFriend},
         {"catch", catchBall}, {"grab the same thing, hand it over", fightOverCan}, {"walk into crates", knockOver},
         {"dropout and return", dropout}, {"sounds travel", soundsTravel}, {"bad network", badNetwork}, {"cheating and garbage", cheating},
-        {"ride together", rideTogether}, {"shoot-out", shootOut}, {"fly together", flyTogether}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
+        {"ride together", rideTogether}, {"shoot-out", shootOut}, {"fly together", flyTogether}, {"respawning from the menu", respawning}, {"two people, one seat", sameSeat}, {"damage and mending are shared", sharedDamage}, {"crash into a parked car", sharedCrash}};
     for (const auto& t : tests) {
         const int before = failures;
         t.run();

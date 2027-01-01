@@ -72,6 +72,8 @@ void Player::stand(Vec3 feet, float yaw, const PlayerInput& input, PhysicsWorld&
     origin_ = {feet.x - offset.x, feet.y, feet.z - offset.z};
     velocity_ = {};
     falling_ = 0;
+    vaultTime_ = -1;
+    for (HandState& h : hands_) h.climbing = false;
     jumpWasDown_ = true;
     placeHands(input);
 }

@@ -194,6 +194,7 @@ Bytes encode(const ClientState& m) {
     w.heli(m.heli);
     w.unit(m.repair);
     w.u8(m.repairing);
+    w.u8(m.respawn);
     w.shots(m.shots);
     w.u8(uint8_t(m.hits.size()));
     for (const HitNet& h : m.hits) { w.u8(h.target); w.u8(h.gun); w.u8(h.part); }
@@ -273,6 +274,8 @@ bool decode(const Bytes& b, ClientState* m) {
     m->heli = r.heli();
     m->repair = r.unit();
     m->repairing = r.u8();
+    m->respawn = r.u8();
+    if (m->respawn > 3) r.fail();
     r.shots(&m->shots);
     m->hits.clear();
     const size_t hits = r.u8();

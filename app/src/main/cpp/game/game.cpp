@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 
 #include "../render/text.h"
 
@@ -114,6 +115,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     online_.begin(dt, player_);
     keyBuzz_[0] = keyBuzz_[1] = 0;
     PlayerInput input = feelHealth(wanted, dt);
+    respawnNow(input);
     // Each hand reloads its own gun: B on the right, Y on the left. While B is
     // taken, and at any other time, clicking the right stick crouches.
     if (player_.isGun(player_.hand(1).held)) {
@@ -176,6 +178,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
 
     playSounds(input, dt);
     useKeypad(dt);
+    useMenu(wanted, dt);
     useWrench(dt);
 
     draw_.clear();
@@ -201,6 +204,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     drawHeli(dt);
     drawOthers(dt);
     drawBoard();
+    menu_.draw(draw_, player_.rig());
     drawGuns();
     effects_.update(dt);
     effects_.draw(draw_, player_.head().position);
@@ -281,6 +285,59 @@ void Game::useKeypad(float dt) {
     }
 }
 
+// The menu button opens a small panel in front of you, on foot or in a vehicle.
+void Game::useMenu(const PlayerInput& input, float dt) {
+    if (input.menu && !menuWasDown_) menu_.toggle(input.head);
+    menuWasDown_ = input.menu;
+    if (!menu_.open()) return;
+    const Pose toRig = inverse(player_.rig());
+    Vec3 tips[2];
+    bool usable[2];
+    for (int i = 0; i < 2; ++i) {
+        const HandState& h = player_.hand(i);
+        usable[i] = h.tracked && h.held == kNoBody && !h.busy && !h.climbing;
+        tips[i] = (toRig * Pose{indexFingertip(h.pose, i, h.grip, h.trigger), {}}).position;
+    }
+    int hand = 0;
+    const MenuChoice choice = menu_.update(tips, usable, dt, &hand);
+    if (choice == MenuChoice::None) return;
+    keyBuzz_[hand] = 0.6f;
+    sound_.notice(Sound::Key);
+    if (choice == MenuChoice::RespawnHelicopter && !(player_.seat() && Seat(player_.seat()) == Seat::Pilot))
+        for (const auto& o : online_.others())
+            if (Seat(o->state.seat) == Seat::Pilot) { menu_.say("SOMEONE IS FLYING IT"); return; }
+    chosen_ = choice;  // carried out at the start of the next frame
+    menu_.say(choice == MenuChoice::RespawnMe ? "YOU ARE BACK AT THE START" : "NEW HELICOPTER ON THE PAD");
+}
+
+// Back to the start, standing, whatever you were doing. Guns come with you.
+void Game::goHome(const PlayerInput& input) {
+    dice_ = dice_ * 1664525u + 1013904223u;
+    if (player_.seat()) getOut(input);
+    player_.stand({-1.5f + 3.0f * float((dice_ >> 8) & 255) / 255.0f, 0, 2.5f + 3.0f * float((dice_ >> 16) & 255) / 255.0f}, 0, input, physics_);
+}
+
+void Game::respawnNow(const PlayerInput& input) {
+    const MenuChoice choice = std::exchange(chosen_, MenuChoice::None);
+    if (choice == MenuChoice::RespawnMe) {
+        player_.drop(physics_, false);
+        goHome(input);
+        online_.cameHome();
+    } else if (choice == MenuChoice::RespawnHelicopter) {
+        online_.newHelicopter();
+        flight_ = {};
+        helicopter_.leavePilot();
+        helicopter_.setLever(0);
+        ranHeli_ = false;
+        tipped_ = noseHeat_ = noseSpin_ = 0;
+        noseHot_ = false;
+        sincePlacard_ = 0;
+        const Pose pad = props_[kHeli].home;
+        if (!player_.seat() && length(flat(player_.feet() - pad.position)) < 3.2f)  // not on top of you
+            player_.stand((pad * Pose{seatExit(Seat::Pilot) * 1.6f, {}}).position, yawOf(player_.head().rotation), input, physics_);
+    }
+}
+
 void Game::drawBoard() {
     if (length(player_.head().position - kBoard) > 25.0f || !link_) return;
     keypad_.draw(draw_);
@@ -300,6 +357,7 @@ void Game::drawBoard() {
     line(std::to_string(int(1.0f / std::max(frameTime_, 0.001f) + 0.5f)) + " FPS - PICTURE " + std::to_string(int(detail_ * 100 + 0.5f)) + (worstCrumple_ > 0 ? " - CRASH " + std::to_string(int(worstCrumple_ * 10 + 0.5f) / 10) + "." + std::to_string(int(worstCrumple_ * 10 + 0.5f) % 10) + " MS" : ""), 0.375f, 0.028f, dim);
     line("ROOM " + roomText(link_ ? link_->room() : 0), 0.28f, 0.105f, white);
     line("FRIENDS TYPE THIS CODE ON THE KEYPAD", 0.155f, 0.036f, dim);
+    line("MENU BUTTON ON YOUR LEFT CONTROLLER - RESPAWN", 0.105f, 0.026f, amber);
     line(online_.score() ? "KNOCKOUTS " + std::to_string(online_.score()) : "GUNS ON YOUR LEFT - HELICOPTER DOWN THE STREET BEHIND YOU", -0.318f, online_.score() ? 0.040f : 0.026f, amber);
     if (voice_) {
         switch (voice_->mic()) {

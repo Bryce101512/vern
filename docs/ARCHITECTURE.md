@@ -174,7 +174,7 @@ headset from what it knows has happened, and drawn as cards in one GPU call.
   how late it arrives. Rays to each sound decide how much walls muffle it.
 - **Guns are recordings** of real ones, each shot mixed from three microphones by `tools/gun_recordings.py` into
   `audio/recordings.bin` (1.9 MB), which `recordings.S` builds into the program. The miniguns start a recorded rifle
-  shot forty times a second, and while they fire close by, everything else is turned down, voices too.
+  shot fifty times a second, and while they fire close by, everything else is turned down, voices too.
 - **Every other sound is synthesised** at start-up. Recordings can replace any of them in `SoundBank`.
 - **Shared sounds:** the headset that causes a knock, throw or climb plays it at once and
   sends it to the others. Footsteps come from each avatar's own feet.

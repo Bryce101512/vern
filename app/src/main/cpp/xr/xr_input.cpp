@@ -36,6 +36,7 @@ bool XrInput::init(XrInstance instance, XrSession session) {
         !makeAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "mute", "Mute microphone", false, &mute_) ||
         !makeAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "reload", "Release the magazine", false, &reload_) ||
         !makeAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "handbrake", "Handbrake", false, &handbrake_) ||
+        !makeAction(XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Open the menu", false, &menu_) ||
         !makeAction(XR_ACTION_TYPE_FLOAT_INPUT, "grip", "Grab", true, &grip_) ||
         !makeAction(XR_ACTION_TYPE_FLOAT_INPUT, "trigger", "Trigger", true, &trigger_) ||
         !makeAction(XR_ACTION_TYPE_POSE_INPUT, "hand", "Hand position", true, &pose_) ||
@@ -51,6 +52,7 @@ bool XrInput::init(XrInstance instance, XrSession session) {
         {mute_, "/user/hand/left/input/x/click"},
         {reload_, "/user/hand/left/input/y/click"},
         {handbrake_, "/user/hand/right/input/thumbstick/click"},
+        {menu_, "/user/hand/left/input/menu/click"},
         {grip_, "/user/hand/left/input/squeeze/value"},
         {grip_, "/user/hand/right/input/squeeze/value"},
         {trigger_, "/user/hand/left/input/trigger/value"},
@@ -128,6 +130,7 @@ bool XrInput::read(XrSession session, XrSpace space, XrTime time, PlayerInput* o
     out->mute = readButton(session, mute_);
     out->handbrake = readButton(session, handbrake_);
     out->reload = readButton(session, reload_);
+    out->menu = readButton(session, menu_);
 
     for (int i = 0; i < 2; ++i) {
         HandInput& hand = out->hands[i];
