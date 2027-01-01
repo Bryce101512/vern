@@ -1,10 +1,12 @@
 // How the helicopter flies. Pure arithmetic: given the controls and how it is
 // moving, work out how the air and the engine change that motion.
 //
-// The stick asks for a lean, as with the stability system on a modern machine, so
-// it can be flown by someone who has not trained for a year. Everything else
-// follows from the lean: lift tilts with the rotor, so leaning forward pulls
-// you forward and costs height.
+// The stick asks for a rate of roll or pitch, as on the real thing: let go and it
+// keeps the lean it has, and holding it over carries you right round. Lift always
+// points along the mast, so a lean pulls you sideways and costs height, and
+// upside down it pulls you into the ground.
+//
+// With `assist` the stick asks for an angle instead and the machine levels itself.
 #pragma once
 
 #include "../core/math.h"
@@ -16,6 +18,7 @@ struct HeliControls {
     float lift = 0;                // lever, 0 to 1
     float turn = 0;                // pedals, right positive
     bool engine = false;
+    bool assist = false;
 };
 
 struct HeliHealth {
@@ -35,7 +38,12 @@ public:
 
     float rotor = 0;               // speed of the main rotor: 0 stopped, 1 normal
     float load = 0;                // how hard the blades are working, 1 in a hover
+    float shake = 0;               // 0 to 1: sinking into its own downwash
     static constexpr float kHoverLift = 0.54f;  // where the lever holds it still
+    static constexpr float kRollRate = 3.0f, kPitchRate = 2.5f;  // radians a second with the stick right over
+
+private:
+    float wobble_ = 0;
 };
 
 class PhysicsWorld;

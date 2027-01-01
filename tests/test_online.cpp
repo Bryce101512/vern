@@ -465,6 +465,7 @@ static void flyTogether() {
     w.run(0.5f);
     EXPECT(w.seat(0) == int(Seat::Pilot) && w.seat(1) == int(Seat::CoPilot));
     EXPECT(w.people[0].game.online().isOurs(kHeli) && !w.people[1].game.online().isOurs(kHeli));
+    w.people[0].in.stance = true; w.run(0.1f); w.people[0].in.stance = false;  // training mode
     w.run(7);
     EXPECT(w.people[1].game.heliLook().rotor > 0.95f);
     w.people[0].in.moveY = 1; w.run(4); w.people[0].in.moveY = 0;

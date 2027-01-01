@@ -91,9 +91,20 @@ HeliControls Helicopter::flyWith(const DriverHand hands[2], float stickX, float 
     HeliControls c;
     c.turn = std::fabs(stickX) > 0.12f ? std::copysign((std::fabs(stickX) - 0.12f) / 0.88f, stickX) : 0;
     if (stickHeld) {
-        const auto soft = [](float v) { return v * (0.45f + 0.55f * std::fabs(v)); };  // gentle near the middle
+        const auto soft = [](float v) {  // gentle near the middle
+            const float a = std::max(0.0f, std::fabs(v) - 0.05f) / 0.95f;
+            return std::copysign(a * (0.35f + 0.65f * a), v);
+        };
         c.right = soft(right_);
         c.forward = soft(forward_);
+    } else if (!training_) {
+        // The thumbstick is the same stick, only smaller. Let go and it springs back to the middle.
+        const float push = std::hypot(turnX, turnY);
+        const float scale = push > 0.12f ? (push - 0.12f) / 0.88f / push * (0.35f + 0.65f * std::min(push, 1.0f)) : 0;
+        right_ = mixf(right_, turnX * scale, easing(14, dt));
+        forward_ = mixf(forward_, turnY * scale, easing(14, dt));
+        c.right = right_;
+        c.forward = forward_;
     } else {
         const float push = std::hypot(turnX, turnY);
         float wantRight = 0, wantForward = 0;
@@ -111,6 +122,9 @@ HeliControls Helicopter::flyWith(const DriverHand hands[2], float stickX, float 
     }
     if (leverHeld) {
         keeping_ = false;
+    } else if (!training_) {  // it stays where you put it
+        const float ask = std::fabs(stickY) > 0.2f ? std::copysign((std::fabs(stickY) - 0.2f) / 0.8f, stickY) : 0;
+        lever_ = clampf(lever_ + ask * 0.55f * dt, 0, 1);
     } else {
         // Left stick up and down changes the height to keep. On the ground, nothing happens until you ask.
         const float ask = std::fabs(stickY) > 0.2f ? std::copysign((std::fabs(stickY) - 0.2f) / 0.8f, stickY) : 0;
@@ -126,11 +140,13 @@ HeliControls Helicopter::flyWith(const DriverHand hands[2], float stickX, float 
             const float lean = rotate(state.pose.rotation, {0, 1, 0}).y;
             const float climb = clampf((keepHeight_ - state.pose.position.y) * 1.3f, -6, 6) + rate * 0.7f;
             want = HeliFlight::kHoverLift / clampf(lean, 0.6f, 1) + (climb - state.velocity.y) * 0.13f;
+            if (lean < 0.3f) want = 0.08f;  // upside down, lift is the last thing you need
         }
         lever_ = mixf(lever_, clampf(want, 0, 1), easing(7, dt));
     }
     c.lift = lever_;
     c.engine = true;
+    c.assist = training_;
     return c;
 }
 
@@ -213,6 +229,7 @@ void Helicopter::draw(DrawList& out, Pose pose, const HeliNet& state, const Soft
     box({0.17f - 0.062f + 0.124f * HeliFlight::kHoverLift, 1.040f, -1.271f}, {0.0015f, 0.013f, 0.001f}, amber);
     box({0.17f - 0.062f + 0.124f * clampf(state.lift, 0, 1), 1.040f, -1.270f}, {0.004f, 0.010f, 0.001f}, lit);
     drawText(out, "POWER", {0.17f, 1.016f, -1.272f}, right, up, 0.013f, dim);
+    if (training_) drawText(out, "TRAINING", {0.36f, 1.040f, -1.270f}, right, up, 0.018f, amber);
     const char* const trouble = state.rotorGone ? "ROTOR LOST" : state.tailGone ? "TAIL ROTOR LOST" : damage.engine < 0.6f ? "ENGINE DAMAGED" : nullptr;
     if (trouble) drawText(out, trouble, {0.36f, 1.040f, -1.270f}, right, up, 0.016f, warn);
 

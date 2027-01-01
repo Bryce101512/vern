@@ -43,6 +43,11 @@ void Game::useHeli(const PlayerInput& input, float dt) {
             hands[i].gripping = h.grip > (helicopter_.holding(i) ? 0.25f : 0.5f);
             hands[i].pose = toCar * h.pose;
         }
+        if (input.stance && !helpWasDown_) {
+            helicopter_.setTraining(!helicopter_.training());
+            keyBuzz_[1] = 0.5f;
+        }
+        helpWasDown_ = input.stance;
         c = helicopter_.flyWith(hands, input.moveX, input.moveY, input.turn, input.tilt, state, dt);
         for (int i = 0; i < 2; ++i) {
             player_.setBusy(i, helicopter_.holding(i));
@@ -52,7 +57,7 @@ void Game::useHeli(const PlayerInput& input, float dt) {
         tipped_ = rotate(state.pose.rotation, {0, 1, 0}).y < 0.5f && length(physics_.velocity(body)) < 0.8f ? tipped_ + dt : 0;
         if (tipped_ > 2.5f) {
             const Vec3 middle = (state.pose * Pose{{0, 1.15f, 0.1f}, {}}).position;
-            const float drop = physics_.raycast(middle, {0, -1, 0}, 6, true);
+            const float drop = std::min(physics_.raycast(middle, {0, -1, 0}, 6, true), 2.0f);
             physics_.teleport(body, {middle - Vec3{0, drop - 0.12f, 0}, yawRotation(yawOf(state.pose.rotation))});
             physics_.setVelocity(body, {}, {});
             tipped_ = 0;
@@ -70,6 +75,7 @@ void Game::useHeli(const PlayerInput& input, float dt) {
     const Vec3 velocity = physics_.velocity(body), spin = physics_.spin(body);
     const HeliFlight::Push push = flight_.work(c, health, state.pose, velocity, spin, state.height, dt);
     Vec3 turned = spin + push.angular * dt;
+    if (pilot && flight_.shake > 0.1f) for (float& b : keyBuzz_) b = std::max(b, 0.4f * flight_.shake);  // a warning in your hands
 
     look.right = c.right;
     look.forward = c.forward;
@@ -149,8 +155,8 @@ void Game::drawHeli(float dt) {
     if (inHelicopter(Seat(player_.seat())) && sincePlacard_ < 40.0f) {  // how it works, above the instruments, for a little while
         const bool pilot = Seat(player_.seat()) == Seat::Pilot;
         const Paint p{0.75f, 0.78f, 0.76f, Material::Glow};
-        const char* const howTo[] = {"RIGHT HAND - GRIP THE STICK AND LEAN IT TO MOVE", "LEFT HAND - GRIP THE LEVER BY YOUR SEAT AND LIFT TO CLIMB", "LEFT THUMBSTICK - TURN",
-                                     "LET GO OF BOTH AND IT HOVERS", "A - GET OUT ON THE GROUND"};
+        const char* const howTo[] = {"RIGHT HAND - GRIP THE STICK. IT ROLLS WHILE YOU LEAN IT", "LEFT HAND - GRIP THE LEVER BY YOUR SEAT. UP IS POWER", "LEFT THUMBSTICK - TURN",
+                                     "B - TRAINING MODE, LEVELS AND HOVERS FOR YOU", "A - GET OUT ON THE GROUND"};
         draw_.space = f.pose;
         for (int i = pilot ? 0 : 4; i < 5; ++i) drawText(draw_, howTo[i], Vec3{pilot ? 0.30f : -0.42f, 1.42f - 0.026f * float(i), -1.30f}, {1, 0, 0}, {0, 1, 0}, 0.0145f, p);
         draw_.space = {};

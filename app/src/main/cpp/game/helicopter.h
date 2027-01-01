@@ -19,9 +19,12 @@ struct FlightState {
 class Helicopter {
 public:
     // Turns hands and thumbsticks into controls. A hand on the stick or the lever has
-    // full say over it. What nobody holds is looked after: it levels out, stops and keeps its height.
+    // full say over it. In training, what nobody holds is looked after: it levels out,
+    // stops and keeps its height. Otherwise it simply carries on with whatever it was doing.
     HeliControls flyWith(const DriverHand hands[2], float stickX, float stickY, float turnX, float turnY, const FlightState& state, float dt);
     void leavePilot();
+    bool training() const { return training_; }
+    void setTraining(bool on) { training_ = on; keeping_ = false; }
 
     bool holding(int hand) const { return grabs_[hand].what != Held::Nothing; }
     Pose handOnControl(int hand) const;
@@ -47,7 +50,7 @@ private:
     Grab grabs_[2];
     float right_ = 0, forward_ = 0, lever_ = 0;
     float keepHeight_ = 0;
-    bool keeping_ = false;
+    bool keeping_ = false, training_ = false;
     float angle_ = 0, tailAngle_ = 0;
 };
 

@@ -91,7 +91,7 @@ private:
     Helicopter helicopter_;
     HeliFlight flight_;
     HeliNet heliBefore_;
-    bool ranHeli_ = false;
+    bool ranHeli_ = false, helpWasDown_ = false;
     float heliSun_ = 1, tipped_ = 0;
     size_t heliCar_ = 0;       // its place in cars_
     bool exitWasDown_ = false, shiftWasDown_ = false, wasSqueezing_[2] = {};

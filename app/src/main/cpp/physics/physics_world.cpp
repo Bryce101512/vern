@@ -94,6 +94,7 @@ struct Bodywork {
     const CarModel* model = nullptr;
     std::unique_ptr<SoftBody> metal;
     bool crumple = false;
+    float approach = 0;      // fastest it has come at a wall or the ground in this crash
     std::vector<Vec3> hits;  // where it touched something during this step, in the car's space
 };
 
@@ -521,7 +522,15 @@ void PhysicsWorld::Impl::crumple(float dt) {
         // out for itself. Each counts for half, or the blow would land twice.
         const float own = contacts.empty() ? 1.0f : 1.0f - 0.5f * float(shared) / float(contacts.size());
         const Vec3 velocity = chassis.velocity, spin = chassis.spin;
+        Vec3 away;
+        for (const SoftContact& c : contacts) if (c.other < 0) away = away + c.normal;
         work.metal->step(dt, chassis, std::move(contacts), &pushes);
+        if (length(away) > 0.5f) {  // crushed metal gives little back
+            away = normalize(away);
+            work.approach = std::max(work.approach, -dot(velocity, away));
+            const float leaving = dot(chassis.velocity, away), most = 0.18f * work.approach + 0.3f;
+            if (leaving > most) chassis.velocity = chassis.velocity - away * (leaving - std::max(most, std::min(leaving, dot(velocity, away))));
+        }
         chassis.velocity = mix(velocity, chassis.velocity, own);
         chassis.spin = mix(spin, chassis.spin, own);
         body->SetLinearVelocity(toJolt(rotate(car.rotation, chassis.velocity)));
@@ -539,7 +548,7 @@ void PhysicsWorld::Impl::crumple(float dt) {
             other->SetAngularVelocityClamped(other->GetAngularVelocity() +
                                              theirs.GetInverseInertiaForRotation(JPH::Mat44::sRotation(other->GetRotation())) * toJolt(twist - cross(arm, impulse)));
         }
-        if (!work.metal->awake()) refit(id);
+        if (!work.metal->awake()) { refit(id); work.approach = 0; }
         done.insert(id);
     }
     crumpleTime = any ? std::chrono::duration<float, std::micro>(std::chrono::steady_clock::now() - began).count() : 0;

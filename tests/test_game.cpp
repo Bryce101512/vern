@@ -606,13 +606,14 @@ struct Flyer : Sim {
     void pull(int hand, Vec3 by, float seconds) { slideHand(hand, by, seconds); }
     float up() const { return rotate(craft().rotation, {0, 1, 0}).y; }
 };
-// Thumbsticks only, with the helper doing the rest.
+// Thumbsticks only, with training mode doing the rest.
 static void flyEasily() {
     Flyer s;
     EXPECT(s.game.physics().asleep(s.heli()) && length(s.craft().position - kHelipad) < 0.1f);
     s.getIn(Seat::Pilot);
     EXPECT(s.game.player().seat() == uint8_t(Seat::Pilot));
     EXPECT(length(s.head() - s.inCraft(seatEyes(Seat::Pilot))) < 0.03f);
+    s.in.stance = true; s.run(0.1f); s.in.stance = false;
     s.run(9);
     EXPECT(s.game.heliLook().rotor > 0.98f && s.game.flight().height < 0.1f && length(flat(s.craft().position - kHelipad)) < 0.3f);  // stays put until asked
     s.in.moveY = 1; s.run(4); s.in.moveY = 0; s.run(3);
@@ -664,14 +665,64 @@ static void flyByHand() {
     const float height = s.game.flight().height;
     std::printf("  lever at %.2f: %.1f m up after four seconds\n", s.game.heliLook().lift, height);
     EXPECT(height > 2 && std::fabs(s.game.heliLook().lift - 0.62f) < 0.08f);
-    s.pull(1, {0, 0, -0.10f}, 0.3f); s.run(3);  // stick forward
+    s.pull(1, {0, 0, -0.10f}, 0.15f); s.run(0.25f); s.pull(1, {0, 0, 0.10f}, 0.15f); s.run(2.5f);  // stick forward for a moment: it stays leaning
     const Vec3 v = s.game.physics().velocity(s.heli());
     std::printf("  stick forward: %.1f m/s ahead, nose down %.0f degrees\n", -v.z, std::asin(rotate(s.craft().rotation, {0, 0, -1}).y) * -57.3f);
     EXPECT(v.z < -5 && rotate(s.craft().rotation, {0, 0, -1}).y < -0.10f);
-    s.pull(1, {0.10f, 0, 0.10f}, 0.3f); s.run(1);  // and to the right
+    s.pull(1, {0.10f, 0, 0}, 0.15f); s.run(0.4f);  // and to the right
     EXPECT(rotate(s.craft().rotation, {1, 0, 0}).y < -0.10f);
     // Hands that drift off the grips must not matter: they stay drawn on them.
     EXPECT(length(s.game.player().hand(1).shown.position - s.inCraft(Helicopter::stickPose(s.game.heliLook().right, s.game.heliLook().forward).position)) < 0.12f);
+}
+// Right round both ways, and it is up to you to stop.
+static void stunts() {
+    Flyer s;
+    s.getIn(Seat::Pilot);
+    s.run(8);
+    const auto put = [&](Vec3 at, Vec3 v) {
+        s.physics().teleport(s.heli(), {at, yawRotation(3.1416f)});
+        s.physics().setVelocity(s.heli(), v, {});
+        s.in.moveY = 1; for (int i = 0; i < 200 && s.game.heliLook().lift < 0.75f; ++i) s.run(kDt);
+        s.in.moveY = 0;
+        s.physics().teleport(s.heli(), {at, yawRotation(3.1416f)});
+        s.physics().setVelocity(s.heli(), v, {});
+    };
+    for (const bool loop : {false, true}) {
+        put({18, 90, 130}, loop ? Vec3{0, 0, 32} : Vec3{0, 4, 15});
+        float& stick = loop ? s.in.tilt : s.in.turn;
+        stick = loop ? -1.0f : 1.0f;
+        float lowest = 1, time = 0, bottom = 90;
+        bool over = false;
+        while (time < 6 && !(over && s.up() > 0.93f)) { s.run(kDt); time += kDt; lowest = std::min(lowest, s.up()); over |= s.up() < -0.9f; bottom = std::min(bottom, s.craft().position.y); }
+        stick = 0; s.run(0.4f);
+        std::printf("  %s: %.1f s, %.0f m lower at worst, upright %.2f after letting go\n", loop ? "backward loop" : "barrel roll", time, 90 - bottom, s.up());
+        EXPECT(over && time < 3.6f && 90 - bottom < 35 && s.up() > 0.8f && !s.game.heliLook().rotorGone);
+    }
+    // No help: a lean stays, and it slides away.
+    put({18, 90, 130}, {});
+    s.in.turn = 0.6f; s.run(0.35f); s.in.turn = 0; s.run(0.3f);
+    const float leaning = s.up(); s.run(2);
+    EXPECT(leaning < 0.995f && std::fabs(s.up() - leaning) < 0.06f && length(flat(s.game.physics().velocity(s.heli()))) > 2);
+    // Training mode rights it, even from upside down.
+    s.physics().teleport(s.heli(), {{18, 110, 130}, normalize(Quat{0, 0, 1, 0.02f})});
+    s.physics().setVelocity(s.heli(), {}, {});
+    s.in.stance = true; s.run(0.1f); s.in.stance = false; s.run(5);
+    std::printf("  righted: %.2f at %.0f m\n", s.up(), s.craft().position.y);
+    EXPECT(s.up() > 0.98f && s.craft().position.y > 20);
+}
+// Straight down with the power on: the blades lose their bite until you fly out of it.
+static void downwash() {
+    HeliFlight f;
+    f.rotor = 1;
+    Pose p{{0, 120, 0}, {}};
+    Vec3 v{0, -9, 0}, spin;
+    HeliControls c; c.engine = true; c.lift = 0.30f;
+    const auto go = [&](float seconds) { for (int i = 0; i < int(seconds / kDt); ++i) { const auto push = f.work(c, {}, p, v, {}, p.position.y, kDt); v = v + (push.linear + Vec3{0, -9.81f, 0}) * kDt; p.position = p.position + v * kDt; } };
+    go(1.5f); c.lift = 0.62f; go(3);
+    const float stuck = v.y;
+    v.x = 14; go(2);
+    std::printf("  sinking in its own downwash at %.1f m/s, %.1f after flying out of it\n", stuck, v.y);
+    EXPECT(stuck < -7 && v.y > -2);
 }
 // A wall breaks the rotor, the fall crumples it, and a wrench puts it right.
 static void heliCrash() {
@@ -753,7 +804,7 @@ int main() {
         {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"room keypad", keypad}, {"getting in and out of the jeep", getInAndOut},
         {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"crashing and mending", crashing}, {"kerbs do not dent", kerbsDoNotDent},
         {"leaning on things", leaning}, {"car into car", carIntoCar}, {"parked cars", parkedCars},
-        {"fly the easy way", flyEasily}, {"fly by hand", flyByHand}, {"helicopter crash", heliCrash}, {"landing without an engine", deadEngine},
+        {"fly the easy way", flyEasily}, {"fly by hand", flyByHand}, {"loops and rolls", stunts}, {"caught in the downwash", downwash}, {"helicopter crash", heliCrash}, {"landing without an engine", deadEngine},
         {"into a building and up to its roof", insideBuilding}, {"draw list", tooMuch}};
     for (const auto& t : tests) {
         const int before = failures;
