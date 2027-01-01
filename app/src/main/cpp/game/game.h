@@ -35,6 +35,7 @@ public:
     Pose propPose(size_t i) const { return online_.propPose(i); }
     BodyId propBody(size_t i) const { return props_[i].body; }
     std::function<void(uint32_t)> onRoomChanged;  // so the app can remember it
+    void setDetail(float d) { detail_ = d; }  // share of full resolution, for the board
     const Effects& effects() const { return effects_; }
     VehicleNet jeepLook() const { return online_.jeep(); }
     bool showOwnHead = false;  // used by tests to picture the body from outside
@@ -83,7 +84,7 @@ private:
     bool ranJeep_ = false;
     float clank_ = 0;
     Vec3 wrenchWas_;
-    float frameTime_ = 1.0f / 90;
+    float frameTime_ = 1.0f / 90, detail_ = 1;
     Keypad keypad_;
     std::string typed_;        // room code so far
     float sinceTyped_ = 0;

@@ -270,7 +270,7 @@ void Game::drawBoard() {
         line(typed_.size() == 6 ? "NOW PRESS JOIN" : "THEN PRESS JOIN", -0.22f, 0.065f, typed_.size() == 6 ? green : dim);
         return;
     }
-    line(std::to_string(int(1.0f / std::max(frameTime_, 0.001f) + 0.5f)) + " FPS", 0.375f, 0.028f, dim);
+    line(std::to_string(int(1.0f / std::max(frameTime_, 0.001f) + 0.5f)) + " FPS - PICTURE " + std::to_string(int(detail_ * 100 + 0.5f)), 0.375f, 0.028f, dim);
     line("ROOM " + roomText(link_ ? link_->room() : 0), 0.28f, 0.105f, white);
     line("FRIENDS TYPE THIS CODE ON THE KEYPAD", 0.155f, 0.036f, dim);
     if (voice_) {

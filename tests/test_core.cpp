@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "../app/src/main/cpp/core/math.h"
+#include "../app/src/main/cpp/render/resolution.h"
 #include "../app/src/main/cpp/render/visible.h"
 #include "../app/src/main/cpp/world/scene.h"
 
@@ -137,11 +138,39 @@ static void testVisibility() {
     }
 }
 
+// A pretend headset that is late whenever it is asked to draw more than it can.
+static void testResolution() {
+    const float period = 1.0f / 90;
+    const auto play = [&](Resolution& r, float canDraw, float seconds) {
+        int late = 0, frames = 0;
+        for (float t = 0; t < seconds; ++frames) {
+            const float load = r.scale() * r.scale() / canDraw;
+            const float passed = load > 1 ? 2 * period : period;
+            late += passed > period * 1.1f;
+            r.frame(passed, period);
+            t += passed;
+        }
+        return float(late) / float(frames);
+    };
+    Resolution fast, slow;
+    play(fast, 1.2f, 30);
+    EXPECT(fast.scale() == 1);
+    play(slow, 0.75f, 20);
+    const float settled = play(slow, 0.75f, 120);
+    std::printf("  too much to draw: settles at %.0f%% resolution, %.1f%% late frames after that\n", slow.scale() * 100, settled * 100);
+    EXPECT(slow.scale() < 0.90f && slow.scale() >= Resolution::kLowest && settled < 0.03f);
+    play(slow, 1.5f, 400);
+    EXPECT(slow.scale() == 1);  // back to full once it can
+    slow.frame(3.0f, period);   // the headset was taken off
+    EXPECT(slow.scale() == 1);
+}
+
 int main(int argc, char** argv) {
     testProjection();
     testViewAndSky();
     testScene(argc > 1 ? argv[1] : nullptr);
     testVisibility();
+    testResolution();
     std::printf(failures ? "%d FAILED\n" : "all tests passed\n", failures);
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;
 }

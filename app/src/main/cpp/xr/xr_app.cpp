@@ -386,6 +386,10 @@ bool XrApp::renderFrame() {
             // After a pause the clock jumps; never simulate more than a twentieth of a second at once.
             const double passed = lastUpdate_ ? double(state.predictedDisplayTime - lastUpdate_) * 1e-9 : 1.0 / 90.0;
             lastUpdate_ = state.predictedDisplayTime;
+            resolution_.frame(float(passed), float(double(state.predictedDisplayPeriod) * 1e-9));
+            const auto scaled = [&](int32_t full) { return std::min(full, int32_t(float(full) * resolution_.scale() / 8.0f + 0.5f) * 8); };
+            const XrExtent2Di area = resolution_.scale() < 1 ? XrExtent2Di{scaled(eyeSize_.width), scaled(eyeSize_.height)} : eyeSize_;
+            game_->setDetail(resolution_.scale());
             const float dt = clampf(float(passed), 0.002f, 0.05f);
             lookAfterAudio(dt);
             game_->update(input, dt);
@@ -406,12 +410,12 @@ bool XrApp::renderFrame() {
                 layerViews[i].pose = views[i].pose;
                 layerViews[i].fov = f;
                 layerViews[i].subImage.swapchain = swapchain_;
-                layerViews[i].subImage.imageRect = {{0, 0}, eyeSize_};
+                layerViews[i].subImage.imageRect = {{0, 0}, area};
                 layerViews[i].subImage.imageArrayIndex = uint32_t(i);
             }
             if (firstTime_ == 0) firstTime_ = state.predictedDisplayTime;
             const float seconds = float(double(state.predictedDisplayTime - firstTime_) * 1e-9);
-            if (!renderer_.render(index, eyes, seconds, game_->drawList())) return false;
+            if (!renderer_.render(index, eyes, seconds, game_->drawList(), {uint32_t(area.width), uint32_t(area.height)})) return false;
 
             auto release = xrStruct<XrSwapchainImageReleaseInfo>(XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO);
             XR_TRY(xrReleaseSwapchainImage(swapchain_, &release));
@@ -443,7 +447,7 @@ void XrApp::countFrame(XrTime displayTime) {
     ++statsFrames_;
     const double seconds = double(displayTime - statsStart_) * 1e-9;
     if (seconds >= 5.0) {
-        VLOGI("%.1f FPS", statsFrames_ / seconds);
+        VLOGI("%.1f FPS, resolution %.0f%%, %u triangles", statsFrames_ / seconds, resolution_.scale() * 100, renderer_.trianglesDrawn());
         statsStart_ = displayTime;
         statsFrames_ = 0;
     }

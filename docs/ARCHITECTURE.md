@@ -95,7 +95,10 @@ district has what) and `builder.cpp` (baked light, shared between cores, and map
 - **Physics** holds all walls as one shared shape, so the server keeps a single copy for all rooms.
 - Triangles in the whole map: about 870,000. Drawn at once: 40,000 to 225,000.
 
-Not in yet: hiding what is behind a building, dynamic resolution and foveated rendering.
+- **Resolution** (`render/resolution.h`) drops in small steps, to 68% at the lowest, when frames
+  come late, and returns when there is time to spare.
+
+Not in yet: hiding what is behind a building, and foveated rendering.
 
 ## How damage works
 
@@ -146,8 +149,8 @@ headset from what it knows has happened, and drawn as cards in one GPU call.
 | Requests 90 Hz, accepts the default | 72 is the floor, 90 the goal |
 | Viewport set every frame | Dynamic resolution can be added without rebuilding anything |
 
-Foveated rendering and dynamic resolution are **not** in yet. They come next if the
-headset shows less than 90 frames per second; the board displays the number.
+Foveated rendering is **not** in yet. It comes next if the headset cannot hold 90 frames
+per second; the board shows the rate and the picture resolution in percent.
 
 ## Libraries planned for later phases
 

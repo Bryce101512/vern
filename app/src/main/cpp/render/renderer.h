@@ -42,7 +42,8 @@ public:
               const std::vector<VkImage>& targets, const ShaderSet& shaders, const SceneMesh& scene);
 
     // Records and submits one stereo frame into targets[targetIndex].
-    bool render(uint32_t targetIndex, const EyeView eyes[2], float timeSeconds, const DrawList& objects);
+    // Draws into the top left `area` of it; zero means all of it.
+    bool render(uint32_t targetIndex, const EyeView eyes[2], float timeSeconds, const DrawList& objects, VkExtent2D area = {});
 
     uint32_t trianglesDrawn() const { return trianglesDrawn_; }  // in the last frame, per eye
 

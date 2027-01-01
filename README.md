@@ -202,7 +202,7 @@ such app from its store, so the `adb` route above is the dependable one.
 - [ ] Your hands stay on the steering wheel and turning it feels natural
 - [ ] The speed feels right, and braking is not uncomfortable
 - [ ] A friend in the other seat sees the same drive, without shaking
-- [ ] The frame rate (small number at the top of the board) stays at 90 or at least 72
+- [ ] The frame rate (top of the board) stays at 90, or at least 72, and PICTURE near 100
 - [ ] Driving downtown, in smoke and in the forest stays smooth
 
 ## If something goes wrong

@@ -10,6 +10,7 @@
 #include "../game/game.h"
 #include "../net/net_client.h"
 #include "../render/renderer.h"
+#include "../render/resolution.h"
 #include "xr_common.h"
 #include "xr_input.h"
 
@@ -53,6 +54,7 @@ private:
     VkInstance vkInstance_ = VK_NULL_HANDLE;
     GraphicsDevice gpu_;
     Renderer renderer_;
+    Resolution resolution_;
     XrInput input_;
     Microphone microphone_;
     std::unique_ptr<Mixer> mixer_;

@@ -486,7 +486,8 @@ bool Renderer::init(const GraphicsDevice& gpu, VkFormat colorFormat, VkExtent2D 
     return ok;
 }
 
-bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSeconds, const DrawList& objects) {
+bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSeconds, const DrawList& objects, VkExtent2D area) {
+    if (!area.width || !area.height) area = size_;
     Frame& f = frames_[frameIndex_];
     frameIndex_ = (frameIndex_ + 1) % kFramesInFlight;
     VK_TRY(vkWaitForFences(gpu_.device, 1, &f.fence, VK_TRUE, UINT64_MAX));
@@ -526,13 +527,13 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
     VkRenderPassBeginInfo pass{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
     pass.renderPass = renderPass_;
     pass.framebuffer = framebuffers_[targetIndex];
-    pass.renderArea = {{0, 0}, size_};
+    pass.renderArea = {{0, 0}, area};
     pass.clearValueCount = 3;
     pass.pClearValues = clears;
     vkCmdBeginRenderPass(f.commands, &pass, VK_SUBPASS_CONTENTS_INLINE);
 
-    const VkViewport viewport{0, 0, float(size_.width), float(size_.height), 0, 1};
-    const VkRect2D scissor{{0, 0}, size_};
+    const VkViewport viewport{0, 0, float(area.width), float(area.height), 0, 1};
+    const VkRect2D scissor{{0, 0}, area};
     vkCmdSetViewport(f.commands, 0, 1, &viewport);
     vkCmdSetScissor(f.commands, 0, 1, &scissor);
     vkCmdBindDescriptorSets(f.commands, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &f.descriptors, 0, nullptr);
