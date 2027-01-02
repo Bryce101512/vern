@@ -8,7 +8,7 @@ app/src/main/cpp/render/models.bin and model_names.h.
 import math
 import numpy as np
 
-# Must match shaders/model.frag.
+# Must match the table in tools/gear/guns.py.
 PAINT, GUNMETAL, POLYMER, STEEL, RUBBER, CLOTH, SKIN, GLASS, BRASS, GLOW, WEBBING, WOOD, LENS = range(13)
 
 LOD = 0  # which version is being made: 0 near, 1 middling, 2 far

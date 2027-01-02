@@ -19,7 +19,8 @@ struct GearVertex {
 };
 static_assert(sizeof(GearVertex) == 24 && sizeof(GearVertex) == sizeof(ModelVertex));
 
-enum class GearKind : uint8_t { Fine, Props, Leaves };
+enum class GearKind : uint8_t { Fine, Props, Leaves, CarFine, CarProps };  // cars take a colour where their picture says so
+inline constexpr int kGearKinds = 5;
 
 struct GearFile {
     const GearVertex* vertices = nullptr;
@@ -47,5 +48,26 @@ struct PersonFile {
     ModelRange range[kPersonParts][kLods];
 };
 bool loadPerson(PersonFile* out);
+
+// Vehicles whose metal crumples: the corners are ordinary ones, in a few parts that can break or come off (CarPart in physics/car_model.h).
+enum class Vehicle : uint8_t { Jeep, Hatch, Helicopter, Count };
+inline constexpr int kVehicles = int(Vehicle::Count), kVehicleParts = 13;
+// Which four points of the cage pull a corner along. 12 bytes, a stream of its own beside GearVertex, read by shaders/car.vert.
+struct BendVertex {
+    uint16_t node[4];
+    uint8_t weight[4];
+};
+static_assert(sizeof(BendVertex) == 12);
+
+struct VehicleFile {
+    const GearVertex* vertices = nullptr;
+    const uint32_t* indices = nullptr;
+    uint32_t vertexCount = 0, indexCount = 0;
+    struct Version {
+        ModelRange all;                         // every part, one after the other
+        ModelRange part[kVehicleParts];
+    } version[kVehicles][kLods];
+};
+bool loadVehicles(VehicleFile* out);
 
 }  // namespace vern

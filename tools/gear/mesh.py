@@ -123,6 +123,44 @@ def look_around(s, size, light=0.04, edge=0.002, round_=0.0008, others=None):
     return a[..., :3], a[..., 3:6], a[..., 6], a[..., 7], a[..., 8] > 0.2, a[..., 9:12], a[..., 12].astype(int)
 
 
+def pack_boxes(sizes, size, margin=5):
+    """Places rectangles (n, 2) in a unit square, as large as will fit. Returns their corners and the scale."""
+    order = np.lexsort((-sizes[:, 0], -sizes[:, 1]))
+
+    def pack(scale):
+        where = np.zeros((len(sizes), 2)); gap = margin / size
+        free = [(gap, gap, 1 - gap, 1 - gap)]  # rectangles that are still empty
+        for k in order:
+            need = sizes[k] * scale + gap
+            best = None
+            for i, (x0, y0, x1, y1) in enumerate(free):
+                if x1 - x0 >= need[0] and y1 - y0 >= need[1]:
+                    fit = min(x1 - x0 - need[0], y1 - y0 - need[1])
+                    if best is None or (y0, fit) < best[0]: best = ((y0, fit), i)
+            if best is None: return None
+            x0, y0, x1, y1 = free[best[1]]
+            where[k] = x0, y0
+            hit = (x0, y0, x0 + need[0], y0 + need[1])
+            new = []
+            for r in free:
+                if hit[0] >= r[2] or hit[2] <= r[0] or hit[1] >= r[3] or hit[3] <= r[1]: new.append(r); continue
+                if hit[0] > r[0]: new.append((r[0], r[1], hit[0], r[3]))
+                if hit[2] < r[2]: new.append((hit[2], r[1], r[2], r[3]))
+                if hit[1] > r[1]: new.append((r[0], r[1], r[2], hit[1]))
+                if hit[3] < r[3]: new.append((r[0], hit[3], r[2], r[3]))
+            new = [r for r in new if r[2] - r[0] > gap and r[3] - r[1] > gap]
+            free = [r for i, r in enumerate(new) if not any(j != i and q[0] <= r[0] and q[1] <= r[1] and q[2] >= r[2] and q[3] >= r[3] and (q != r or j < i) for j, q in enumerate(new))]
+        return where
+
+    lo, hi, best, keep = 0.0, (1.0 / max((sizes[:, 0] * sizes[:, 1]).sum(), 1e-12)) ** 0.5, None, 0
+    for _ in range(12):
+        mid = (lo + hi) / 2
+        got = pack(mid)
+        if got is None: hi = mid
+        else: lo, best, keep = mid, got, mid
+    return best, keep
+
+
 def unwrap(s, size, margin=5, lean=0.66, along=(0, 0, 1), weight=None):
     """Gives a model without a picture layout one: pieces that face about the same way, laid flat and packed.
 
@@ -175,39 +213,7 @@ def unwrap(s, size, margin=5, lean=0.66, along=(0, 0, 1), weight=None):
         f = flat[charts[k]]
         flat[charts[k]] = np.stack([f[..., 1], sizes[k, 0] - f[..., 0]], -1)
     sizes[turned] = sizes[turned][:, ::-1]
-    order = np.lexsort((-sizes[:, 0], -sizes[:, 1]))
-
-    def pack(scale):
-        where = np.zeros((len(sizes), 2)); gap = margin / size
-        free = [(gap, gap, 1 - gap, 1 - gap)]  # rectangles that are still empty
-        for k in order:
-            need = sizes[k] * scale + gap
-            best = None
-            for i, (x0, y0, x1, y1) in enumerate(free):
-                if x1 - x0 >= need[0] and y1 - y0 >= need[1]:
-                    fit = min(x1 - x0 - need[0], y1 - y0 - need[1])
-                    if best is None or (y0, fit) < best[0]: best = ((y0, fit), i)
-            if best is None: return None
-            x0, y0, x1, y1 = free[best[1]]
-            where[k] = x0, y0
-            hit = (x0, y0, x0 + need[0], y0 + need[1])
-            new = []
-            for r in free:
-                if hit[0] >= r[2] or hit[2] <= r[0] or hit[1] >= r[3] or hit[3] <= r[1]: new.append(r); continue
-                if hit[0] > r[0]: new.append((r[0], r[1], hit[0], r[3]))
-                if hit[2] < r[2]: new.append((hit[2], r[1], r[2], r[3]))
-                if hit[1] > r[1]: new.append((r[0], r[1], r[2], hit[1]))
-                if hit[3] < r[3]: new.append((r[0], hit[3], r[2], r[3]))
-            new = [r for r in new if r[2] - r[0] > gap and r[3] - r[1] > gap]
-            free = [r for i, r in enumerate(new) if not any(j != i and q[0] <= r[0] and q[1] <= r[1] and q[2] >= r[2] and q[3] >= r[3] and (q != r or j < i) for j, q in enumerate(new))]
-        return where
-
-    lo, hi, best = 0.0, (1.0 / max((sizes[:, 0] * sizes[:, 1]).sum(), 1e-12)) ** 0.5, None
-    for _ in range(12):
-        mid = (lo + hi) / 2
-        got = pack(mid)
-        if got is None: hi = mid
-        else: lo, best, keep = mid, got, mid
+    best, keep = pack_boxes(sizes, size, margin)
     out = s.copy()
     uv = flat * keep
     for k, ts in enumerate(charts): uv[ts] += best[k]

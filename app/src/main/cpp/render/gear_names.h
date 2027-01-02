@@ -33,6 +33,27 @@ enum class Gear : unsigned char {
     SafetyRing,
     Minigun,
     MinigunBarrels,
+    Hatch,
+    SteeringWheel,
+    Shifter,
+    RotorHead,
+    MainBlade,
+    TailRotor,
+    TankHull,
+    TankWheel,
+    TankSprocket,
+    TankLink,
+    TankTurret,
+    TankMantlet,
+    TankBarrel,
+    TankDriverRoom,
+    TankTurretRoom,
+    TankBreech,
+    TankBlock,
+    TankShell,
+    TankCase,
+    TankLever,
+    TankHandle,
     StreetTreeWood,
     StreetTreeLeaves,
     BroadTreeWood,
@@ -56,10 +77,14 @@ enum class Gear : unsigned char {
     CardboardBox,
     PlasticCrate,
     Generator,
+    Sedan,
+    Suv,
+    CarWheel,
+    OffroadWheel,
 };
-inline constexpr int kGears = 50;
-// Which pictures it uses: 0 the fine ones, 1 those for props, 2 props with holes in them, seen from both sides.
-inline constexpr unsigned char kGearKind[kGears] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+inline constexpr int kGears = 75;
+// Which pictures it uses: 0 the fine ones, 1 those for props, 2 props with holes in them, seen from both sides, 3 and 4 cars with either picture.
+inline constexpr unsigned char kGearKind[kGears] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 1, 2, 1, 2, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 4, 4, 4, 4};
 // A ball around each.
 inline constexpr Vec3 kGearCentre[kGears] = {
     {0.001f, -0.016f, 0.000f},
@@ -89,6 +114,27 @@ inline constexpr Vec3 kGearCentre[kGears] = {
     {-0.013f, 0.000f, 0.001f},
     {0.038f, 0.018f, 0.202f},
     {0.000f, 0.000f, -0.251f},
+    {0.000f, 0.825f, -0.006f},
+    {0.000f, 0.001f, -0.009f},
+    {0.000f, 0.125f, 0.000f},
+    {0.000f, -0.133f, 0.000f},
+    {2.400f, -0.001f, 0.052f},
+    {-0.008f, 0.000f, 0.000f},
+    {0.000f, 1.040f, -0.030f},
+    {0.020f, 0.000f, 0.000f},
+    {0.030f, 0.003f, 0.000f},
+    {0.000f, 0.022f, 0.016f},
+    {0.000f, 1.110f, 0.397f},
+    {0.000f, 0.010f, -0.571f},
+    {0.000f, 0.000f, -1.960f},
+    {-0.495f, 0.975f, -1.620f},
+    {0.000f, 0.117f, 0.239f},
+    {0.008f, 0.010f, 0.230f},
+    {0.000f, -0.003f, 0.679f},
+    {0.000f, 0.324f, 0.000f},
+    {0.000f, 0.207f, 0.000f},
+    {0.000f, 0.288f, -0.010f},
+    {0.000f, -0.034f, -0.027f},
     {0.223f, 3.227f, 1.398f},
     {0.282f, 4.985f, 1.173f},
     {-0.356f, 4.889f, 0.534f},
@@ -112,8 +158,12 @@ inline constexpr Vec3 kGearCentre[kGears] = {
     {-0.000f, 0.164f, 0.000f},
     {0.000f, 0.127f, 0.000f},
     {-0.001f, 0.289f, 0.000f},
+    {0.000f, 0.805f, -0.009f},
+    {0.000f, 0.951f, -0.008f},
+    {-0.000f, -0.000f, 0.001f},
+    {0.001f, 0.000f, 0.000f},
 };
-inline constexpr float kGearRadius[kGears] = {0.434f, 0.030f, 0.037f, 0.095f, 0.021f, 0.100f, 0.124f, 0.094f, 0.066f, 0.439f, 0.117f, 0.033f, 0.471f, 0.317f, 0.049f, 0.053f, 0.104f, 0.096f, 0.055f, 0.065f, 0.036f, 0.046f, 0.070f, 0.043f, 0.025f, 0.202f, 0.285f, 3.762f, 4.044f, 6.419f, 6.922f, 6.523f, 5.442f, 0.968f, 1.018f, 0.935f, 0.735f, 0.649f, 0.491f, 1.789f, 0.500f, 0.430f, 0.286f, 0.480f, 0.611f, 0.301f, 0.379f, 0.348f, 0.330f, 0.536f};
-inline constexpr int kGearPictures[2] = {7, 14};
+inline constexpr float kGearRadius[kGears] = {0.434f, 0.030f, 0.037f, 0.095f, 0.021f, 0.100f, 0.124f, 0.094f, 0.066f, 0.439f, 0.117f, 0.033f, 0.471f, 0.317f, 0.049f, 0.053f, 0.104f, 0.096f, 0.055f, 0.065f, 0.036f, 0.046f, 0.070f, 0.043f, 0.025f, 0.202f, 0.285f, 2.240f, 0.205f, 0.131f, 0.381f, 2.103f, 0.694f, 3.052f, 0.339f, 0.341f, 0.241f, 2.421f, 0.490f, 1.343f, 1.036f, 1.686f, 0.522f, 0.117f, 0.328f, 0.214f, 0.289f, 0.119f, 3.762f, 4.044f, 6.419f, 6.922f, 6.523f, 5.442f, 0.968f, 1.018f, 0.935f, 0.735f, 0.649f, 0.491f, 1.789f, 0.500f, 0.430f, 0.286f, 0.480f, 0.611f, 0.301f, 0.379f, 0.348f, 0.330f, 0.536f, 2.421f, 2.411f, 0.331f, 0.383f};
+inline constexpr int kGearPictures[2] = {15, 18};
 
 }  // namespace vern

@@ -1,5 +1,5 @@
 // Measurements of the tank, shared by physics, controls and drawing. Metres, in its
-// own space: origin on the ground in the middle, -Z forward. tools/models/tank.py
+// own space: origin on the ground in the middle, -Z forward. tools/gear/tank.py
 // repeats the ones that matter for looks. The turret turns about a
 // point of its own; everything in it is measured from there, in the turret's space.
 #pragma once

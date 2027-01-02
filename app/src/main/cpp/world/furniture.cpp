@@ -5,12 +5,37 @@
 namespace vern {
 
 void place(Builder& b, Gear g, Vec3 at, const Placed& how) {
-    b.mesh.furniture.push_back({uint8_t(g), at, how.yaw, how.scale, how.tint, how.sky, 0, how.reach});
+    b.mesh.furniture.push_back({uint8_t(g), at, how.yaw, how.scale, how.paint * how.tint, how.sky, 0, how.reach});
     if (how.half.y <= 0) return;
     const float c = std::fabs(std::cos(how.yaw)), s = std::fabs(std::sin(how.yaw));
     const Vec3 h{how.half.x * c + how.half.z * s, how.half.y, how.half.x * s + how.half.z * c};
     b.solid(at - Vec3{h.x, 0, h.z}, at + Vec3{h.x, 2 * h.y, h.z});
     b.occluder(at - Vec3{h.x, 0, h.z}, at + Vec3{h.x, 2 * h.y, h.z}, false);
+}
+
+void addParkedCar(Builder& b, float x, float z, float yaw, uint32_t which) {
+    // Half width, height and half length; where its wheels are, and how large.
+    struct Kind { Gear gear; Vec3 half; float front, back, track, radius; };
+    constexpr Kind kKinds[] = {{Gear::Hatch, {0.87f, 0.73f, 2.13f}, -1.34f, 1.30f, 0.755f, 0.325f}, {Gear::Sedan, {0.89f, 0.71f, 2.34f}, -1.43f, 1.40f, 0.775f, 0.335f}, {Gear::Suv, {0.92f, 0.83f, 2.31f}, -1.40f, 1.38f, 0.800f, 0.365f}};
+    Random rng{which * 7919u + 77u};
+    const Kind& k = kKinds[rng.pick(3)];
+    const Vec3 paint = kCarColors[size_t(rng.pick(int(std::size(kCarColors))))];
+    yaw += rng.range(-0.02f, 0.02f);
+    x += rng.range(-0.08f, 0.08f);
+    const Vec3 at{x, 0, z};
+    b.mesh.furniture.push_back({uint8_t(k.gear), at, yaw, 1, paint, 0.95f, 0, 320});
+    const Quat turn = yawRotation(yaw);
+    for (const float s : {-1.0f, 1.0f})
+        for (const float along : {k.front, k.back}) b.mesh.furniture.push_back({uint8_t(Gear::CarWheel), at + rotate(turn, {s * k.track, k.radius, along}), yaw + (s < 0 ? kPi : 0), k.radius / 0.325f, {1, 1, 1}, 0.8f, 0, 95});
+    const float c = std::fabs(std::cos(yaw)), s = std::fabs(std::sin(yaw));
+    const auto block = [&](float y0, float y1, float halfX, float halfZ, float middle) {
+        const Vec3 m = at + rotate(turn, {0, 0, middle}), h{halfX * c + halfZ * s, 0, halfX * s + halfZ * c};
+        b.solid({m.x - h.x, y0, m.z - h.z}, {m.x + h.x, y1, m.z + h.z});
+        b.occluder({m.x - h.x, y0, m.z - h.z}, {m.x + h.x, y1, m.z + h.z}, false);
+    };
+    const float belt = k.half.y * 2 * 0.68f;
+    block(0.24f, belt, k.half.x, k.half.z, 0);
+    block(belt, k.half.y * 2 - 0.02f, k.half.x * 0.78f, k.half.z * 0.55f, k.half.z * 0.12f);
 }
 
 // The kind of tree depends on where it grows.
@@ -41,7 +66,7 @@ void furnish(Builder& b) {
     const auto box = [&](Vec3 at) { place(b, Gear::CardboardBox, at, {turn(), rng.range(0.9f, 1.3f), 55}); };
     const auto can = [&](Vec3 at, float yaw) { place(b, Gear::WheelieBin, at, {yaw + kPi, 1, 90, {0.29f, 0.53f, 0.34f}, rng.range(0.7f, 1.3f)}); };
     const auto tyre = [&](Vec3 at, int high) {
-        for (int i = 0; i < high; ++i) b.mesh.furniture.push_back({uint8_t(Gear::Tyre), at + Vec3{rng.range(-0.03f, 0.03f), 0.085f + 0.165f * float(i), rng.range(-0.03f, 0.03f)}, turn(), 1, 1, 0.8f, 0, 60, true});
+        for (int i = 0; i < high; ++i) b.mesh.furniture.push_back({uint8_t(Gear::Tyre), at + Vec3{rng.range(-0.03f, 0.03f), 0.085f + 0.165f * float(i), rng.range(-0.03f, 0.03f)}, turn(), 1, {1, 1, 1}, 0.8f, 0, 60, true});
         b.solid(at - Vec3{0.28f, 0, 0.28f}, at + Vec3{0.28f, 0.165f * float(high), 0.28f});
     };
     const auto plastic = [&](Vec3 at) { place(b, Gear::PlasticCrate, at, {turn(), 1, 60, {0.26f, 0.15f, 0.19f}}); };

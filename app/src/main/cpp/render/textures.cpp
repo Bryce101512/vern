@@ -9,6 +9,7 @@ extern const unsigned char vern_surfaces_color[], vern_surfaces_color_end[];
 extern const unsigned char vern_surfaces_normal[], vern_surfaces_normal_end[];
 extern const unsigned char vern_sky[], vern_sky_end[];
 extern const unsigned char vern_around[], vern_around_end[];
+extern const unsigned char vern_font[], vern_font_end[];
 extern const unsigned char vern_gear_fine_color[], vern_gear_fine_color_end[], vern_gear_fine_normal[], vern_gear_fine_normal_end[], vern_gear_fine_mask[], vern_gear_fine_mask_end[];
 extern const unsigned char vern_gear_props_color[], vern_gear_props_color_end[], vern_gear_props_normal[], vern_gear_props_normal_end[], vern_gear_props_mask[], vern_gear_props_mask_end[];
 }
@@ -23,6 +24,7 @@ TextureFile gearFile(bool props, int which) {
                                                  {{vern_gear_props_color, vern_gear_props_color_end}, {vern_gear_props_normal, vern_gear_props_normal_end}, {vern_gear_props_mask, vern_gear_props_mask_end}}};
     return {files[props][which][0], size_t(files[props][which][1] - files[props][which][0])};
 }
+TextureFile fontFile() { return {vern_font, size_t(vern_font_end - vern_font)}; }
 TextureFile aroundFile() { return {vern_around, size_t(vern_around_end - vern_around)}; }
 
 bool uploadTexture(const Gpu& gpu, VkCommandBuffer commands, TextureFile file, bool cubes, Image* out, ImageShape* shape) {

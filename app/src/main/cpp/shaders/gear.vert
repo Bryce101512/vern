@@ -4,7 +4,7 @@
 #include "frame.glsl"
 
 // A model covered with pictures (GearVertex in render/gear.h).
-layout(constant_id = 0) const int KIND = 0;  // 0 the fine pictures, 1 those for props, 2 leaves
+layout(constant_id = 0) const int KIND = 0;  // 0 the fine pictures, 1 those for props, 2 leaves, 3 and 4 cars with either picture
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec4 inNormal;      // w: whether the picture is mirrored here
 layout(location = 2) in vec4 inTangent;     // w: which picture
@@ -21,7 +21,8 @@ layout(location = 1) out vec3 outNormal;
 layout(location = 2) out vec4 outTangent;
 layout(location = 3) out vec3 outUv;
 layout(location = 4) flat out vec3 outLight;
-layout(location = 5) flat out vec3 outPaint;
+layout(location = 5) flat out vec4 outPaint;
+layout(location = 6) out float outStrain;
 
 void main() {
     vec4 p = vec4(inPosition, 1.0);
@@ -35,6 +36,7 @@ void main() {
     outTangent = vec4(dot(inRow0.xyz, inTangent.xyz), dot(inRow1.xyz, inTangent.xyz), dot(inRow2.xyz, inTangent.xyz), inNormal.w < 0.0 ? -1.0 : 1.0);
     outUv = vec3(inUv * 2.0, floor(inTangent.w * 127.0 + 0.5));
     outLight = vec3(inLight.x + inLight.w * frame.sky.z, inLight.yz);
-    outPaint = inPaint.rgb;
+    outPaint = inPaint;
+    outStrain = 0.0;
     gl_Position = frame.viewProj[gl_ViewIndex] * vec4(outWorld, 1.0);
 }

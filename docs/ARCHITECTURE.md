@@ -113,6 +113,10 @@ Light is worked out the way it behaves, not painted on (`shaders/light.glsl`): e
   each with a colour, a slope, and crevices, roughness and metal in one. They are mapped straight from the library file, so nothing is unpacked at start-up.
 - **Trees and furniture** (`world/furniture.cpp`) are copies of a few models in a buffer of their own, in three levels of detail. Leaves cover part of a pixel at their edges, sway, and let
   sunlight through from behind.
+- **Vehicles** (`render/vehicles.bin`, made by `tools/gear`): smooth shapes worked out from formulas, covered with pictures of their own, in three levels of detail. Car paint is
+  separate from the picture, so one car comes in many colours. The helicopter's windows are drawn last, as thin glass.
+- **Lettering** (`render/text.cpp`, `tools/font`): one small square for each letter. The picture of the letters says how far each point is from a letter's edge, so they stay sharp
+  at any size. Displays, the menu and the keypad share their look through `game/displays.h`.
 - **Lamps**: street lamps and ceiling lights are baked into the map; flashlights and headlights are worked out for each pixel, six at most.
 
 ## How damage works
@@ -127,8 +131,8 @@ beyond that gives way for good.
 - **The metal does the stopping.** The rigid contact is switched off and the force in the beams slows
   the cabin. Two crumpling cars share one force between them.
 - **Afterwards** the boxes the physics uses are refitted to the crushed shape.
-- **Drawing:** every corner of the sheet metal follows the four nearest points (`game/car_skin.cpp`), plus
-  small creases and worn paint where the metal is strained. It is sent to the GPU only when it changes.
+- **Drawing:** the headset's GPU moves every corner of the sheet metal along with the four nearest points (`shaders/metal.glsl`), and gives strained metal
+  flat folds and chipped paint. Only the places of the points are sent, and only when they have changed.
 - **Consequences** (engine, steering pull, tyres, broken glass, lost bumpers) are read from the shape.
 - **Online:** the headset running a car works out its crash and sends the shape, about 1 KB, up to eight
   times a second while it changes. A parked car is taken over just before it is hit, so one headset

@@ -14,6 +14,7 @@ TextureFile surfaceColorFile();
 TextureFile surfaceNormalFile();
 TextureFile skyFile();
 TextureFile aroundFile();
+TextureFile fontFile();
 // For tools/gear: colour, slope, and crevices / roughness / metal; the fine ones and those for props.
 TextureFile gearFile(bool props, int which);
 

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "../render/text.h"
+#include "displays.h"
 #include "game.h"
 
 namespace vern {
@@ -15,7 +15,7 @@ constexpr Paint kGrey{0.62f, 0.64f, 0.62f, Material::Glow};
 
 std::string clock(int seconds) {
     const std::string s = std::to_string(seconds % 60);
-    return std::to_string(seconds / 60) + (s.size() < 2 ? "-0" : "-") + s;
+    return std::to_string(seconds / 60) + (s.size() < 2 ? ":0" : ":") + s;
 }
 
 }  // namespace
@@ -84,20 +84,20 @@ std::vector<MenuItem> Game::menuItems() const {
         const Fitted f = Fitted::of(GunState::of(online_.state(gun->prop)).parts);
         std::vector<MenuItem> items;
         for (int p = 0; p < kGunParts; ++p)
-            if (partFits(GunPart(p), gun->kind)) items.push_back({MenuChoice(int(MenuChoice::Part0) + p), std::string(partName(GunPart(p))) + (f.has(GunPart(p)) ? " - TAKE OFF" : ""), f.has(GunPart(p)) ? green : blue, f.has(GunPart(p))});
+            if (partFits(GunPart(p), gun->kind)) items.push_back({MenuChoice(int(MenuChoice::Part0) + p), std::string(partName(GunPart(p))) + (f.has(GunPart(p)) ? ": TAKE OFF" : ""), f.has(GunPart(p)) ? green : blue, f.has(GunPart(p))});
         items.push_back({MenuChoice::PartsDone, "DONE", sand});
         return items;
     }
     static const char* const kHourNames[] = {"MORNING", "DAY", "EVENING", "NIGHT"};
     std::vector<MenuItem> items{{MenuChoice::RespawnMe, "RESPAWN ME", green}, {MenuChoice::RespawnHelicopter, "RESPAWN HELICOPTER", blue}, {MenuChoice::RespawnTank, "RESPAWN TANK", blue}};
     if (gunToFit()) items.push_back({MenuChoice::GunParts, "GUN PARTS", sand});
-    items.push_back({MenuChoice::NextHour, std::string("TIME - ") + kHourNames[online_.hour()], sand});
+    items.push_back({MenuChoice::NextHour, std::string("TIME: ") + kHourNames[online_.hour()], sand});
     if (!online_.joined()) return items;
     if (m.phase == MatchPhase::Off) items.push_back({MenuChoice::StartMatch, "START MATCH", sand});
     else items.push_back({MenuChoice::EndMatch, "END MATCH", red});
     items.push_back({MenuChoice::SwitchTeam, team ? "JOIN WESTLAND" : "JOIN EASTMARK", blue});
-    if (online_.bots() == BotState::Off) items.push_back({MenuChoice::BotsOn, "TEST BOTS - ADD", sand});
-    if (online_.bots() == BotState::On) items.push_back({MenuChoice::BotsOff, "TEST BOTS - REMOVE", red});
+    if (online_.bots() == BotState::Off) items.push_back({MenuChoice::BotsOn, "ADD TEST BOTS", sand});
+    if (online_.bots() == BotState::On) items.push_back({MenuChoice::BotsOff, "REMOVE TEST BOTS", red});
     return items;
 }
 
@@ -148,6 +148,7 @@ void Game::drawMatch() {
         const Vec3 toHand = left.shown.position - eye;
         if (left.tracked && length(toHand) < 0.52f && dot(normalize(toHand), rotate(player_.head().rotation, {0, 0, -1})) > 0.80f) {
             const Vec3 right = normalize(cross(toHand, {0, 1, 0})), up = normalize(cross(right, toHand)), at = left.shown.position + up * 0.155f;
+            fill(draw_, at + up * 0.022f - cross(right, up) * 0.002f, right * 0.085f, up * 0.0360f, kScreenBack);
             drawText(draw_, std::to_string(m.score[0]), at + up * 0.022f - right * 0.045f, right, up, 0.022f, kSide[0]);
             drawText(draw_, std::to_string(m.score[1]), at + up * 0.022f + right * 0.045f, right, up, 0.022f, kSide[1]);
             drawText(draw_, clock(m.secondsLeft), at + up * 0.046f, right, up, 0.011f, kGrey);

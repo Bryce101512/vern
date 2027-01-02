@@ -1,14 +1,13 @@
 #include "city.h"
 
 #include "buildings.h"
+#include "furniture.h"
 #include "terrain.h"
 #include "../game/match_spec.h"
 
 namespace vern {
 namespace {
 
-constexpr Color kCars[] = {{0.35f, 0.36f, 0.37f}, {0.03f, 0.03f, 0.035f}, {0.28f, 0.03f, 0.025f}, {0.04f, 0.08f, 0.20f},
-                           {0.45f, 0.44f, 0.41f}, {0.10f, 0.14f, 0.11f}, {0.30f, 0.22f, 0.05f}};
 constexpr Color kOlive{0.115f, 0.125f, 0.075f};
 
 // Corrugated or ribbed metal sheet, painted.
@@ -110,7 +109,7 @@ void addDowntown(Builder& b) {
             for (float z = z0 + 8; z < z1 - 8; z += 9) {
                 if (row == 0 && z > -76) break;
                 if (rng.next() < 0.7f) tree(b, rng, side * rng.range(36, 54), z);
-                if (rng.next() < 0.6f) addParkedCar(b, side * 33.0f, z + 3, true, kCars[size_t(rng.next() * 6.99f)]);
+                if (rng.next() < 0.6f) addParkedCar(b, side * 33.0f, z + 3, kPi * (rng.next() < 0.5f ? 0.5f : 1.5f), rng.pick(100000));
             }
             // Street lamps and kerbside cars along Main Street and the avenues.
             for (float z = z1 - 8; z > z0 + 4; z -= 27) {
@@ -119,7 +118,7 @@ void addDowntown(Builder& b) {
             }
             if (row > 0)
                 for (float z = z0 + 12; z < z1 - 10; z += 7.5f)
-                    if (rng.next() < 0.35f) addParkedCar(b, side * 84.4f, z, false, kCars[size_t(rng.next() * 6.99f)]);
+                    if (rng.next() < 0.35f) addParkedCar(b, side * 84.4f, z, side > 0 ? kPi : 0.0f, rng.pick(100000));
             // Outer blocks: lower buildings with space around them.
             const auto [o0, o1] = mirror(94.5f, 158.0f);
             b.box({o0, 0, z0}, {o1, 0.14f, z1 - (row == 0 ? 2.0f : 0.0f)}, kKerb, kPavement, 4.5f, false);
@@ -174,7 +173,7 @@ void addSuburbs(Builder& b) {
         addFence(b, {near, 0, z0}, {back, 0, z0}, 1.1f, white);
         addFence(b, {back, 0, z0}, {back, 0, z1}, 1.1f, white);
         tree(b, rng, west ? -95.0f : -36.5f, z + rng.range(-6, 6), 5, 9);
-        if (rng.next() < 0.7f) addParkedCar(b, west ? -72.5f : -57.6f, z1 - 2.0f, true, kCars[size_t(rng.next() * 6.99f)]);
+        if (rng.next() < 0.7f) addParkedCar(b, west ? -72.5f : -57.6f, z1 - 2.0f, kPi * (rng.next() < 0.5f ? 0.5f : 1.5f), rng.pick(100000));
     }
     for (float z = 120; z > -34; z -= 28) addStreetLamp(b, -69.2f, z, 1);
 }

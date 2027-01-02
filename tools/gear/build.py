@@ -21,6 +21,7 @@ import gettex
 
 FINE, PROPS = 0, 1
 SIZES = (2048, 1024)
+BENDS = ['Jeep', 'Hatch', 'Helicopter']  # as Vehicle in render/gear.h
 
 
 def get(name): return gettex.get(name, '1k')
@@ -42,9 +43,19 @@ def pack(v):
     out['n'][:, 3] = np.where(v[:, 11] < 0, -127, 127)
     out['t'][:, :3] = snorm(unit(v[:, 8:11]))
     out['t'][:, 3] = np.round(v[:, 12])
-    assert np.abs(v[:, 6:8]).max() <= 2, 'picture coordinates out of range: %g' % np.abs(v[:, 6:8]).max()
+    assert not len(v) or np.abs(v[:, 6:8]).max() <= 2, 'picture coordinates out of range: %g' % np.abs(v[:, 6:8]).max()
     out['uv'] = np.stack([np.round(v[:, 6] * 16383), np.round((1 - v[:, 7]) * 16383)], 1).clip(-32767, 32767)
     return out
+
+
+def by_part(v, i):
+    """Bodywork that bends: corners without their part, and the triangles of one part after the other."""
+    i = np.asarray(i).reshape(-1, 3)
+    part = np.round(v[i[:, 0], 12]).astype(int)
+    order = np.argsort(part, kind='stable')
+    v = v.copy(); v[:, 12] = 0
+    ranges = [(int(np.searchsorted(part[order], k)) * 3, int((part == k).sum()) * 3) for k in range(13)]
+    return pack(v), i[order].reshape(-1).astype('<u4'), ranges
 
 
 def make(name, size, maker, again):
@@ -57,7 +68,7 @@ def make(name, size, maker, again):
     color, normal, mask = p.levels()
     done = dict(parts={}, how={})
     for n, s in parts.items():  # a maker that has its versions ready hands over no mesh
-        h = dict(steps=None, leaves=False)
+        h = dict(steps=None, leaves=False, car=False)
         h.update(how.get(n, {}))
         lods = h.pop('lods', None)
         if not lods:
@@ -73,10 +84,28 @@ def make(name, size, maker, again):
     for kind, what, levels in (('color', vtex.COLOR, color), ('normal', vtex.NORMAL, normal), ('mask', vtex.NUMBERS, mask[1:])):
         squeezed[kind] = (levels[0].shape[0], what, vtex.squeeze([(l, what, 6) for l in levels]))
     done['pictures'] = squeezed
+    done['bend'] = {n: [by_part(*lod) for lod in lods] for n, lods in how.get('bend', {}).items()}
     os.makedirs(CACHE, exist_ok=True)
     with open(path, 'wb') as f: pickle.dump(done, f)
     print('    %.0f s' % (time.time() - t))
     return done
+
+
+def together(pieces):
+    """One vehicle out of pieces that use different pictures: [(picture, versions)]."""
+    out = []
+    for k in range(3):
+        verts, parts, n = [], [[] for _ in range(13)], 0
+        for layer, lods in pieces:
+            v, i, ranges = lods[k]
+            v = v.copy(); v['t'][:, 3] += layer
+            verts.append(v)
+            for p, (first, count) in enumerate(ranges): parts[p].append(i[first:first + count] + n)
+            n += len(v)
+        parts = [np.concatenate(p).astype('<u4') if p else np.zeros(0, '<u4') for p in parts]
+        first = np.r_[0, np.cumsum([len(p) for p in parts])]
+        out.append((np.concatenate(verts) if verts else pack(np.zeros((0, 13))), np.concatenate(parts), [(int(first[p]), len(parts[p])) for p in range(13)]))
+    return out
 
 
 def main():
@@ -85,11 +114,13 @@ def main():
     names, verts, idx, ranges, info = [], [], [], [], []
     nv = ni = 0
     soldier = 0
+    bends = {}
     for name, size, maker in groups():
         d = make(name, size, maker, name in again or 'all' in again or name.split('_')[0] in again)
         layer = len(layers[size])
         if name == 'soldier_west': soldier = layer
         layers[size].append(d['pictures'])
+        for n, lods in d.get('bend', {}).items(): bends.setdefault(n, []).append((layer, lods))
         for n, lods in d['parts'].items():
             names.append(n)
             for v, i in lods:
@@ -119,10 +150,19 @@ def main():
                     for _, _, levels in pics:
                         for l in levels: f.write(l[which])
             print('gear_%s_%s.vtex: %d pictures of %d, %.1f MB' % (tag, kind, len(pics), w, os.path.getsize('%s/gear_%s_%s.vtex' % (OUT, tag, kind)) / 1e6))
+    whole = [together(bends.get(n, [])) for n in BENDS]  # in the order of BENDS: for each version its size and the triangles of each part
+    with open(os.path.join(OUT, 'vehicles.bin'), 'wb') as f:
+        f.write(struct.pack('<2I', 0x49484556, len(BENDS)))
+        for lods in whole:
+            for v, i, ranges in lods: f.write(struct.pack('<2I', len(v), len(i)) + b''.join(struct.pack('<2I', *r) for r in ranges))
+        for what in (0, 1):  # all corners, then all triangles
+            for lods in whole:
+                for lod in lods: f.write(lod[what].tobytes())
+    print('vehicles.bin:', {n: [len(i) // 3 for v, i, r in lods] for n, lods in zip(BENDS, whole)})
     with open(os.path.join(OUT, 'gear_names.h'), 'w') as f:
         f.write('// Written by tools/gear/build.py. Do not edit.\n#pragma once\n\n#include "../core/math.h"\n\nnamespace vern {\n\nenum class Gear : unsigned char {\n')
         f.write(''.join('    %s,\n' % n for n in names) + '};\ninline constexpr int kGears = %d;\n' % len(names))
-        f.write('// Which pictures it uses: 0 the fine ones, 1 those for props, 2 props with holes in them, seen from both sides.\ninline constexpr unsigned char kGearKind[kGears] = {' + ', '.join(str(2 if h['leaves'] else s) for _, _, s, h in info) + '};\n')
+        f.write('// Which pictures it uses: 0 the fine ones, 1 those for props, 2 props with holes in them, seen from both sides, 3 and 4 cars with either picture.\ninline constexpr unsigned char kGearKind[kGears] = {' + ', '.join(str(2 if h['leaves'] else s + 3 if h.get('car') else s) for _, _, s, h in info) + '};\n')
         f.write('// A ball around each.\ninline constexpr Vec3 kGearCentre[kGears] = {\n' + ''.join('    {%.3ff, %.3ff, %.3ff},\n' % tuple(c) for c, _, _, _ in info) + '};\n')
         f.write('inline constexpr float kGearRadius[kGears] = {' + ', '.join('%.3ff' % r for _, r, _, _ in info) + '};\n')
         f.write('inline constexpr int kGearPictures[2] = {%d, %d};\n\n}  // namespace vern\n' % (len(layers[0]), len(layers[1])))

@@ -270,14 +270,14 @@ void Game::drawTank(float dt) {
         drawText(draw_, state.loaded ? std::to_string(int(range)) + " M" : "LOAD A SHELL", near + over * (3.4f * size), right, over, 2.2f * size, p);
     }
     if (inTank(seat) && sincePlacard_ < 40.0f) {
-        static const char* const kDriver[] = {"ONE LEVER FOR EACH TRACK - PUSH BOTH TO GO", "PUSH ONE TO TURN. OR USE THE LEFT THUMBSTICK", "B - TO THE GUN     A - GET OUT"};
-        static const char* const kGunner[] = {"GRIP THE HANDLE - MOVE IT TO AIM. TRIGGER FIRES", "TAKE A SHELL FROM THE RACK AND PUSH IT INTO THE GUN", "B - NEXT PLACE     A - GET OUT"};
-        static const char* const kLoader[] = {"TAKE A SHELL FROM THE RACK BEHIND YOU", "PUSH IT INTO THE BACK OF THE GUN", "B - TO THE DRIVERS SEAT     A - GET OUT"};
+        static const char* const kDriver[] = {"ONE LEVER FOR EACH TRACK. PUSH BOTH TO GO", "PUSH ONE TO TURN. OR USE THE LEFT THUMBSTICK", "B: TO THE GUN     A: GET OUT"};
+        static const char* const kGunner[] = {"GRIP THE HANDLE AND MOVE IT TO AIM. TRIGGER FIRES", "TAKE A SHELL FROM THE RACK AND PUSH IT INTO THE GUN", "B: NEXT PLACE     A: GET OUT"};
+        static const char* const kLoader[] = {"TAKE A SHELL FROM THE RACK BEHIND YOU", "PUSH IT INTO THE BACK OF THE GUN", "B: TO THE DRIVER'S SEAT     A: GET OUT"};
         const char* const* lines = seat == Seat::TankDriver ? kDriver : seat == Seat::Gunner ? kGunner : kLoader;
         draw_.space = online_.seatSpace(seat);
         const Vec3 at = seatEyes(seat) + (seat == Seat::TankDriver ? Vec3{0, 0.190f, -0.31f} : seat == Seat::Gunner ? Vec3{0.02f, -0.150f, -0.44f} : Vec3{0, -0.10f, -0.26f});
         for (int i = 0; i < 3; ++i) drawText(draw_, lines[i], at - Vec3{0, 0.0175f * float(i), 0}, {1, 0, 0}, {0, 1, 0}, seat == Seat::Gunner ? 0.0074f : 0.0088f, {0.75f, 0.78f, 0.76f, Material::Glow});
-        if (health < 0.5f) drawText(draw_, health <= 0 ? "KNOCKED OUT - GET OUT" : "BADLY HIT", at + Vec3{0, 0.024f, 0}, {1, 0, 0}, {0, 1, 0}, 0.012f, {1.0f, 0.20f, 0.04f, Material::Glow});
+        if (health < 0.5f) drawText(draw_, health <= 0 ? "KNOCKED OUT. GET OUT" : "BADLY HIT", at + Vec3{0, 0.024f, 0}, {1, 0, 0}, {0, 1, 0}, 0.012f, {1.0f, 0.20f, 0.04f, Material::Glow});
         draw_.space = {};
     }
 }

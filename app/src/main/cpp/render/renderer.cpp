@@ -38,16 +38,16 @@ constexpr size_t kCarInstances = DrawList::kMaxCars * kCarParts;
 constexpr uint32_t kDrawn = DrawList::kMaxInstances, kCasting = 3072;
 constexpr uint32_t kFirstCar = kDrawn + kCasting, kFirstPerson = kFirstCar + kCarInstances;
 constexpr VkDeviceSize kInstanceBytes = (kFirstPerson + DrawList::kMaxPeople) * sizeof(Instance);
-constexpr VkDeviceSize kCarBytes = DrawList::kMaxCars * DrawList::kCarVertices * sizeof(Vertex);
+constexpr VkDeviceSize kMetalBytes = DrawList::kMaxCars * DrawList::kCageNodes * 4 * sizeof(float);
 constexpr VkDeviceSize kBoneBytes = DrawList::kMaxPeople * kBones * sizeof(BoneMatrix);
 static_assert(kBoneBytes <= 65536);  // as much as one uniform buffer holds on the Quest
 constexpr VkDeviceSize kShadowBytes = DrawList::kMaxShadows * sizeof(ContactShadow);
 constexpr VkDeviceSize kPuffBytes = DrawList::kMaxPuffs * sizeof(Puff);
 
 // The numbers of what shaders can look at: see describe().
-constexpr uint32_t kBindings = 17;
+constexpr uint32_t kBindings = 19, kMetalAt = 17;
 VkDescriptorType bindingType(uint32_t i) {
-    return i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == 10 ? VK_DESCRIPTOR_TYPE_SAMPLER : i > 10 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    return i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == kMetalAt ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : i == 10 ? VK_DESCRIPTOR_TYPE_SAMPLER : i > 10 && i < 17 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
 }
 
 uint8_t byte(float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); }
@@ -197,9 +197,10 @@ bool Renderer::createCommands() {
 // The photographs, and the empty shadow maps.
 bool Renderer::createPictures() {
     const VkCommandBuffer cmd = frames_[0].commands;  // nothing is in flight yet
-    ImageShape color, normal, sky, around;
+    ImageShape color, normal, sky, around, font;
     if (!uploadTexture(gpu_, cmd, surfaceColorFile(), false, &surfaceColor_, &color) || !uploadTexture(gpu_, cmd, surfaceNormalFile(), false, &surfaceNormal_, &normal) ||
-        !uploadTexture(gpu_, cmd, skyFile(), false, &sky_, &sky) || !uploadTexture(gpu_, cmd, aroundFile(), true, &around_, &around))
+        !uploadTexture(gpu_, cmd, skyFile(), false, &sky_, &sky) || !uploadTexture(gpu_, cmd, aroundFile(), true, &around_, &around) ||
+        !uploadTexture(gpu_, cmd, fontFile(), false, &font_, &font))
         return false;
     for (int props = 0; props < 2; ++props)
         for (int which = 0; which < 3; ++which) {
@@ -235,14 +236,14 @@ bool Renderer::createPictures() {
 void Renderer::describe(Frame& f, int hour) {
     f.hour = hour;
     for (const bool scope : {false, true}) {
-        const VkDescriptorBufferInfo buffers[2] = {{scope ? f.scopeUniforms.handle : f.uniforms.handle, 0, sizeof(FrameUniforms)}, {f.bones.handle, 0, kBoneBytes}};
+        const VkDescriptorBufferInfo buffers[2] = {{scope ? f.scopeUniforms.handle : f.uniforms.handle, 0, sizeof(FrameUniforms)}, {f.bones.handle, 0, kBoneBytes}}, metal{f.metal.handle, 0, kMetalBytes};
         constexpr VkImageLayout read = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depth = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
         const VkDescriptorImageInfo pictures[kBindings - 2] = {
             {smooth_, scopeImage_.view, read}, {repeat_, surfaceColor_.view, read}, {repeat_, surfaceNormal_.view, read}, {skySampler_, skyAt_[size_t(hour)], read},
             {smooth_, aroundAt_[size_t(hour)], read}, {compare_, near_.image.view, depth}, {compare_, far_.image.view, depth}, {compare_, moving_.image.view, depth},
             {repeat_, VK_NULL_HANDLE, VK_IMAGE_LAYOUT_UNDEFINED},
             {VK_NULL_HANDLE, gearPictures_[0][0].view, read}, {VK_NULL_HANDLE, gearPictures_[0][1].view, read}, {VK_NULL_HANDLE, gearPictures_[0][2].view, read},
-            {VK_NULL_HANDLE, gearPictures_[1][0].view, read}, {VK_NULL_HANDLE, gearPictures_[1][1].view, read}, {VK_NULL_HANDLE, gearPictures_[1][2].view, read}};
+            {VK_NULL_HANDLE, gearPictures_[1][0].view, read}, {VK_NULL_HANDLE, gearPictures_[1][1].view, read}, {VK_NULL_HANDLE, gearPictures_[1][2].view, read}, {}, {smooth_, font_.view, read}};
         VkWriteDescriptorSet writes[kBindings]{};
         for (uint32_t i = 0; i < kBindings; ++i) {
             writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -251,6 +252,7 @@ void Renderer::describe(Frame& f, int hour) {
             writes[i].descriptorCount = 1;
             writes[i].descriptorType = bindingType(i);
             if (i < 2) writes[i].pBufferInfo = &buffers[i];
+            else if (i == kMetalAt) writes[i].pBufferInfo = &metal;
             else writes[i].pImageInfo = &pictures[i - 2];
         }
         vkUpdateDescriptorSets(gpu_.on.device, kBindings, writes, 0, nullptr);
@@ -263,18 +265,18 @@ bool Renderer::createFrames() {
         bindings[i].binding = i;
         bindings[i].descriptorType = bindingType(i);
         bindings[i].descriptorCount = 1;
-        bindings[i].stageFlags = i == 0 ? VkShaderStageFlags(VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT) : i == 1 ? VkShaderStageFlags(VK_SHADER_STAGE_VERTEX_BIT) : VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT);
+        bindings[i].stageFlags = i == 0 ? VkShaderStageFlags(VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT) : i == 1 || i == kMetalAt ? VkShaderStageFlags(VK_SHADER_STAGE_VERTEX_BIT) : VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT);
     }
     VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
     layout.bindingCount = kBindings;
     layout.pBindings = bindings;
     VK_TRY(vkCreateDescriptorSetLayout(gpu_.on.device, &layout, nullptr, &setLayout_));
 
-    const VkDescriptorPoolSize poolSizes[4] = {{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4 * kFramesInFlight}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * kBindings * kFramesInFlight},
+    const VkDescriptorPoolSize poolSizes[5] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kFramesInFlight}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4 * kFramesInFlight}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * kBindings * kFramesInFlight},
                                                {VK_DESCRIPTOR_TYPE_SAMPLER, 2 * kFramesInFlight}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * kBindings * kFramesInFlight}};
     VkDescriptorPoolCreateInfo descPool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     descPool.maxSets = 2 * kFramesInFlight;
-    descPool.poolSizeCount = 4;
+    descPool.poolSizeCount = 5;
     descPool.pPoolSizes = poolSizes;
     VK_TRY(vkCreateDescriptorPool(gpu_.on.device, &descPool, nullptr, &descriptorPool_));
 
@@ -282,7 +284,7 @@ bool Renderer::createFrames() {
         if (!gpu_.shared(sizeof(FrameUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &f.uniforms, &f.mapped) ||
             !gpu_.shared(sizeof(FrameUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &f.scopeUniforms, &f.scopeMapped) ||
             !gpu_.shared(kInstanceBytes + kShadowBytes + kPuffBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &f.moving, &f.movingMapped) ||
-            !gpu_.shared(kCarBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &f.cars, &f.carsMapped) || !gpu_.shared(kBoneBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &f.bones, &f.bonesMapped))
+            !gpu_.shared(kMetalBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &f.metal, &f.metalMapped) || !gpu_.shared(kBoneBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &f.bones, &f.bonesMapped))
             return false;
         for (VkDescriptorSet* target : {&f.descriptors, &f.scopeDescriptors}) {
             VkDescriptorSetAllocateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -308,11 +310,13 @@ bool Renderer::createPipelines(const ShaderSet& shaders) {
     VK_TRY(vkCreatePipelineLayout(gpu_.on.device, &layout, nullptr, &pipelineLayout_));
     const struct { Layout layout; const ShaderCode& vert; const ShaderCode* frag; } all[] = {
         {Layout::None, shaders.skyVert, &shaders.skyFrag},           {Layout::World, shaders.worldVert, &shaders.worldFrag},    {Layout::Object, shaders.objectVert, &shaders.objectFrag},
-        {Layout::Car, shaders.objectVert, &shaders.objectFrag},      {Layout::Shadow, shaders.shadowVert, &shaders.shadowFrag}, {Layout::Puff, shaders.puffVert, &shaders.puffFrag},
-        {Layout::Model, shaders.modelVert, &shaders.modelFrag},      {Layout::Person, shaders.personVert, &shaders.gearFrag},  {Layout::Glass, shaders.glassVert, &shaders.glassFrag},
+        {Layout::Shadow, shaders.shadowVert, &shaders.shadowFrag}, {Layout::Puff, shaders.puffVert, &shaders.puffFrag},
+        {Layout::Letter, shaders.letterVert, &shaders.letterFrag},   {Layout::Person, shaders.personVert, &shaders.gearFrag},  {Layout::Glass, shaders.glassVert, &shaders.glassFrag},
         {Layout::Depth, shaders.depthVert, nullptr},                 {Layout::DepthObject, shaders.depthCopyVert, nullptr},     {Layout::DepthModel, shaders.depthCopyVert, nullptr},
         {Layout::DepthPerson, shaders.depthPersonVert, nullptr},     {Layout::GearFine, shaders.gearVert, &shaders.gearFrag},  {Layout::GearProps, shaders.gearVert, &shaders.gearFrag},
-        {Layout::Leaves, shaders.gearVert, &shaders.gearFrag},       {Layout::DepthLeaves, shaders.depthLeafVert, &shaders.depthLeafFrag}};
+        {Layout::Leaves, shaders.gearVert, &shaders.gearFrag},       {Layout::DepthLeaves, shaders.depthLeafVert, &shaders.depthLeafFrag}, {Layout::CarFine, shaders.gearVert, &shaders.gearFrag},
+        {Layout::CarProps, shaders.gearVert, &shaders.gearFrag},     {Layout::Bent, shaders.carVert, &shaders.gearFrag},        {Layout::DepthBent, shaders.depthCarVert, nullptr},
+        {Layout::Pane, shaders.carVert, &shaders.paneFrag}};
     for (const auto& p : all) if (!createPipeline(p.vert, p.frag, p.layout, &pipelines_[int(p.layout)])) return false;
     return true;
 }
@@ -340,9 +344,9 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode* frag, La
         stages[i].module = modules[i];
         stages[i].pName = "main";
     }
-    // The three kinds of picture-covered models share their shaders.
-    const bool person = layout == Layout::Person, gear = person || layout == Layout::GearFine || layout == Layout::GearProps || layout == Layout::Leaves;
-    const int32_t kind = person ? 0 : int(layout) - int(Layout::GearFine);
+    // All kinds of picture-covered models share their shaders.
+    const bool person = layout == Layout::Person, pane = layout == Layout::Pane, bent = layout == Layout::Bent || pane, gear = person || (layout >= Layout::GearFine && layout <= Layout::Pane);
+    const int32_t kind = person ? 0 : bent ? int(GearKind::CarFine) : int(layout) - int(Layout::GearFine);
     const VkSpecializationMapEntry entry{0, 0, sizeof(kind)};
     const VkSpecializationInfo which{1, &entry, sizeof(kind), &kind};
     if (gear) stages[0].pSpecializationInfo = stages[1].pSpecializationInfo = &which;
@@ -352,14 +356,14 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode* frag, La
     const auto field = [&](uint32_t binding, VkFormat format, size_t offset) {
         attributes.push_back({uint32_t(attributes.size()), binding, format, uint32_t(offset)});
     };
-    const bool mesh = layout == Layout::Object || layout == Layout::Car, sunOnly = layout >= Layout::Depth;
+    const bool mesh = layout == Layout::Object, sunOnly = layout >= Layout::Depth;
     if (layout == Layout::World || mesh) {
         bindings.push_back({0, sizeof(Vertex), VK_VERTEX_INPUT_RATE_VERTEX});
         field(0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(Vertex, position));
         field(0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(Vertex, normal));
     }
-    const bool model = layout == Layout::Model || layout == Layout::Glass;
-    if (model) {
+    const bool glass = layout == Layout::Glass;
+    if (glass) {
         bindings.push_back({0, sizeof(ModelVertex), VK_VERTEX_INPUT_RATE_VERTEX});
         field(0, VK_FORMAT_R32G32B32_SFLOAT, offsetof(ModelVertex, position));
         field(0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(ModelVertex, normal));
@@ -378,21 +382,27 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode* frag, La
         field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Vertex, surface));
         field(0, VK_FORMAT_R16G16_SNORM, offsetof(Vertex, place));
     } else if (sunOnly) {
-        const uint32_t stride = layout == Layout::DepthModel || layout == Layout::DepthLeaves ? sizeof(ModelVertex) : layout == Layout::DepthPerson ? sizeof(PersonVertex) : sizeof(Vertex);
+        const uint32_t stride = layout == Layout::DepthModel || layout == Layout::DepthLeaves || layout == Layout::DepthBent ? sizeof(ModelVertex) : layout == Layout::DepthPerson ? sizeof(PersonVertex) : sizeof(Vertex);
         bindings.push_back({0, stride, VK_VERTEX_INPUT_RATE_VERTEX});
         field(0, VK_FORMAT_R32G32B32_SFLOAT, 0);
         if (layout != Layout::Depth) bindings.push_back({1, sizeof(Instance), VK_VERTEX_INPUT_RATE_INSTANCE});
-        if (layout == Layout::DepthObject || layout == Layout::DepthModel || layout == Layout::DepthLeaves) for (size_t row = 0; row < 3; ++row) field(1, VK_FORMAT_R32G32B32A32_SFLOAT, row * 4 * sizeof(float));
+        if (layout != Layout::Depth && layout != Layout::DepthPerson) for (size_t row = 0; row < 3; ++row) field(1, VK_FORMAT_R32G32B32A32_SFLOAT, row * 4 * sizeof(float));
         if (layout == Layout::DepthLeaves) {
             field(0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(GearVertex, tangent));
             field(0, VK_FORMAT_R16G16_SNORM, offsetof(GearVertex, uv));
+        }
+        if (layout == Layout::DepthBent) {
+            field(1, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Instance, surface));
+            bindings.push_back({2, sizeof(BendVertex), VK_VERTEX_INPUT_RATE_VERTEX});
+            field(2, VK_FORMAT_R16G16B16A16_UINT, offsetof(BendVertex, node));
+            field(2, VK_FORMAT_R8G8B8A8_UNORM, offsetof(BendVertex, weight));
         }
         if (layout == Layout::DepthPerson) {
             field(1, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Instance, surface));
             field(0, VK_FORMAT_R8G8B8A8_UINT, offsetof(PersonVertex, bone));
             field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(PersonVertex, weight));
         }
-    } else if (mesh || model || gear) {
+    } else if (mesh || glass || gear) {
         bindings.push_back({1, sizeof(Instance), VK_VERTEX_INPUT_RATE_INSTANCE});
         for (size_t row = 0; row < 3; ++row) field(1, VK_FORMAT_R32G32B32A32_SFLOAT, row * 4 * sizeof(float));
         field(1, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Instance, color));
@@ -401,10 +411,20 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode* frag, La
             field(0, VK_FORMAT_R8G8B8A8_UINT, offsetof(PersonVertex, bone));
             field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(PersonVertex, weight));
         }
+        if (bent) {
+            bindings.push_back({2, sizeof(BendVertex), VK_VERTEX_INPUT_RATE_VERTEX});
+            field(2, VK_FORMAT_R16G16B16A16_UINT, offsetof(BendVertex, node));
+            field(2, VK_FORMAT_R8G8B8A8_UNORM, offsetof(BendVertex, weight));
+        }
     } else if (layout == Layout::Shadow) {
         bindings.push_back({0, sizeof(ContactShadow), VK_VERTEX_INPUT_RATE_INSTANCE});
         field(0, VK_FORMAT_R32G32B32A32_SFLOAT, 0);
         field(0, VK_FORMAT_R32G32B32A32_SFLOAT, 4 * sizeof(float));
+    } else if (layout == Layout::Letter) {
+        bindings.push_back({0, sizeof(Instance), VK_VERTEX_INPUT_RATE_INSTANCE});
+        for (size_t row = 0; row < 3; ++row) field(0, VK_FORMAT_R32G32B32A32_SFLOAT, row * 4 * sizeof(float));
+        field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Instance, color));
+        field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Instance, surface));
     } else if (layout == Layout::Puff) {
         bindings.push_back({0, sizeof(Puff), VK_VERTEX_INPUT_RATE_INSTANCE});
         field(0, VK_FORMAT_R32G32B32A32_SFLOAT, 0);
@@ -416,10 +436,10 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode* frag, La
     vertexInput.pVertexBindingDescriptions = bindings.data();
     vertexInput.vertexAttributeDescriptionCount = uint32_t(attributes.size());
     vertexInput.pVertexAttributeDescriptions = attributes.data();
-    const bool solid = layout == Layout::World || model || mesh || gear;
+    const bool solid = layout == Layout::World || mesh || (gear && !pane);
 
     VkPipelineInputAssemblyStateCreateInfo assembly{VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO};
-    assembly.topology = layout == Layout::Shadow || layout == Layout::Puff ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+    assembly.topology = layout == Layout::Shadow || layout == Layout::Puff || layout == Layout::Letter ? VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP : VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
 
     VkPipelineViewportStateCreateInfo viewport{VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     viewport.viewportCount = 1;
@@ -432,7 +452,7 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode* frag, La
         raster.depthBiasConstantFactor = 2.0f;
         raster.depthBiasSlopeFactor = 2.2f;
     }
-    raster.cullMode = solid && layout != Layout::Car && layout != Layout::Glass && layout != Layout::Leaves ? VkCullModeFlags(VK_CULL_MODE_BACK_BIT) : VkCullModeFlags(VK_CULL_MODE_NONE);
+    raster.cullMode = (solid && !bent && layout != Layout::Leaves) || layout == Layout::Letter ? VkCullModeFlags(VK_CULL_MODE_BACK_BIT) : VkCullModeFlags(VK_CULL_MODE_NONE);
     raster.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE;
     raster.lineWidth = 1.0f;
 
@@ -444,11 +464,11 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode* frag, La
     // last, so it only shades pixels that nothing else covered.
     VkPipelineDepthStencilStateCreateInfo depth{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
     depth.depthTestEnable = VK_TRUE;
-    depth.depthWriteEnable = sunOnly || (solid && layout != Layout::Glass) ? VK_TRUE : VK_FALSE;
+    depth.depthWriteEnable = sunOnly || solid ? VK_TRUE : VK_FALSE;
     depth.depthCompareOp = sunOnly ? VK_COMPARE_OP_LESS : VK_COMPARE_OP_GREATER_OR_EQUAL;
 
     VkPipelineColorBlendAttachmentState blendAttachment{};
-    if (layout == Layout::Shadow || layout == Layout::Puff || layout == Layout::Glass) {
+    if (!sunOnly && !solid && layout != Layout::None) {
         blendAttachment.blendEnable = VK_TRUE;
         blendAttachment.srcColorBlendFactor = layout != Layout::Shadow ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
         blendAttachment.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
@@ -501,12 +521,6 @@ bool Renderer::uploadScene(const SceneMesh& scene) {
         appendShape(Shape(i), shapes);
         shapes_[i] = {indexCount_ + uint32_t(before), uint32_t(shapes.indices.size() - before), int32_t(scene.vertices.size())};
     }
-    const CarModel* models[3] = {&jeepModel(), &sedanModel(), &heliModel()};
-    for (size_t i = 0; i < 3; ++i) {
-        if (models[i]->skin.size() > DrawList::kCarVertices) { VLOGE("Car %zu has too many vertices", i); return false; }
-        carFirstIndex_[i] = indexCount_ + uint32_t(shapes.indices.size());
-        shapes.indices.insert(shapes.indices.end(), models[i]->triangles.begin(), models[i]->triangles.end());
-    }
     const VkDeviceSize sceneVertexBytes = scene.vertices.size() * sizeof(Vertex);
     const VkDeviceSize sceneIndexBytes = scene.indices.size() * sizeof(uint32_t);
     const VkDeviceSize vertexBytes = sceneVertexBytes + shapes.vertices.size() * sizeof(Vertex);
@@ -525,6 +539,29 @@ bool Renderer::uploadModels() {
     return upload(person_.vertices, person_.vertexCount * sizeof(PersonVertex), person_.indices, person_.indexCount * sizeof(uint32_t), &personVertices_, &personIndices_) &&
            upload(models_.vertices, models_.vertexCount * sizeof(ModelVertex), models_.indices, models_.indexCount * sizeof(uint32_t), &modelVertices_, &modelIndices_) &&
            upload(gear_.vertices, gear_.vertexCount * sizeof(GearVertex), gear_.indices, gear_.indexCount * sizeof(uint32_t), &gearVertices_, &gearIndices_);
+}
+
+// The vehicles, and for every corner the four points of the cage it hangs from.
+bool Renderer::uploadVehicles() {
+    if (!loadVehicles(&vehicles_)) { VLOGE("The vehicles do not belong to this version"); return false; }
+    std::vector<BendVertex> bends(vehicles_.vertexCount);
+    const CarModel* cages[kVehicles] = {&jeepModel(), &sedanModel(), &heliModel()};
+    for (int v = 0; v < kVehicles; ++v) {
+        if (cages[v]->cage.nodes.size() > DrawList::kCageNodes) { VLOGE("Vehicle %d has too large a cage", v); return false; }
+        for (const VehicleFile::Version& version : vehicles_.version[v])
+            for (uint32_t i = 0; i < version.all.vertexCount; ++i) {
+                const float* p = vehicles_.vertices[uint32_t(version.all.firstVertex) + i].position;
+                const Binding b = cages[v]->bind({p[0], p[1], p[2]});
+                BendVertex& out = bends[uint32_t(version.all.firstVertex) + i];
+                for (size_t k = 0; k < 4; ++k) { out.node[k] = b.node[k]; out.weight[k] = byte(b.weight[k]); }
+            }
+    }
+    const uint32_t nothing = 0;
+    Buffer unused;
+    const bool ok = upload(vehicles_.vertices, vehicles_.vertexCount * sizeof(GearVertex), vehicles_.indices, vehicles_.indexCount * sizeof(uint32_t), &vehicleVertices_, &vehicleIndices_) &&
+                    upload(bends.data(), bends.size() * sizeof(BendVertex), &nothing, sizeof(nothing), &vehicleBends_, &unused);
+    gpu_.free(&unused);
+    return ok;
 }
 
 // Into the GPU's own memory, by way of a buffer that both can reach.
@@ -573,7 +610,7 @@ bool Renderer::init(const GraphicsDevice& gpu, VkFormat colorFormat, VkExtent2D 
     depth.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
     const bool ok = gpu_.image(color, &msaaColor_) && gpu_.image(depth, &depth_) && createRenderPass(colorFormat, false, &renderPass_) && createRenderPass(colorFormat, true, &scopePass_) &&
                     createFramebuffers(colorFormat, targets) && createCommands() && createScope(colorFormat) && createPictures() && createFrames() && createPipelines(shaders) &&
-                    uploadScene(scene) && uploadModels() && placeScenery(scene);
+                    uploadScene(scene) && uploadModels() && uploadVehicles() && placeScenery(scene);
     if (ok) VLOGI("Renderer ready: %ux%u per eye, 4x MSAA, %u triangles", size.width, size.height, indexCount_ / 3);
     return ok;
 }
@@ -585,11 +622,12 @@ bool Renderer::placeScenery(const SceneMesh& scene) {
         Standing s{};
         s.gear = f.model;
         const Pose at{f.at, f.lying ? yawRotation(f.yaw) * Quat{0.70710678f, 0, 0, 0.70710678f} : yawRotation(f.yaw)};
-        s.copy = DrawList::copyAt(at, {{f.tint, f.tint, f.tint}}, {f.scale, f.scale, f.scale}, 0, f.sky);
+        s.copy = DrawList::copyAt(at, {f.paint}, {f.scale, f.scale, f.scale}, 0, f.sky);
         s.copy.surface[3] = uint8_t(clampf(f.lamp, 0, 1) * 255.0f + 0.5f);  // only when street lamps are up
         s.radius = kGearRadius[f.model] * f.scale;
         s.centre = at.position + rotate(at.rotation, kGearCentre[f.model] * f.scale);
         s.reach = f.reach;
+        s.fine = s.radius * (GearKind(kGearKind[f.model]) >= GearKind::CarFine ? DrawList::kCarFine : 1.0f);
         scenery_.push_back(s);
     }
     std::stable_sort(scenery_.begin(), scenery_.end(), [](const Standing& p, const Standing& q) { return p.gear < q.gear; });
@@ -602,7 +640,7 @@ bool Renderer::placeScenery(const SceneMesh& scene) {
     return ok;
 }
 
-template <class Seen> void Renderer::gather(const DrawList& objects, Instance* instances, uint32_t* used, uint32_t limit, int coarser, const Seen& seen, std::vector<Copies>* solid, std::vector<Copies>* glass, std::vector<Copies>* gear) const {
+template <class Seen> void Renderer::gather(const DrawList& objects, Instance* instances, uint32_t* used, uint32_t limit, int coarser, const Seen& seen, std::vector<Copies>* glass, std::vector<Copies>* gear) const {
     const auto add = [&](const std::vector<Instance>& list, Vec3 c, float radius, const ModelRange& range, std::vector<Copies>* out) {
         const uint32_t first = *used;
         for (const Instance& i : list) {
@@ -613,10 +651,9 @@ template <class Seen> void Renderer::gather(const DrawList& objects, Instance* i
         }
         if (*used > first && range.indexCount) out->push_back({range, first, *used - first});
     };
-    for (int m = 0; m < kModels; ++m) {
-        if (kModelGlass[m] && !glass) continue;
-        for (int lod = 0; lod < kLods; ++lod) add(objects.models[m][lod], kModelCentre[m], kModelRadius[m], models_.range[m][std::min(lod + coarser, kLods - 1)], kModelGlass[m] ? glass : solid);
-    }
+    if (glass)
+        for (int m = 0; m < kModels; ++m)
+            for (int lod = 0; lod < kLods; ++lod) add(objects.models[m][lod], kModelCentre[m], kModelRadius[m], models_.range[m][std::min(lod + coarser, kLods - 1)], glass);
     for (int g = 0; g < kGears; ++g)
         for (int lod = 0; lod < kLods; ++lod) add(objects.gear[g][lod], kGearCentre[g], kGearRadius[g], gear_.range[g][std::min(lod + coarser, kLods - 1)], &gear[kGearKind[g]]);
 }
@@ -631,7 +668,7 @@ template <class Seen> void Renderer::gatherScenery(const DrawList& objects, Inst
             for (size_t k = i; k < end && *used < limit; ++k) {
                 const Standing& s = scenery_[k];
                 const float far = objects.nearness(s.centre);
-                if (far > s.reach || DrawList::lodFor(far, s.radius) != lod || !seen(s.centre, s.radius)) continue;
+                if (far > s.reach || DrawList::lodFor(far, s.fine) != lod || !seen(s.centre, s.radius)) continue;
                 instances[(*used)++] = s.copy;
             }
             if (*used > first && gear_.range[g][lod].indexCount) gear[kGearKind[g]].push_back({gear_.range[g][lod], first, *used - first});
@@ -714,43 +751,62 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
         if (instanceCount[i]) std::memcpy(instances + used, list.data(), instanceCount[i] * sizeof(Instance));
         used += instanceCount[i];
     }
+    const uint32_t firstLetter = used, letterCount = uint32_t(std::min(objects.letters.size(), size_t(kDrawn - used)));
+    if (letterCount) std::memcpy(instances + used, objects.letters.data(), letterCount * sizeof(Instance));
+    used += letterCount;
     // Is it in front of an eye, or does it throw a shadow near us?
     const auto inSight = [&](Vec3 at, float r) { const Vec3 reach{r, r, r}; return boxInView(u.viewProj[0], at - reach, at + reach) || boxInView(u.viewProj[1], at - reach, at + reach); };
     const auto casts = [&](Vec3 at, float r) { const Vec3 reach{r, r, r}; return boxInView(moving_.view, at - reach, at + reach); };
-    copies_.clear();
     glass_.clear();
-    casters_.clear();
     for (std::vector<Copies>& g : gearCopies_) g.clear();
     for (std::vector<Copies>& g : gearCasters_) g.clear();
-    gather(objects, instances, &used, kDrawn, 0, inSight, &copies_, &glass_, gearCopies_);
+    gather(objects, instances, &used, kDrawn, 0, inSight, &glass_, gearCopies_);
     gatherScenery(objects, instances, &used, kDrawn, inSight, gearCopies_);
     uint32_t casting = kDrawn;
-    gather(objects, instances, &casting, kDrawn + kCasting, 1, casts, &casters_, nullptr, gearCasters_);
+    gather(objects, instances, &casting, kDrawn + kCasting, 1, casts, nullptr, gearCasters_);
 
-    // Bodywork is copied only when its shape has changed since this frame slot last saw it.
-    struct Panel { uint32_t first, count, instance; int32_t vertices; bool seen, casts; };
+    // Vehicles. Where the points of a cage are now is sent only when that has changed since this frame slot last saw it.
+    struct Panel { ModelRange range; uint32_t instance; bool seen, casts, pane; };  // pane: seen through, so drawn last
     Panel panels[kCarInstances];
     size_t panelCount = 0;
     for (const CarDraw& car : objects.cars) {
-        if (car.slot >= DrawList::kMaxCars || !car.vertices || car.vertices->size() > DrawList::kCarVertices) continue;
-        const float far = car.model == 2 ? 6.5f : 2.5f;
+        if (car.slot >= DrawList::kMaxCars || !car.metal) continue;
+        const float far = car.model == Vehicle::Helicopter ? 6.5f : 2.5f;
         const bool seen = inSight(car.pose.position, far), shades = casts(car.pose.position, far);
         if (!seen && !shades) continue;
-        if (f.carVersion[car.slot] != car.version) {
-            f.carVersion[car.slot] = car.version;
-            std::memcpy(static_cast<Vertex*>(f.carsMapped) + car.slot * DrawList::kCarVertices, car.vertices->data(), car.vertices->size() * sizeof(Vertex));
+        const bool dented = car.metal->isDented();
+        if (dented && f.carVersion[car.slot] != car.metal->version()) {
+            f.carVersion[car.slot] = car.metal->version();
+            float(*to)[4] = static_cast<float(*)[4]>(f.metalMapped) + car.slot * DrawList::kCageNodes;
+            for (size_t i = 0; i < car.metal->cage().nodes.size(); ++i) { const Vec3 m = car.metal->moved(i); to[i][0] = m.x; to[i][1] = m.y; to[i][2] = m.z; to[i][3] = 0; }
         }
-        const CarModel& model = car.model == 2 ? heliModel() : car.model ? sedanModel() : jeepModel();
-        const Vec3 x = rotate(car.pose.rotation, {1, 0, 0}), y = rotate(car.pose.rotation, {0, 1, 0}), z = rotate(car.pose.rotation, {0, 0, 1}), at = car.pose.position;
-        for (size_t p = 0; p < kCarParts && panelCount < kCarInstances; ++p) {
-            if (car.hidden[p] || !model.parts[p].count) continue;
-            const Paint& paint = car.paints[p];
+        const Instance copy = DrawList::copyAt(car.pose, {car.paint, 0, car.burnt}, {1, 1, 1}, car.lamp, car.ambient);
+        const int lod = DrawList::lodFor(objects.nearness(car.pose.position), far * DrawList::kCarFine);
+        const auto add = [&](const ModelRange& range, float shine, bool pane = false) {
+            if (!range.indexCount || panelCount >= kCarInstances) return;
             const uint32_t slot = uint32_t(kFirstCar + panelCount);
-            instances[slot] = {{{x.x, y.x, z.x, at.x}, {x.y, y.y, z.y, at.y}, {x.z, y.z, z.z, at.z}},
-                               {byte(paint.r), byte(paint.g), byte(paint.b), 255},
-                               {byte(car.lamp), byte(car.ambient), uint8_t(paint.material), 255}};
-            panels[panelCount++] = {carFirstIndex_[car.model] + model.parts[p].first, model.parts[p].count, slot, int32_t(car.slot * DrawList::kCarVertices), seen, shades};
+            instances[slot] = copy;
+            instances[slot].color[3] = byte(shine);
+            instances[slot].surface[3] = dented ? car.slot : 255;
+            panels[panelCount++] = {range, slot, seen, shades && !pane, pane};
+        };
+        // Parts that lie next to each other and look the same go together.
+        const VehicleFile::Version& version = vehicles_.version[int(car.model)][lod];
+        size_t order[kCarParts];
+        for (size_t p = 0; p < kCarParts; ++p) order[p] = p;
+        std::sort(order, order + kCarParts, [&](size_t a, size_t b) { return version.part[a].firstIndex < version.part[b].firstIndex; });
+        ModelRange run;
+        float shine = 0;
+        for (size_t p : order) {
+            const ModelRange& part = version.part[p];
+            if (car.hidden[p] || !part.indexCount) continue;
+            if (car.model == Vehicle::Helicopter && p == size_t(CarPart::GlassFront)) { add(part, 0, true); continue; }
+            if (run.indexCount && run.firstIndex + run.indexCount == part.firstIndex && shine == car.shine[p]) { run.indexCount += part.indexCount; continue; }
+            add(run, shine);
+            run = part;
+            shine = car.shine[p];
         }
+        add(run, shine);
     }
     // People. Their place in the list of bones travels in the last byte of their instance.
     struct Worn { ModelRange range, plain; uint32_t instance; bool seen, casts; };
@@ -784,6 +840,12 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
         const VkDeviceSize offsets[2] = {0, 0};
         vkCmdBindVertexBuffers(f.commands, 0, 2, buffers, offsets);
         vkCmdBindIndexBuffer(f.commands, indices, 0, VK_INDEX_TYPE_UINT32);
+    };
+    const auto vehicles = [&] {
+        const VkBuffer buffers[3] = {vehicleVertices_.handle, f.moving.handle, vehicleBends_.handle};
+        const VkDeviceSize offsets[3] = {0, 0, 0};
+        vkCmdBindVertexBuffers(f.commands, 0, 3, buffers, offsets);
+        vkCmdBindIndexBuffer(f.commands, vehicleIndices_.handle, 0, VK_INDEX_TYPE_UINT32);
     };
     const auto frameOf = [&](VkExtent2D size) {
         const VkViewport viewport{0, 0, float(size.width), float(size.height), 0, 1};
@@ -843,14 +905,12 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
         bind(Layout::DepthObject);
         for (size_t i = 0; i < size_t(Shape::Count); ++i)
             if (instanceCount[i]) vkCmdDrawIndexed(f.commands, shapes_[i].indexCount, instanceCount[i], shapes_[i].firstIndex, shapes_[i].firstVertex, firstInstance[i]);
-        source(f.cars.handle, indices_.handle);
-        for (size_t i = 0; i < panelCount; ++i) if (panels[i].casts) vkCmdDrawIndexed(f.commands, panels[i].count, 1, panels[i].first, panels[i].vertices, panels[i].instance);
-        if (!casters_.empty()) {
-            bind(Layout::DepthModel);
-            source(modelVertices_.handle, modelIndices_.handle);
-            for (const Copies& c : casters_) vkCmdDrawIndexed(f.commands, c.range.indexCount, c.count, c.range.firstIndex, c.range.firstVertex, c.first);
+        if (panelCount) {
+            bind(Layout::DepthBent);
+            vehicles();
+            for (size_t i = 0; i < panelCount; ++i) if (panels[i].casts) vkCmdDrawIndexed(f.commands, panels[i].range.indexCount, 1, panels[i].range.firstIndex, panels[i].range.firstVertex, panels[i].instance);
         }
-        for (int kind = 0; kind < 3; ++kind) {
+        for (int kind = 0; kind < kGearKinds; ++kind) {
             if (gearCasters_[kind].empty()) continue;
             bind(kind == 2 ? Layout::DepthLeaves : Layout::DepthModel);
             source(gearVertices_.handle, gearIndices_.handle);
@@ -884,14 +944,6 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
         bind(Layout::Object);
         for (size_t i = 0; i < size_t(Shape::Count); ++i)
             if (instanceCount[i]) vkCmdDrawIndexed(f.commands, shapes_[i].indexCount, instanceCount[i], shapes_[i].firstIndex, shapes_[i].firstVertex, firstInstance[i]);
-        if (!copies_.empty()) {
-            bind(Layout::Model);
-            source(modelVertices_.handle, modelIndices_.handle);
-            for (const Copies& c : copies_) {
-                vkCmdDrawIndexed(f.commands, c.range.indexCount, c.count, c.range.firstIndex, c.range.firstVertex, c.first);
-                trianglesDrawn_ += c.range.indexCount / 3 * c.count;
-            }
-        }
         const auto gear = [&](int kind) {
             if (gearCopies_[kind].empty()) return;
             bind(Layout(int(Layout::GearFine) + kind));
@@ -901,8 +953,7 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
                 trianglesDrawn_ += c.range.indexCount / 3 * c.count;
             }
         };
-        gear(0);
-        gear(1);
+        for (GearKind k : {GearKind::Fine, GearKind::Props, GearKind::CarFine, GearKind::CarProps}) gear(int(k));
         if (wornCount) {
             bind(Layout::Person);
             source(personVertices_.handle, personIndices_.handle);
@@ -913,9 +964,13 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
             }
         }
         if (panelCount) {
-            bind(Layout::Car);
-            source(f.cars.handle, indices_.handle);
-            for (size_t i = 0; i < panelCount; ++i) if (panels[i].seen) vkCmdDrawIndexed(f.commands, panels[i].count, 1, panels[i].first, panels[i].vertices, panels[i].instance);
+            bind(Layout::Bent);
+            vehicles();
+            for (size_t i = 0; i < panelCount; ++i) {
+                if (!panels[i].seen || panels[i].pane) continue;
+                vkCmdDrawIndexed(f.commands, panels[i].range.indexCount, 1, panels[i].range.firstIndex, panels[i].range.firstVertex, panels[i].instance);
+                trianglesDrawn_ += panels[i].range.indexCount / 3;
+            }
         }
 
         bind(Layout::World);
@@ -928,7 +983,7 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
             trianglesDrawn_ += r.count / 3;
         }
 
-        gear(2);  // leaves last: what is behind them is known by now
+        gear(int(GearKind::Leaves));  // leaves last: what is behind them is known by now
 
         bind(Layout::None);
         vkCmdDraw(f.commands, 3, 1, 0, 0);
@@ -938,10 +993,22 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
             vkCmdBindVertexBuffers(f.commands, 0, 1, &f.moving.handle, &kInstanceBytes);
             vkCmdDraw(f.commands, 4, shadowCount, 0, 0);
         }
+        if (letterCount) {
+            bind(Layout::Letter);
+            const VkDeviceSize start = 0;
+            vkCmdBindVertexBuffers(f.commands, 0, 1, &f.moving.handle, &start);
+            vkCmdDraw(f.commands, 4, letterCount, 0, firstLetter);
+        }
         if (!glass_.empty() && !sight) {
             bind(Layout::Glass);
             source(modelVertices_.handle, modelIndices_.handle);
             for (const Copies& c : glass_) vkCmdDrawIndexed(f.commands, c.range.indexCount, c.count, c.range.firstIndex, c.range.firstVertex, c.first);
+        }
+        bool windows = false;
+        for (size_t i = 0; i < panelCount; ++i) {
+            if (!panels[i].seen || !panels[i].pane) continue;
+            if (!windows) { bind(Layout::Pane); vehicles(); windows = true; }
+            vkCmdDrawIndexed(f.commands, panels[i].range.indexCount, 1, panels[i].range.firstIndex, panels[i].range.firstVertex, panels[i].instance);
         }
         if (puffCount) {  // last, because you can see through them
             bind(Layout::Puff);
@@ -971,10 +1038,10 @@ void Renderer::shutdown() {
     const VkDevice d = gpu_.on.device;
     if (d == VK_NULL_HANDLE) return;
     vkDeviceWaitIdle(d);
-    for (Buffer* b : {&vertices_, &indices_, &modelVertices_, &modelIndices_, &personVertices_, &personIndices_, &gearVertices_, &gearIndices_, &sceneryCopies_}) gpu_.free(b);
+    for (Buffer* b : {&vertices_, &indices_, &modelVertices_, &modelIndices_, &personVertices_, &personIndices_, &gearVertices_, &gearIndices_, &sceneryCopies_, &vehicleVertices_, &vehicleIndices_, &vehicleBends_}) gpu_.free(b);
     for (Frame& f : frames_) {
         vkDestroyFence(d, f.fence, nullptr);
-        for (Buffer* b : {&f.uniforms, &f.moving, &f.cars, &f.bones, &f.scopeUniforms}) gpu_.free(b);
+        for (Buffer* b : {&f.uniforms, &f.moving, &f.metal, &f.bones, &f.scopeUniforms}) gpu_.free(b);
         f = {};
     }
     for (VkPipeline& p : pipelines_) vkDestroyPipeline(d, p, nullptr);
@@ -982,7 +1049,7 @@ void Renderer::shutdown() {
     for (VkImageView v : skyAt_) vkDestroyImageView(d, v, nullptr);
     for (VkImageView v : aroundAt_) vkDestroyImageView(d, v, nullptr);
     for (auto& kind : gearPictures_) for (Image& i : kind) gpu_.free(&i);
-    for (Image* i : {&surfaceColor_, &surfaceNormal_, &sky_, &around_}) gpu_.free(i);
+    for (Image* i : {&surfaceColor_, &surfaceNormal_, &sky_, &around_, &font_}) gpu_.free(i);
     for (VkSampler s : {repeat_, skySampler_, smooth_, compare_}) vkDestroySampler(d, s, nullptr);
     vkDestroyRenderPass(d, shadowPass_, nullptr);
     vkDestroyFramebuffer(d, scopeFramebuffer_, nullptr);

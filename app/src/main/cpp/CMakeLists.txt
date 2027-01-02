@@ -15,9 +15,9 @@ find_program(GLSLC glslc
 set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 set(SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 file(MAKE_DIRECTORY "${SHADER_OUT}")
-set(SHADER_INCLUDES "${SHADER_DIR}/frame.glsl" "${SHADER_DIR}/light.glsl" "${SHADER_DIR}/surface.glsl" "${SHADER_DIR}/finish.glsl")
+set(SHADER_INCLUDES "${SHADER_DIR}/frame.glsl" "${SHADER_DIR}/light.glsl" "${SHADER_DIR}/surface.glsl" "${SHADER_DIR}/finish.glsl" "${SHADER_DIR}/metal.glsl")
 set(SHADER_OUTPUTS "")
-foreach(name world.vert world.frag sky.vert sky.frag object.vert object.frag shadow.vert shadow.frag puff.vert puff.frag model.vert model.frag person.vert glass.vert glass.frag depth.vert depth_copy.vert depth_person.vert gear.vert gear.frag depth_leaf.vert depth_leaf.frag)
+foreach(name world.vert world.frag sky.vert sky.frag object.vert object.frag shadow.vert shadow.frag puff.vert puff.frag person.vert glass.vert glass.frag depth.vert depth_copy.vert depth_person.vert gear.vert gear.frag depth_leaf.vert depth_leaf.frag car.vert depth_car.vert pane.frag letter.vert letter.frag)
     add_custom_command(
         OUTPUT "${SHADER_OUT}/${name}.inc"
         COMMAND "${GLSLC}" --target-env=vulkan1.1 -O -mfmt=num -I "${SHADER_DIR}"
@@ -52,6 +52,9 @@ set_source_files_properties(audio/recordings.S PROPERTIES
 set_source_files_properties(render/gear.S PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/render"
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/render/gear.bin")
+set_source_files_properties(render/vehicles.S PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/render"
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/render/vehicles.bin")
 set_source_files_properties(render/soldier.S PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/render"
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/render/soldier.bin")
@@ -69,7 +72,6 @@ add_library(vern SHARED
     audio/synth.cpp
     audio/recordings.S
     audio/voice_chat.cpp
-    game/car_skin.cpp
     game/effects.cpp
     game/effects_blast.cpp
     game/blast.cpp
@@ -111,6 +113,7 @@ add_library(vern SHARED
     render/gear.cpp
     render/gear.S
     render/soldier.S
+    render/vehicles.S
     render/models.S
     render/renderer.cpp
     render/shaders_builtin.cpp

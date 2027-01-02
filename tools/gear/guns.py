@@ -44,10 +44,11 @@ def project(a, maps, metres, along=2):
     return (at(x0, y0) * (1 - fx) + at(x0 + 1, y0) * fx) * (1 - fy) + (at(x0, y0 + 1) * (1 - fx) + at(x0 + 1, y0 + 1) * fx) * fy
 
 
-def worn(p, maps, get, metal_color=(0.50, 0.48, 0.45), wear=1.0, dust=1.0, polymer=None, soft=None, seed=1, bumps=None):
+def worn(p, maps, get, metal_color=(0.50, 0.48, 0.45), wear=1.0, dust=1.0, polymer=None, soft=None, seed=1, bumps=None, grainy=1.0, patchy=1.0):
     """Adds what years of use do: bare metal on the edges, scratches, dust in the corners, finger marks.
 
     polymer: where there is no metal under the surface. soft: cloth, wood and glass, which do not scratch like that.
+    patchy: how uneven the colour is, less for what is kept clean.
     """
     size = p.size
     open_, rim, slope = maps['open'], maps['rim'], maps['slope']
@@ -63,7 +64,7 @@ def worn(p, maps, get, metal_color=(0.50, 0.48, 0.45), wear=1.0, dust=1.0, polym
     bare = step(rim + (grain - 0.5) * 0.45 + (smear - 0.5) * 0.45, 0.66, 0.98) * wear * hard
     rub = np.clip(np.maximum(bare * 0.72, line), 0, 1) * (1 - polymer)
     c = np.asarray(metal_color, np.float32)
-    p.color = p.color * (1 + (0.32 * smear[..., None] - 0.16) * (1 - 0.6 * soft[..., None])) * (1 + 0.05 * fine[..., None] * hard[..., None])
+    p.color = p.color * (1 + patchy * (0.32 * smear[..., None] - 0.16) * (1 - 0.6 * soft[..., None])) * (1 + 0.05 * patchy * fine[..., None] * hard[..., None])
     p.color += (c - p.color) * (rub ** 1.3)[..., None]
     p.color += (0.12 - p.color) * (np.clip(bare * 0.30 + line * 0.5, 0, 1) * polymer)[..., None]
     p.metal = p.metal + (1 - p.metal) * rub
@@ -77,7 +78,7 @@ def worn(p, maps, get, metal_color=(0.50, 0.48, 0.45), wear=1.0, dust=1.0, polym
     p.ao = np.clip(0.10 + 0.95 * open_, 0, 1)
     # A cast and blasted skin: bumps far finer than the mesh.
     h = ndimage.gaussian_filter(np.random.default_rng(seed + 7).normal(0, 1, (size, size)), 0.7, mode='wrap').astype(np.float32)
-    h = h / h.std() * (0.016 + 0.018 * polymer) * hard - line * 0.10
+    h = h / h.std() * (0.016 + 0.018 * polymer) * hard * grainy - line * 0.10
     if bumps is not None: h = h + bumps
     slope = slope / np.maximum(slope[..., 2:], 0.15)
     p.normal[..., 0] += slope[..., 0] - (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * (1 - rub * 0.6)
@@ -106,6 +107,16 @@ def stamp(p, maps, lines, centre, right, up_, height, depth=0.45, fill=None, rea
     if fill is not None: p.color += (np.asarray(fill, np.float32) - p.color) * (ink * 0.85)[..., None]
     else: p.color *= 1 - 0.45 * ink[..., None]
     p.rough += (0.75 - p.rough) * ink * 0.6
+
+
+def picture(p, maps, image, centre, right, up_, w, h, reach=0.004):
+    """Puts a glowing picture on a display. image: (rows, columns, 3), linear; w, h: metres."""
+    a, right, up_ = np.asarray(image, np.float32), np.asarray(right, float), np.asarray(up_, float)
+    q, n = maps['place'] - np.asarray(centre), np.cross(right, up_)
+    x, y = (q @ right / w + 0.5) * a.shape[1] - 0.5, (0.5 - q @ up_ / h) * a.shape[0] - 0.5
+    hit = (x > -0.5) & (x < a.shape[1] - 0.5) & (y > -0.5) & (y < a.shape[0] - 0.5) & (np.abs(q @ n) < reach) & (maps['normal'] @ n > 0.6) & maps['there']
+    for k in range(3): p.color[..., k][hit] = ndimage.map_coordinates(a[..., k], [y[hit], x[hit]], order=1, mode='nearest')
+    p.alpha[hit], p.rough[hit], p.metal[hit] = 0, 0.14, 0
 
 
 # ------------------------------------------------------------------ the rifle
@@ -147,8 +158,8 @@ def rifle(get, size=2048):
 PAINT, GUNMETAL, POLYMER, STEEL, RUBBER, CLOTH, SKIN, GLASS, BRASS, GLOW, WEBBING, WOOD, LENS = range(13)
 
 
-def from_kit(makers, size, get, names=None, rename=None, weight=None, light=0.04, edge=0.0016, round_=0.0006, seed=1, wear=0.28, dust=0.25, extra=None, along=(0, 0, 1)):
-    """Models made of tools/models parts, laid out and painted. names: which parts; weight: how much of the picture each deserves."""
+def from_kit(makers, size, get, names=None, rename=None, weight=None, light=0.04, edge=0.0016, round_=0.0006, seed=1, wear=0.28, dust=0.25, extra=None, along=(0, 0, 1), others=None, lean=0.66, grainy=1.0, patchy=1.0):
+    """Models made of tools/models parts, laid out and painted. names: which parts; weight: how much of the picture each deserves; others: what else keeps light away; grainy: how much of the fine bumps to show, less where a texel is large."""
     sys.path.insert(0, MODELS)
     kit = importlib.import_module('kit')
     kit.LOD = 0
@@ -166,12 +177,12 @@ def from_kit(makers, size, get, names=None, rename=None, weight=None, light=0.04
         spans[p.name] = (at, at + len(i)); at += len(i)
     s = sum(soups[1:], soups[0])
     looks, scale = np.vstack(looks), np.concatenate(scale)
-    s = mesh.unwrap(s, size, weight=scale, along=along)
+    s = mesh.unwrap(s, size, weight=scale, along=along, lean=lean)
     # Each model is looked at on its own: they lie on top of each other here.
     maps = None
     for name, (a, b) in spans.items():
         one = Soup(s.pos[a:b], s.nor[a:b], s.uv[a:b])
-        m = mesh.look_around(one, size // 2, light, edge, round_, None)
+        m = mesh.look_around(one, size // 2, light, edge, round_, others)
         if maps is None: maps = [np.zeros_like(x) for x in m]
         t = m[4]
         for k, x in enumerate(m): maps[k][t] = x[t] + (a // 3 if k == 6 else 0)
@@ -204,8 +215,8 @@ def from_kit(makers, size, get, names=None, rename=None, weight=None, light=0.04
         g = get('Fabric061')
         weave = project(load(g['diff'], 1024), maps, 0.05)
         tone = weave.mean(2) / weave.mean()
-        p.color *= 1 + (np.clip(tone, 0.4, 1.8) - 1)[..., None] * web[..., None]
-        bumps += (tone - 1) * 0.35 * web
+        p.color *= 1 + (np.clip(tone, 0.4, 1.8) - 1)[..., None] * web[..., None] * min(1, grainy * 2)
+        bumps += (tone - 1) * 0.35 * web * grainy
     brushed = is_(STEEL, BRASS)
     if brushed.any(): bumps += (project(load(get('Metal009')['rough'], 1024, True)[..., 0], maps, 0.20) - 0.5) * 0.25 * brushed
     coat = is_(PAINT)
@@ -216,8 +227,8 @@ def from_kit(makers, size, get, names=None, rename=None, weight=None, light=0.04
         p.metal += gone * 0.7; p.rough += (0.45 - p.rough) * gone
         bumps -= gone * 0.25
         grime = project(load(get('SurfaceImperfections014')['diff'], 1024, True)[..., 0], maps, 0.9)
-        p.color *= (0.80 + 0.45 * np.clip(grime / max(grime.mean(), 1e-3), 0, 2) * 0.45)[..., None] * coat[..., None] + (1 - coat[..., None])
-    worn(p, maps, get, polymer=is_(POLYMER, RUBBER), soft=is_(WOOD, WEBBING, CLOTH, LENS, GLASS, GLOW), seed=seed, wear=wear, dust=dust, bumps=bumps)
+        p.color *= (1 + patchy * (0.2025 * np.clip(grime / max(grime.mean(), 1e-3), 0, 2) - 0.20))[..., None] * coat[..., None] + (1 - coat[..., None])
+    worn(p, maps, get, polymer=is_(POLYMER, RUBBER), soft=is_(WOOD, WEBBING, CLOTH, LENS, GLASS, GLOW), seed=seed, wear=wear, dust=dust, bumps=bumps, grainy=grainy, patchy=patchy)
     glow = is_(GLOW)
     p.alpha = 1 - glow
     p.color = p.color * (1 - glow[..., None]) + color * glow[..., None]

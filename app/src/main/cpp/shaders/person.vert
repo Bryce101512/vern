@@ -26,7 +26,8 @@ layout(location = 1) out vec3 outNormal;
 layout(location = 2) out vec4 outTangent;
 layout(location = 3) out vec3 outUv;
 layout(location = 4) flat out vec3 outLight;
-layout(location = 5) flat out vec3 outPaint;
+layout(location = 5) flat out vec4 outPaint;
+layout(location = 6) out float outStrain;
 
 void main() {
     int first = int(inLight.w * 255.0 + 0.5) * BONES * 3;
@@ -43,6 +44,7 @@ void main() {
     outTangent = vec4(dot(r0.xyz, inTangent.xyz), dot(r1.xyz, inTangent.xyz), dot(r2.xyz, inTangent.xyz), inNormal.w < 0.0 ? -1.0 : 1.0);
     outUv = vec3(inUv * 2.0, floor(inTangent.w * 127.0 + 0.5) + floor(inPaint.a * 255.0 + 0.5));
     outLight = inLight.xyz;
-    outPaint = inPaint.rgb;
+    outPaint = inPaint;
+    outStrain = 0.0;
     gl_Position = frame.viewProj[gl_ViewIndex] * vec4(outWorld, 1.0);
 }

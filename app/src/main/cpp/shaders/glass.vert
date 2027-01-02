@@ -3,7 +3,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "frame.glsl"
 
-// Things you can see through or that are only light: sights, lenses, windows, laser beams. Inputs as in model.vert.
+// Things you can see through or that are only light: sights, lenses, windows, laser beams. 
 layout(location = 0) in vec3 inPosition;
 layout(location = 1) in vec4 inNormal;
 layout(location = 2) in vec4 inColor;

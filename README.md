@@ -62,6 +62,8 @@ seat beside it; the front left one is the driver's.
 | A | Get out, once you have stopped |
 | Left stick left / right | Steers when no hand holds the wheel |
 
+The screen in front of you shows your speed, and the tablet beside it a map of Raven City with an arrow where you are.
+
 It behaves like a car: the steering wheel turns 450 degrees each way, the front wheels up
 to 35 degrees, and the wheel straightens itself as you roll. Tyres slide if you ask too much of them and
 grip less on grass. If it ends up on its roof, stay in the driver's seat for two seconds.
@@ -81,7 +83,8 @@ industrial lane). After a crash the board shows the most time the metal took in 
 
 It stands on a landing pad down the street behind you, about 75 m from where you start; a second pad is at
 the military base. Squeeze grip on a glowing handle on the door post to get in. The front right seat is the pilot's;
-three more people can come along. The rotor takes about seven seconds to get up to speed.
+three more people can come along. The rotor takes about seven seconds to get up to speed. The wide display shows height, speed, rotor and
+power, and a map with your place on it.
 
 | Control | Action |
 |---|---|
@@ -118,8 +121,8 @@ Bare-hand tracking is not supported yet; controllers are required.
 It stands behind the start. In a match it waits on the side street at BRAVO, for whoever gets there first.
 Grab a yellow rail on its side to get in: the front left one is the driver's, the one behind it the gunner's, the one on the right the loader's. **B** takes you to the next free place, so one person can run it alone.
 
-- **Driver:** one lever for each track. Push both to go, pull both to back up, push one to turn, one each way to spin on the spot. Speed and turning build up smoothly, and levers that are nearly level mean straight on. You look out through the window in the front plate. The left thumbstick works too.
-- **Gunner:** grip the handle and move your hand to turn the turret and raise the gun. The trigger fires. The window beside the gun turns with it, and the green mark shows where the shell will land.
+- **Driver:** one lever for each track. Push both to go, pull both to back up, push one to turn, one each way to spin on the spot. Speed and turning build up smoothly, and levers that are nearly level mean straight on. You look out through the armoured glass in the front plate. The displays show speed, armour left, heading and your place on the map. The left thumbstick works too.
+- **Gunner:** grip the handle and move your hand to turn the turret and raise the gun. The trigger fires. The window beside the gun turns with it, and the green mark shows where the shell will land. The displays show which way the hull lies under the gun, how high it points, and whether a shell is in.
 - **Loading:** take a shell from the racks inside the turret and push it into the back of the gun. Either person in the turret can do it. The loader looks out all round through the cupola on the roof.
 - Empty cars are flattened. People in the way are knocked out.
 - **Armour:** it takes about ten rockets in the front, three in the side, two in the back. It is closed all round: bullets do nothing to the crew, and only the roof is thin.
@@ -186,7 +189,7 @@ Press the menu button and **START MATCH**. Westland starts where you always do, 
 - The score, the time and the flags are on the back of your left hand, above your health. Letters in the sky show where the flags are.
 - **JOIN EASTMARK / WESTLAND** in the menu changes sides. Without a match everything is as before.
 
-**Test bots** are for trying this alone: **TEST BOTS - ADD** in the menu fills both sides up to four. They are only there while you are alone in
+**Test bots** are for trying this alone: **ADD TEST BOTS** in the menu fills both sides up to four. They are only there while you are alone in
 your room, and leave when somebody joins. They are not meant for the finished game: set `kTestBots` to `false` in `game/match_spec.h` and they are gone.
 
 ## Multiplayer
@@ -348,6 +351,8 @@ Everything below was given to the public domain (CC0) by the people who made it.
 - The rifle's shape: *M4A1* by nisu, on [OpenGameArt](https://opengameart.org).
 - The soldiers' bodies: [MakeHuman](http://www.makehumancommunity.org). Their clothes and equipment were made for VERN.
 - Gun sounds: see [Guns](#guns).
+
+The lettering is *Inter* by the Inter Project Authors, under the SIL Open Font License ([docs/licenses/Inter.txt](docs/licenses/Inter.txt)).
 
 The other guns, the tank, the jeep, the helicopter, the cars and the buildings are made by the code in `tools/` and `app/src/main/cpp/world/`.
 No real maker's name or mark appears on anything.

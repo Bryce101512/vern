@@ -5,7 +5,7 @@
 #include <string>
 
 #include "../physics/heli_spec.h"
-#include "../render/text.h"
+#include "displays.h"
 
 namespace vern {
 namespace {
@@ -15,11 +15,10 @@ constexpr float kStickLength = 0.56f, kStickLean = 0.27f;       // radians at fu
 constexpr Vec3 kLeverFoot{0.08f, 0.72f, -0.04f};
 constexpr float kLeverLength = 0.47f, kLeverLow = 0.10f, kLeverHigh = 0.72f;
 
-constexpr Paint kBody{0.075f, 0.085f, 0.078f};
-constexpr Paint kLining{0.045f, 0.047f, 0.046f};
+constexpr Vec3 kCoat{0.052f, 0.055f, 0.058f};  // flat dark grey
+constexpr Display kMap{{-0.315f, 1.105f, -1.2755f}, {1, 0, 0}, {0, 1, 0}, 0.28f, 0.194f};  // as in tools/gear/traffic.py
 constexpr Paint kBlack{0.020f, 0.020f, 0.022f};
 constexpr Paint kSteel{0.20f, 0.21f, 0.22f, Material::Metal};
-constexpr Paint kSeatPaint{0.055f, 0.052f, 0.040f};
 
 Quat about(Vec3 axis, float angle) {
     const float s = std::sin(angle * 0.5f);
@@ -165,60 +164,39 @@ void Helicopter::draw(DrawList& out, Pose pose, const HeliNet& state, const Soft
     const CarModel& model = heliModel();
     const CarDamage& damage = skin.damage();
     CarDraw car;
-    car.model = 2;
+    car.model = Vehicle::Helicopter;
     car.slot = slot;
-    car.version = skin.version();
-    car.vertices = &skin.vertices();
+    car.metal = &metal;
     car.pose = pose;
     car.lamp = out.lamp;
     car.ambient = out.ambient;
-    for (Paint& p : car.paints) p = kBody;
-    car.paints[size_t(CarPart::Dark)] = kLining;
-    car.paints[size_t(CarPart::Black)] = kBlack;
-    car.paints[size_t(CarPart::HeadlightLeft)] = state.rotor > 0.3f ? Paint{0.95f, 0.93f, 0.80f, Material::Glow} : Paint{0.5f, 0.5f, 0.46f};
     angle_ = std::fmod(angle_ + state.rotor * kTurnsPerSecond * 6.2831853f * dt, 6.2831853f);
     tailAngle_ = std::fmod(tailAngle_ + state.rotor * kTurnsPerSecond * 4.7f * 6.2831853f * dt, 6.2831853f);
-    car.paints[size_t(CarPart::TailLights)] = state.rotor > 0.05f && std::fmod(angle_ + tailAngle_, 2.0f) < 1.0f ? Paint{1.0f, 0.06f, 0.03f, Material::Glow} : Paint{0.25f, 0.02f, 0.02f};
+    car.shine[size_t(CarPart::HeadlightLeft)] = state.rotor > 0.3f ? 1.0f : 0.0f;
+    car.shine[size_t(CarPart::TailLights)] = state.rotor > 0.05f && std::fmod(angle_ + tailAngle_, 2.0f) < 1.0f ? 1.0f : 0.0f;
+    car.paint = kCoat;
+    for (size_t p = 0; p < kCarParts; ++p) car.hidden[p] = damage.gone[p];
+    car.shine[size_t(CarPart::GlassRear)] = kScreenShine;  // here: the map
     out.cars.push_back(car);
 
     const Pose outer = out.space;
     out.space = pose;
     const bool dented = metal.isDented();
     const auto moved = [&](Vec3 p) { return dented ? p + movedAt(metal, model.bind(p)) : p; };
-    const auto bar = [&](Vec3 a, Vec3 b, float radius, Paint p, bool ends = true) { out.limb(moved(a), moved(b), radius, radius, p, ends, ends); };
-    const auto box = [&](Vec3 c, Vec3 half, Paint p, bool round = false) { out.add(round ? Shape::RoundedBox : Shape::Cube, {c, {}}, half, p); };
+    const auto box = [&](Vec3 c, Vec3 half, Paint p) { out.add(Shape::Cube, {c, {}}, half, p); };
 
-    for (float s : {-1.0f, 1.0f}) {
-        // Skids and their legs.
-        Vec3 last{s * kSkidX, 0.24f, -1.72f};
-        for (float z : {-1.50f, -0.72f, 0.0f, 0.72f, 1.45f}) { const Vec3 p{s * kSkidX, 0.055f, z}; bar(last, p, 0.034f, kBlack); last = p; }
-        for (float z : {-0.72f, 0.72f}) bar({s * 0.42f, 0.52f, z * 0.9f}, {s * kSkidX, 0.08f, z}, 0.030f, kBlack, false);
-        box(Vec3{s * 0.80f, 0.33f, -0.38f}, {0.10f, 0.010f, 0.14f}, kSteel);  // step
-        bar({s * 0.72f, 0.24f, -0.72f}, {s * 0.72f, 0.33f, -0.10f}, 0.014f, kBlack, false);
-        // Door posts. No glass: you look straight out.
-        bar({s * 0.80f, 1.02f, -1.10f}, {s * 0.69f, 1.92f, -0.92f}, 0.022f, kBody);
-        bar({s * 0.855f, 0.60f, 0.10f}, {s * 0.79f, 1.94f, 0.10f}, 0.026f, kBody);
-    }
-    bar({0, 1.00f, -2.00f}, {0, 1.93f, -1.00f}, 0.014f, kBody);
-    bar({-0.69f, 1.92f, -0.96f}, {0.69f, 1.92f, -0.96f}, 0.020f, kBody);
-
-    for (int i = int(Seat::Pilot); i <= kSeats; ++i) {
+    for (int i = int(Seat::Pilot); i <= int(Seat::CabinRight); ++i) {
         const Seat s = Seat(i);
-        const Vec3 c = seatCushion(s);
-        box(c - Vec3{0, 0.075f, 0.02f}, {0.215f, 0.06f, 0.215f}, kSeatPaint, true);
-        box(c - Vec3{0, 0.21f, 0}, {0.17f, 0.08f, 0.17f}, kBlack);
-        box(c + Vec3{0, 0.25f, 0.235f}, {0.205f, 0.31f, 0.040f}, kSeatPaint, true);
         const Vec3 h = moved(seatHandle(s));
         const Paint grip = occupied[i] ? kSteel : Paint{0.85f, 0.55f, 0.06f, Material::Glow};
         out.limb(h - Vec3{0, 0.085f, 0}, h + Vec3{0, 0.085f, 0}, 0.014f, 0.014f, grip);
         for (float y : {-0.085f, 0.085f}) out.limb(h + Vec3{0, y, 0}, h + Vec3{-std::copysign(0.045f, h.x), y * 1.3f, h.z < 0 ? 0.24f : 0.10f}, 0.010f, 0.010f, kBlack, false, false);
     }
 
-    // Instruments on a pillar in the middle, turned a little toward the pilot.
+    // What the instruments show. They are on a pillar between the pilots.
     const Vec3 right{1, 0, 0}, up{0, 1, 0};
-    box({0.16f, 0.76f, -1.35f}, {0.12f, 0.23f, 0.07f}, kBlack, true);
-    box({0.16f, 1.10f, -1.32f}, {0.31f, 0.125f, 0.045f}, kBlack, true);
-    const Paint lit{0.45f, 0.85f, 0.50f, Material::Glow}, dim{0.17f, 0.30f, 0.19f, Material::Glow}, warn{1.0f, 0.20f, 0.04f, Material::Glow}, amber{1.0f, 0.50f, 0.06f, Material::Glow};
+    const Paint lit = kScreenText, dim = kScreenDim, warn = kScreenAlarm, amber = kScreenWarn;
+    if (!car.hidden[size_t(CarPart::GlassRear)]) drawYouAreHere(out, kMap, pose.position, yawOf(pose.rotation));
     const auto gauge = [&](const std::string& value, const char* name, float x, Paint p) {
         drawText(out, value, {x, 1.155f, -1.272f}, right, up, 0.042f, p);
         drawText(out, name, {x, 1.108f, -1.272f}, right, up, 0.015f, dim);
@@ -254,28 +232,19 @@ void Helicopter::draw(DrawList& out, Pose pose, const HeliNet& state, const Soft
     for (int i = 0; i <= 8; ++i) box({scale.x, 0.765f + 0.0335f * float(i), scale.z + 0.013f}, {0.006f, 0.0018f, 0.001f}, i == 4 ? amber : dim);
     drawText(out, "UP", {scale.x, 1.085f, scale.z + 0.013f}, right, up, 0.026f, lit);
     drawText(out, "DOWN", {scale.x, 0.715f, scale.z + 0.013f}, right, up, 0.022f, lit);
-    for (float s : {-1.0f, 1.0f}) box({0.42f + s * 0.13f, 0.66f, -1.28f - s * 0.05f * state.turn}, {0.05f, 0.06f, 0.008f}, kSteel);
 
     // Rotors. The blades bend up with the load and droop when stopped.
     const Vec3 hub = moved(kHub);
-    out.add(Shape::Cylinder, {hub - Vec3{0, 0.20f, 0}, {}}, {0.055f, 0.24f, 0.055f}, kSteel);
-    out.add(Shape::Cylinder, {hub, {}}, {0.15f, 0.045f, 0.15f}, kBlack);
+    out.model(Gear::RotorHead, {hub, yawRotation(angle_)});
     const float cone = state.rotor * (0.015f + 0.05f * state.lift) - 0.035f * (1 - clampf(state.rotor * 2, 0, 1));
     for (int i = 0; i < 4; ++i) {
         const float a = angle_ + 1.5707963f * float(i), reach = state.rotorGone ? 0.16f + 0.07f * float(i) : 1.0f;
-        const Vec3 along = normalize(Vec3{std::cos(a), cone, -std::sin(a)}), flatways = normalize(cross(Vec3{0, 1, 0}, along)), thick = cross(along, flatways);
-        const float half = (kRotorRadius * reach - 0.14f) * 0.5f;
-        const Vec3 pitchy = normalize(flatways + thick * (0.06f + 0.10f * state.lift));
-        out.add(Shape::Cube, hub + along * (0.14f + half), along * half, cross(pitchy, along) * 0.011f, pitchy * 0.115f, kBlack);
-        if (!state.rotorGone) out.add(Shape::Cube, hub + along * (kRotorRadius - 0.10f), along * 0.10f, cross(pitchy, along) * 0.012f, pitchy * 0.117f, {0.55f, 0.42f, 0.05f});
+        const Vec3 along = normalize(Vec3{std::cos(a), cone, -std::sin(a)}), back = normalize(cross(along, {0, 1, 0}) * 1.0f);
+        const Quat level = fromAxes(along, cross(back, along), back);
+        out.model(Gear::MainBlade, {hub, normalize(level * about({1, 0, 0}, 0.02f + 0.11f * state.lift))}, {}, -1, {reach, 1, 1});
     }
     const Vec3 tail = moved(kTailHub + Vec3{0.20f, -0.04f, -0.05f}) - Vec3{0.20f, -0.04f, -0.05f};
-    out.limb(tail + Vec3{0.24f, 0, 0}, tail, 0.040f, 0.035f, kSteel);
-    for (int i = 0; i < (state.tailGone ? 1 : 4); ++i) {
-        const float a = tailAngle_ + 1.5707963f * float(i), reach = state.tailGone ? 0.35f : 1.0f;
-        const Vec3 along{0, std::sin(a), std::cos(a)}, across{0, std::cos(a), -std::sin(a)};
-        out.add(Shape::Cube, tail + along * (kTailRadius * 0.52f * reach), along * (kTailRadius * 0.48f * reach), Vec3{0.008f, 0, 0}, across * 0.055f, i & 1 ? kBlack : Paint{0.45f, 0.45f, 0.42f});
-    }
+    if (!state.tailGone) out.model(Gear::TailRotor, {tail, about({1, 0, 0}, tailAngle_)});
     out.space = outer;
 }
 

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-#include "../render/text.h"
+#include "displays.h"
 
 namespace vern {
 namespace {
@@ -29,7 +29,7 @@ constexpr Spot kSpots[Keypad::kCount] = {
 Vec3 Keypad::facing() { return {0, std::sin(kTilt), std::cos(kTilt)}; }
 Key Keypad::keyAt(int i) { return kSpots[i].key; }
 Vec3 Keypad::centerOf(int i) {
-    return kKeypad + Vec3{1, 0, 0} * (kSpots[i].x * kPitch) + up() * ((kSpots[i].y + 0.5f) * kPitch) + facing() * 0.018f;
+    return kKeypad + Vec3{1, 0, 0} * (kSpots[i].x * kPitch) + up() * ((kSpots[i].y + 0.5f) * kPitch) + facing() * 0.010f;
 }
 
 Key Keypad::update(const Vec3 tips[2], const bool tracked[2], float dt, int* hand) {
@@ -55,19 +55,15 @@ Key Keypad::update(const Vec3 tips[2], const bool tracked[2], float dt, int* han
 
 void Keypad::draw(DrawList& out) const {
     const Vec3 right{1, 0, 0}, u = up(), f = facing();
-    out.add(Shape::RoundedBox, kKeypad - f * 0.012f, right * 0.135f, u * 0.215f, f * 0.018f, {0.045f, 0.050f, 0.052f});
+    out.add(Shape::RoundedBox, kKeypad - f * 0.004f, right * 0.128f, u * 0.208f, f * 0.008f, kScreenCase);
+    fill(out, kKeypad + f * 0.0045f, right * 0.120f, u * 0.200f, kScreenBack);
     for (int i = 0; i < kCount; ++i) {
         const Spot& s = kSpots[i];
-        Paint face{0.15f, 0.16f, 0.17f};
-        if (s.key == Key::Join) face = {0.05f, 0.26f, 0.09f};
-        if (s.key == Key::Clear) face = {0.30f, 0.07f, 0.05f};
-        if (s.key == Key::NewRoom) face = {0.09f, 0.14f, 0.26f};
-        const float glow = pressed_[i];
-        face = {mixf(face.r, 0.8f, glow * 0.5f), mixf(face.g, 0.8f, glow * 0.5f), mixf(face.b, 0.8f, glow * 0.5f)};
-        const Vec3 c = centerOf(i) - f * (0.008f * glow);
-        out.add(Shape::RoundedBox, c - f * 0.008f, right * s.halfWidth, u * kHalf, f * 0.008f, face);
-        const float size = s.label[1] ? 0.0125f : 0.030f;
-        drawText(out, s.label, c + f * 0.0008f, right, u, size, {0.75f, 0.78f, 0.76f, Material::Glow});
+        const bool word = s.label[1];
+        const Paint color = s.key == Key::Join ? kScreenGood : s.key == Key::Clear ? kScreenAlarm : s.key == Key::NewRoom ? Paint{0.10f, 0.38f, 0.95f} : kScreenText;
+        const Vec3 c = centerOf(i) - f * (0.0015f + 0.0030f * pressed_[i]);
+        drawKey(out, c, right * s.halfWidth, u * kHalf, color, pressed_[i], word ? 0.0015f : 0.0f);
+        drawText(out, s.label, c + f * 0.0012f, right, u, word ? 0.0120f : 0.0230f, kScreenText);
     }
 }
 

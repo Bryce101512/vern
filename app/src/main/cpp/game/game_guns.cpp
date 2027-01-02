@@ -4,7 +4,7 @@
 #include <cmath>
 #include <string>
 
-#include "../render/text.h"
+#include "displays.h"
 #include "../world/surface.h"
 #include "game.h"
 #include "hit_test.h"
@@ -656,12 +656,14 @@ void Game::drawGuns() {
     if (left.tracked && length(toHand) < 0.52f && dot(normalize(toHand), rotate(player_.head().rotation, {0, 0, -1})) > 0.80f) {
         const Vec3 right = normalize(cross(toHand, {0, 1, 0})), up = normalize(cross(right, toHand)), at = left.shown.position + up * 0.095f;
         const int health = online_.health();
-        drawText(draw_, "HEALTH " + std::to_string(health), at + up * 0.020f, right, up, 0.015f,
-                 health > 60 ? Paint{0.15f, 0.9f, 0.25f, Material::Glow} : health > 30 ? Paint{1.0f, 0.55f, 0.06f, Material::Glow} : Paint{1.0f, 0.12f, 0.05f, Material::Glow});
+        const Paint shown = health > 60 ? kScreenGood : health > 30 ? kScreenWarn : kScreenAlarm;
+        fill(draw_, at + up * 0.0075f - cross(right, up) * 0.002f, right * 0.085f, up * 0.0365f, kScreenBack);
+        drawText(draw_, "HEALTH " + std::to_string(health), at + up * 0.0245f, right, up, 0.0145f, shown);
+        fill(draw_, at + up * 0.0125f - right * (0.074f * (1 - float(health) / 100)), right * (0.074f * float(health) / 100), up * 0.0012f, shown);
         for (const Gun& g : guns_) {
             if (g.hand < 0) continue;
             const GunState s = GunState::of(online_.state(g.prop));
-            drawText(draw_, std::string(gunSpec(g.kind).name) + " " + std::to_string(s.rounds + s.chambered), at, right, up, 0.013f, {0.75f, 0.78f, 0.76f, Material::Glow});
+            drawText(draw_, std::string(gunSpec(g.kind).name) + " " + std::to_string(s.rounds + s.chambered), at - up * 0.0005f, right, up, 0.0125f, kScreenText);
         }
     }
     if (down_) {

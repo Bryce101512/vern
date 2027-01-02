@@ -5,7 +5,6 @@
 #include <map>
 #include <tuple>
 
-#include "../physics/car_model.h"
 
 namespace vern {
 namespace {
@@ -593,7 +592,7 @@ void addStreetLamp(Builder& b, float x, float z, float towardX) {
 void addBarrier(Builder& b, float x, float z, bool alongX) {
     const auto at = [&](float along, float h, float out) { return alongX ? Vec3{x + along, h, z + out} : Vec3{x + out, h, z + along}; };
     for (float k : {-0.77f, 0.77f})  // two together; one stands the other way round, so that they do not look the same
-        b.mesh.furniture.push_back({uint8_t(Gear::RoadBarrier), at(k, -0.01f, 0), (alongX ? 0.0f : kPi * 0.5f) + (k > 0 ? kPi : 0.0f), 1.06f, 1, 0.95f, 0, 160});
+        b.mesh.furniture.push_back({uint8_t(Gear::RoadBarrier), at(k, -0.01f, 0), (alongX ? 0.0f : kPi * 0.5f) + (k > 0 ? kPi : 0.0f), 1.06f, {1, 1, 1}, 0.95f, 0, 160});
     for (const auto& [half, y0, y1] : {std::tuple{0.30f, 0.0f, 0.18f}, std::tuple{0.20f, 0.18f, 0.42f}, std::tuple{0.11f, 0.42f, 0.95f}}) {
         const Vec3 p = at(-1.5f, y0, -half), q = at(1.5f, y1, half);
         b.solid(lowest(p, q), highest(p, q));
@@ -619,50 +618,6 @@ void addTable(Builder& b, Vec3 lo, Vec3 hi) {
         const float x = i & 1 ? hi.x - 0.06f : lo.x + 0.06f, z = i & 2 ? hi.z - 0.06f : lo.z + 0.06f;
         b.cylinder({x, lo.y, z}, {x, hi.y - 0.045f, z}, 0.018f, 0.018f, 8, kSteel, false);
     }
-}
-
-void addParkedCar(Builder& b, float x, float z, bool alongX, Color paint) {
-    const Anchor whole(b, {x, 0, z}, {x, 0, z});
-    static const CarModel model = simpleSedan();
-    const Stuff glass{Skin::Plaster, {0.03f, 0.035f, 0.04f}, Material::Metal}, black = toned(Skin::Leather, {0.028f, 0.028f, 0.03f}), body = toned(Skin::PaintedMetal, paint);
-    const Quat turn = yawRotation(alongX ? 1.5708f : 0);
-    b.detail = Detail::Near;
-    std::vector<Vec3> normals(model.skin.size());
-    for (size_t i = 0; i < model.triangles.size(); i += 3) {
-        const uint16_t* t = &model.triangles[i];
-        const Vec3 n = cross(model.skin[t[1]] - model.skin[t[0]], model.skin[t[2]] - model.skin[t[0]]);
-        for (int k = 0; k < 3; ++k) normals[t[k]] = normals[t[k]] + n;
-    }
-    for (size_t p = 0; p < kCarParts; ++p) {
-        const CarPart part = CarPart(p);
-        const Stuff s = part >= CarPart::GlassFront ? glass : part == CarPart::Body ? body : part == CarPart::HeadlightLeft || part == CarPart::HeadlightRight || part == CarPart::Steel ? painted({0.5f, 0.5f, 0.47f})
-                        : part == CarPart::TailLights ? painted({0.30f, 0.02f, 0.02f}) : black;
-        std::map<uint16_t, uint32_t> placed;
-        const auto corner = [&](uint16_t i) {
-            const auto found = placed.find(i);
-            if (found != placed.end()) return found->second;
-            const Vec3 at = model.skin[i];
-            return placed[i] = b.vertex(Vec3{x, 0, z} + rotate(turn, at), rotate(turn, normalize(normals[i])), s, {at.z * 0.7f, (at.y + at.x) * 0.7f});
-        };
-        for (uint32_t i = model.parts[p].first; i < model.parts[p].first + model.parts[p].count; i += 3)
-            b.triangle(corner(model.triangles[i]), corner(model.triangles[i + 1]), corner(model.triangles[i + 2]));
-    }
-    for (const Vec3& w : model.wheels) {
-        const Vec3 c = Vec3{x, 0, z} + rotate(turn, w), axle = rotate(turn, {std::copysign(0.10f, w.x), 0, 0});
-        b.cylinder(c - axle, c + axle, 0.32f, 0.32f, 16, black);
-        b.cylinder(c + axle, c + axle * 1.1f, 0.20f, 0.19f, 12, painted({0.30f, 0.31f, 0.32f}));
-    }
-    const auto part = [&](float a0, float a1, float y0, float y1, float w, const Stuff& s, bool seen) {
-        const Vec3 half = alongX ? Vec3{0, 0, w} : Vec3{w, 0, 0};
-        const Vec3 p = (alongX ? Vec3{x + a0, y0, z} : Vec3{x, y0, z + a0}) - half, q = (alongX ? Vec3{x + a1, y1, z} : Vec3{x, y1, z + a1}) + half;
-        if (seen) b.box(p, q, s, 20.0f, false, false);
-        else { b.solid(p, q); b.occluder(p, q, false); }
-    };
-    part(-2.15f, 2.15f, 0.25f, 0.86f, 0.84f, body, false);
-    part(-0.60f, 1.10f, 0.86f, 1.38f, 0.60f, body, false);
-    b.detail = Detail::Far;
-    part(-2.1f, 2.1f, 0.3f, 0.85f, 0.84f, body, true);
-    part(-0.7f, 1.1f, 0.85f, 1.38f, 0.66f, glass, true);
 }
 
 void addContainer(Builder& b, Vec3 lo, bool alongX, Color paint) {

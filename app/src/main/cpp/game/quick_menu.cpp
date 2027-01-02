@@ -3,11 +3,11 @@
 #include <algorithm>
 #include <cmath>
 
-#include "../render/text.h"
+#include "displays.h"
 
 namespace vern {
 namespace {
-constexpr float kHalfWide = 0.125f, kHalfHigh = 0.027f, kTip = 0.008f;
+constexpr float kHalfWide = 0.125f, kHalfHigh = 0.027f, kTip = 0.008f, kFace = 0.006f;
 constexpr float kForgotten = 20.0f;  // seconds until it closes by itself
 }  // namespace
 
@@ -24,7 +24,7 @@ void QuickMenu::toggle(Pose head) {
     words_.clear();
 }
 
-Vec3 QuickMenu::centerOf(int i) const { return (place_ * Pose{{0, rowY(i), 0.014f}, {}}).position; }
+Vec3 QuickMenu::centerOf(int i) const { return (place_ * Pose{{0, rowY(i), kFace}, {}}).position; }
 
 MenuChoice QuickMenu::update(const Vec3 tips[2], const bool usable[2], float dt, int* hand) {
     if (!open_) return MenuChoice::None;
@@ -36,7 +36,7 @@ MenuChoice QuickMenu::update(const Vec3 tips[2], const bool usable[2], float dt,
     for (int h = 0; h < 2; ++h) {
         if (!usable[h]) { inside_[h] = true; continue; }
         const Vec3 at = (inverse(place_) * Pose{tips[h], {}}).position;
-        const float depth = 0.014f + kTip - at.z;  // positive once through the surface
+        const float depth = kFace + kTip - at.z;  // positive once through the surface
         if (depth < -0.004f) { inside_[h] = false; continue; }
         if (depth < 0 || inside_[h]) continue;
         inside_[h] = true;
@@ -57,14 +57,15 @@ void QuickMenu::draw(DrawList& out, Pose rig) const {
     const Vec3 right = rotate(at.rotation, {1, 0, 0}), up = rotate(at.rotation, {0, 1, 0}), face = rotate(at.rotation, {0, 0, 1});
     const auto point = [&](float y, float z) { return at.position + up * y + face * z; };
     const float half = float(items_.size()) * 0.033f + 0.036f;
-    out.add(Shape::RoundedBox, point(0.0f, -0.010f), right * 0.145f, up * half, face * 0.010f, {0.045f, 0.050f, 0.052f});
-    drawText(out, words_.empty() ? title_ : words_, point(half - 0.022f, 0.0012f), right, up, words_.empty() ? 0.014f : 0.012f, {1.0f, 0.50f, 0.06f, Material::Glow});
+    out.add(Shape::RoundedBox, point(0.0f, -0.004f), right * 0.146f, up * (half + 0.004f), face * 0.0045f, kScreenCase);
+    fill(out, point(0.0f, 0.0012f), right * 0.139f, up * (half - 0.003f), kScreenBack);
+    drawText(out, words_.empty() ? title_ : words_, point(half - 0.020f, 0.0022f), right, up, 0.0125f, words_.empty() ? kScreenText : kScreenWarn);
     for (int i = 0; i < count(); ++i) {
-        const float in = pressed_[size_t(i)], lit = std::max(in * 0.5f, item(i).lit ? 0.22f : 0.0f);
+        const float in = pressed_[size_t(i)], lit = std::max(in, item(i).lit ? 0.45f : 0.0f);
         const Paint color = item(i).color;
-        const float z = 0.014f - 0.008f * in;
-        out.add(Shape::RoundedBox, point(rowY(i), z - 0.008f), right * kHalfWide, up * kHalfHigh, face * 0.008f, {mixf(color.r, 0.8f, lit), mixf(color.g, 0.8f, lit), mixf(color.b, 0.8f, lit)});
-        drawText(out, item(i).label, point(rowY(i), z + 0.0008f), right, up, 0.0155f, {0.75f, 0.78f, 0.76f, Material::Glow});
+        const float z = 0.0050f - 0.0030f * in;
+        drawKey(out, point(rowY(i), z), right * kHalfWide, up * kHalfHigh, color, lit, 0.0018f);
+        drawText(out, item(i).label, point(rowY(i), z + 0.0012f), right, up, 0.0145f, kScreenText);
     }
 }
 

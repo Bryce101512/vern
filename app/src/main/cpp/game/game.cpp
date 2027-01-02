@@ -5,7 +5,7 @@
 #include <string>
 #include <utility>
 
-#include "../render/text.h"
+#include "displays.h"
 
 namespace vern {
 
@@ -415,8 +415,8 @@ void Game::drawBoard() {
     const auto line = [&](const std::string& text, float y, float size, Paint p) {
         drawText(draw_, text, kBoard + Vec3{0, y, 0.006f}, {1, 0, 0}, {0, 1, 0}, size, p);
     };
-    const Paint white{0.75f, 0.78f, 0.76f, Material::Glow}, dim{0.30f, 0.33f, 0.33f, Material::Glow};
-    const Paint green{0.10f, 0.85f, 0.20f, Material::Glow}, amber{1.0f, 0.50f, 0.06f, Material::Glow}, red{0.95f, 0.10f, 0.06f, Material::Glow};
+    const Paint white = kScreenText, dim{0.24f, 0.33f, 0.39f, Material::Glow}, green = kScreenGood, amber = kScreenWarn, red = kScreenAlarm;
+    fill(draw_, kBoard + Vec3{0, 0, 0.002f}, {0.780f, 0, 0}, {0, 0.400f, 0}, kScreenBack);
     if (!typed_.empty()) {  // someone is using the keypad
         std::string shown;
         for (size_t d = 0; d < 6; ++d) shown += std::string(d == 3 ? "  " : d ? " " : "") + (d < typed_.size() ? typed_[d] : '-');
@@ -425,16 +425,16 @@ void Game::drawBoard() {
         line(typed_.size() == 6 ? "NOW PRESS JOIN" : "THEN PRESS JOIN", -0.22f, 0.065f, typed_.size() == 6 ? green : dim);
         return;
     }
-    line(std::to_string(int(1.0f / std::max(frameTime_, 0.001f) + 0.5f)) + " FPS - PICTURE " + std::to_string(int(detail_ * 100 + 0.5f)) + (worstCrumple_ > 0 ? " - CRASH " + std::to_string(int(worstCrumple_ * 10 + 0.5f) / 10) + "." + std::to_string(int(worstCrumple_ * 10 + 0.5f) % 10) + " MS" : ""), 0.375f, 0.028f, dim);
+    line(std::to_string(int(1.0f / std::max(frameTime_, 0.001f) + 0.5f)) + " FPS     PICTURE " + std::to_string(int(detail_ * 100 + 0.5f)) + "%" + (worstCrumple_ > 0 ? "     CRASH " + std::to_string(int(worstCrumple_ * 10 + 0.5f) / 10) + "." + std::to_string(int(worstCrumple_ * 10 + 0.5f) % 10) + " MS" : ""), 0.375f, 0.028f, dim);
     line("ROOM " + roomText(link_ ? link_->room() : 0), 0.28f, 0.105f, white);
-    line("FRIENDS TYPE THIS CODE ON THE KEYPAD", 0.155f, 0.036f, dim);
-    line("MENU BUTTON ON YOUR LEFT CONTROLLER - MATCHES AND RESPAWNING", 0.105f, 0.024f, amber);
-    line(online_.score() ? "KNOCKOUTS " + std::to_string(online_.score()) : "GUNS ON YOUR LEFT - GRENADES ON YOUR CHEST - TANK AND HELICOPTER BEHIND YOU", -0.318f, online_.score() ? 0.040f : 0.026f, amber);
+    line("Friends type this code on the keypad", 0.165f, 0.034f, dim);
+    line("Menu button on your left controller: matches, time of day, respawning", 0.115f, 0.025f, amber);
+    line(online_.score() ? "KNOCKOUTS " + std::to_string(online_.score()) : "Guns on your left, grenades on your chest, tank and helicopter behind you", -0.322f, online_.score() ? 0.036f : 0.025f, amber);
     if (voice_) {
         switch (voice_->mic()) {
             case MicState::Unavailable: line("MIC NOT ALLOWED", -0.365f, 0.045f, dim); break;
-            case MicState::Muted: line("MIC MUTED - PRESS X TO TALK", -0.365f, 0.045f, red); break;
-            default: line("MIC ON - PRESS X TO MUTE", -0.365f, 0.045f, green); break;
+            case MicState::Muted: line("MIC MUTED: PRESS X TO TALK", -0.365f, 0.045f, red); break;
+            default: line("MIC ON: PRESS X TO MUTE", -0.365f, 0.045f, green); break;
         }
     }
     const auto status = [&](const char* big, Paint color, const std::string& small) {
@@ -445,7 +445,7 @@ void Game::drawBoard() {
         case LinkStatus::Online: {
             const size_t count = online_.others().size() + 1;
             status("ONLINE", green, count == 1 ? "ONLY YOU ARE HERE" : std::to_string(count) + " PLAYERS HERE");
-            line("YOU ARE PLAYER " + std::to_string(online_.myId() + 1) + (online_.team() ? " - EASTMARK" : " - WESTLAND"), -0.265f, 0.045f, dim);
+            line("YOU ARE PLAYER " + std::to_string(online_.myId() + 1) + (online_.team() ? ", EASTMARK" : ", WESTLAND"), -0.265f, 0.045f, dim);
             break;
         }
         case LinkStatus::Connecting: status("CONNECTING", amber, ""); break;

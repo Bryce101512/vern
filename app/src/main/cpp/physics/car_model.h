@@ -55,8 +55,6 @@ const CarModel& jeepModel();
 const CarModel& sedanModel();
 const CarModel& heliModel();
 const CarModel& tankModel();      // armour: nothing bends it
-// The sedan with fewer, larger pieces of metal, for parked cars that are part of the scenery.
-CarModel simpleSedan();
 
 Vec3 movedAt(const SoftBody& metal, const Binding& b);
 

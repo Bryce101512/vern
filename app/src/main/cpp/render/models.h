@@ -9,7 +9,7 @@
 
 namespace vern {
 
-// 24 bytes, read directly by shaders/model.vert.
+// 24 bytes, read directly by shaders/glass.vert.
 struct ModelVertex {
     float position[3];
     int8_t normal[4];    // w: wear

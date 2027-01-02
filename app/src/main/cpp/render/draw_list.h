@@ -45,6 +45,7 @@ struct Puff {
     uint8_t shape[4];   // rotation, kind (0 smoke, 85 flame, 170 star of fire, 255 light), seed, stretch
 };
 static_assert(sizeof(Puff) == 24);
+static_assert(kCarParts == size_t(kVehicleParts));
 
 struct Paint {
     float r = 0.5f, g = 0.5f, b = 0.5f;  // linear
@@ -72,15 +73,16 @@ struct SpotLight {
     float halfAngle = 0.30f;
 };
 
-// A car's bodywork: one of the meshes in physics/car_model.h, as bent as it is now.
+// A vehicle whose metal crumples (render/gear.h), as bent as it is now.
 struct CarDraw {
-    uint8_t model = 0;       // 0 jeep, 1 sedan, 2 helicopter
+    Vehicle model = Vehicle::Hatch;
     uint8_t slot = 0;        // each car on the map keeps its own, so an unchanged shape need not be sent again
-    uint32_t version = 0;
-    const std::vector<Vertex>* vertices = nullptr;
+    const SoftBody* metal = nullptr;
     Pose pose;
     float lamp = 0, ambient = 1;
-    Paint paints[kCarParts];
+    Vec3 paint{1, 1, 1};
+    float burnt = 0;
+    float shine[kCarParts] = {};   // lamps that are lit
     bool hidden[kCarParts] = {};
 };
 
@@ -99,7 +101,7 @@ struct PersonDraw {
 struct DrawList {
     static constexpr size_t kMaxPeople = 16;
     static constexpr size_t kMaxCars = 12;
-    static constexpr size_t kCarVertices = 4096;
+    static constexpr size_t kCageNodes = 512;  // of one car at most; NODES in shaders/metal.glsl
     static constexpr size_t kMaxInstances = 6144;
     static constexpr size_t kMaxShadows = 128;
     static constexpr size_t kMaxPuffs = 480;
@@ -107,6 +109,7 @@ struct DrawList {
     std::vector<Instance> shapes[size_t(Shape::Count)];
     std::vector<Instance> models[kModels][kLods];
     std::vector<Instance> gear[kGears][kLods];
+    std::vector<Instance> letters;  // see text.h
     std::vector<PersonDraw> people;
     std::vector<ContactShadow> shadows;
     std::vector<Puff> puffs;  // furthest first
@@ -128,6 +131,7 @@ struct DrawList {
         for (auto& s : shapes) s.clear();
         for (auto& m : models) for (auto& lod : m) lod.clear();
         for (auto& g : gear) for (auto& lod : g) lod.clear();
+        letters.clear();
         people.clear();
         shadows.clear();
         puffs.clear();
@@ -154,13 +158,22 @@ struct DrawList {
         add(shape, pose.position, rotate(pose.rotation, {half.x, 0, 0}), rotate(pose.rotation, {0, half.y, 0}),
             rotate(pose.rotation, {0, 0, half.z}), p, taper);
     }
+    // One letter: its square has x and y as half its sides and looks along z.
+    void letter(uint8_t which, Vec3 center, Vec3 x, Vec3 y, Vec3 z, Paint p) {
+        center = space.position + rotate(space.rotation, center);
+        x = rotate(space.rotation, x); y = rotate(space.rotation, y); z = rotate(space.rotation, z);
+        const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
+        letters.push_back({{{x.x, y.x, z.x, center.x}, {x.y, y.y, z.y, center.y}, {x.z, y.z, z.z, center.z}},
+                           {byte(p.r), byte(p.g), byte(p.b), which}, {byte(lamp), byte(ambient), uint8_t(p.material), 0}});
+    }
     // How far away something looks: nearer through a telescopic sight.
     float nearness(Vec3 world) const {
         const Vec3 way = world - eye;
         const float far = length(way);
         return scope.on && dot(way, rotate(scope.from.rotation, {0, 0, -1})) > far * 0.985f ? far * 0.25f : far;
     }
-    // Which version of a model to draw: what matters is how large it looks.
+    // Which version of a model to draw: what matters is how large it looks. Cars are smooth, so they get by with less.
+    static constexpr float kCarFine = 0.5f;
     static int lodFor(float far, float radius) { return far < 1.5f + radius * 7.0f ? 0 : far < 5.0f + radius * 26.0f ? 1 : 2; }
     int lodOf(Model m, Vec3 world) const { return lodFor(nearness(world), kModelRadius[int(m)]); }
     static Instance copyAt(Pose at, const Coat& coat, Vec3 scale, float lamp, float ambient) {

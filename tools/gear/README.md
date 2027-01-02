@@ -1,4 +1,4 @@
-# Guns, soldiers, trees and street furniture
+# Guns, soldiers, vehicles, trees and street furniture
 
 Turns detailed shapes into something a headset can draw: fewer triangles, and pictures that keep the detail.
 The results are in the repository (`render/gear.bin`, `render/soldier.bin`, `render/gear_*.vtex`, `render/gear_names.h`), so you only need this to change a model.
@@ -14,6 +14,10 @@ python3 -I build.py rifle soldier   only these groups (see sets.py)
 | `mesh.py` | Shapes: smoothing, three levels of detail, laying the surface out flat |
 | `paint.py` | Pictures from photographed materials, wear, dust and noise |
 | `guns.py`, `props.py`, `nature.py`, `soldier.py` | How each kind is made and painted |
+| `solid.py`, `flow.py` | Smooth shapes written as distance formulas: turned into triangles, laid out flat and painted |
+| `cars.py`, `squad.py`, `chopper.py`, `tank.py` | The parked cars, the jeep, the helicopter and the tank |
+| `traffic.py` | Puts the vehicles together, in the parts that can bend or come off |
+| `screens.py`, `citymap.cpp` | What the displays in vehicles show; the map is drawn from the game's own city |
 | `read_*.py` | Read the model files |
 | `simplify.cpp` | Fewer triangles ([meshoptimizer](https://github.com/zeux/meshoptimizer), MIT licence) |
 | `texbake.cpp` | Crevices, edges and rounded corners, worked out for every point of a picture |

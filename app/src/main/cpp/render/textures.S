@@ -28,6 +28,7 @@ PICTURE vern_surfaces_color, surfaces_color.vtex
 PICTURE vern_surfaces_normal, surfaces_normal.vtex
 PICTURE vern_sky, sky.vtex
 PICTURE vern_around, around.vtex
+PICTURE vern_font, font.vtex
 PICTURE vern_gear_fine_color, gear_fine_color.vtex
 PICTURE vern_gear_fine_normal, gear_fine_normal.vtex
 PICTURE vern_gear_fine_mask, gear_fine_mask.vtex

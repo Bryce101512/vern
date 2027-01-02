@@ -68,7 +68,7 @@ struct SceneMesh {
     std::vector<LampSpot> lamps;  // street lamps and ceiling lights, for what moves under them at night
     std::vector<Vec3> trees;    // middle of each crown, for the sound of leaves
     // Trees and things that stand about: copies of the models in render/gear_names.h.
-    struct Furniture { uint8_t model; Vec3 at; float yaw = 0, scale = 1, tint = 1, sky = 1, lamp = 0, reach = 400; bool lying = false; };
+    struct Furniture { uint8_t model; Vec3 at; float yaw = 0, scale = 1; Vec3 paint{1, 1, 1}; float sky = 1, lamp = 0, reach = 400; bool lying = false; };
     std::vector<Furniture> furniture;
 };
 

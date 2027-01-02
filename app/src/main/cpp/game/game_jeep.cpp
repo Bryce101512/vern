@@ -5,6 +5,7 @@
 #include "../physics/jeep_spec.h"
 #include "../render/text.h"
 #include "../render/visible.h"
+#include "../world/furniture.h"
 #include "game.h"
 
 namespace vern {
@@ -194,8 +195,6 @@ void Game::followCars() {
 }
 
 void Game::drawSedans(float dt) {
-    constexpr Paint kPaints[] = {{0.28f, 0.030f, 0.025f}, {0.38f, 0.39f, 0.40f}, {0.035f, 0.075f, 0.19f}, {0.45f, 0.44f, 0.41f}, {0.10f, 0.15f, 0.11f},
-                                 {0.34f, 0.24f, 0.045f}, {0.05f, 0.05f, 0.055f}, {0.30f, 0.33f, 0.36f}, {0.25f, 0.10f, 0.03f}};
     for (size_t k = 1; k < cars_.size(); ++k) {
         if (k == heliCar_ || k == tankCar_) continue;
         Car& car = cars_[k];
@@ -203,7 +202,7 @@ void Game::drawSedans(float dt) {
         if (length(pose.position - player_.head().position) > 260) continue;
         draw_.lamp = props_[car.prop].lamp;
         draw_.ambient = props_[car.prop].ambient;
-        drawSedan(draw_, uint8_t(k), pose, physics_.metal(props_[car.prop].body), car.skin, kPaints[(k - 1) % 9]);
+        drawHatch(draw_, uint8_t(k), pose, physics_.metal(props_[car.prop].body), car.skin, kCarColors[(k - 1) % std::size(kCarColors)], false);
         const float engine = car.skin.damage().engine;
         if (engine < 0.6f) effects_.engineSmoke((pose * Pose{{0, 0.85f, -1.5f}, {}}).position, {}, engine, dt * 0.6f);
         const float below = physics_.raycast(pose.position + Vec3{0, 0.5f, 0}, {0, -1, 0}, 4.0f, true) - 0.5f;
@@ -281,14 +280,14 @@ void Game::drawJeep(float dt) {
     bool taken[kSeats + 1];
     seatsTaken(taken);
     const SoftBody& metal = physics_.metal(props_[kJeep].body);
-    jeep_.draw(draw_, car, state, metal, cars_[0].skin, speed, taken, dt);
+    jeep_.draw(draw_, car, state, metal, cars_[0].skin, speed, taken, state.rpm > 0 && day_.lamps > 0.5f, dt);
 
     sincePlacard_ += dt;
     if (player_.seat() && Seat(player_.seat()) <= Seat::RearRight && sincePlacard_ < 25.0f) {  // how it works, on the dash, for a little while
         const bool driver = Seat(player_.seat()) == Seat::Driver;
-        const Vec3 at = driver ? Vec3{0.02f, 1.20f, -0.66f} : Vec3{0.38f, 1.14f, -0.66f};
+        const Vec3 at = driver ? Vec3{0.02f, 1.36f, -0.66f} : Vec3{0.38f, 1.24f, -0.66f};
         const Paint p{0.75f, 0.78f, 0.76f, Material::Glow};
-        const char* const howTo[] = {"GRIP THE WHEEL", "RIGHT TRIGGER GO", "LEFT TRIGGER BRAKE", "B REVERSE", "A GET OUT"};
+        const char* const howTo[] = {"GRIP THE WHEEL", "RIGHT TRIGGER: GO", "LEFT TRIGGER: BRAKE", "B: REVERSE", "A: GET OUT"};
         draw_.space = car;
         for (int i = driver ? 0 : 4; i < 5; ++i) drawText(draw_, howTo[i], at - Vec3{0, 0.026f * float(i), -0.065f}, {1, 0, 0}, {0, 1, 0}, 0.016f, p);
         draw_.space = {};

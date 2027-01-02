@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
+
+#include "displays.h"
 
 namespace vern {
 namespace {
@@ -11,9 +14,14 @@ constexpr float kLeverLength = 0.50f, kLeverLean = 0.36f;        // radians at f
 constexpr Vec3 kHandleFoot{-0.40f, 0.08f, -0.78f};
 constexpr float kHandleReach = 0.11f;                            // metres of hand for full speed
 
-constexpr Vec3 kArmour{0.105f, 0.105f, 0.062f};
 constexpr Paint kAmber{0.85f, 0.55f, 0.06f, Material::Glow};
-constexpr float kInsideLight = 0.45f;                            // of the sky's; the rest comes from lamps in the model
+constexpr float kInsideLight = 0.12f;                            // of the sky's; the rest comes from lamps in the model
+// Displays, as tools/gear/tank.py fits them: in the tank's space for the driver, in the turret's for the others.
+constexpr Display kDriveScreen{{-0.5000f, 0.9867f, -1.7245f}, {1, 0, 0}, {0, 0.8776f, -0.4794f}, 0.32f, 0.145f};
+constexpr Display kDriverMap{{-0.1356f, 0.9923f, -1.7222f}, {0.9759f, 0, 0.2182f}, {0.1046f, 0.8776f, -0.4679f}, 0.22f, 0.15f};
+constexpr Display kTurretScreen{{-0.9671f, 0.2700f, -0.4182f}, {0.0998f, 0, -0.9950f}, {0, 1, 0}, 0.26f, 0.15f};
+constexpr Display kBreechScreen{{-0.6700f, 0.1210f, -0.9549f}, {1, 0, 0}, {0, 0.9004f, -0.4350f}, 0.24f, 0.11f};
+constexpr Display kCommandMap{{0.8451f, 0.5024f, 0.6546f}, {-0.3429f, 0, 0.9394f}, {0.1404f, 0.9888f, 0.0512f}, 0.24f, 0.17f};
 
 Quat about(Vec3 axis, float angle) {
     const float s = std::sin(angle * 0.5f);
@@ -165,19 +173,27 @@ void Tank::aimWith(const DriverHand hands[2], float stickX, float stickY, bool w
 
 // ------------------------------------------------------------------- looks
 
-void drawShell(DrawList& out, Pose at, bool caseOnly) { out.model(caseOnly ? Model::TankCase : Model::TankShell, at); }
+void drawShell(DrawList& out, Pose at, bool caseOnly) { out.model(caseOnly ? Gear::TankCase : Gear::TankShell, at); }
+
+namespace {
+std::string degrees(float radians) {
+    int d = int(std::lround(radians * 57.29578f)) % 360;
+    return std::to_string(d < 0 ? d + 360 : d) + kDegree;
+}
+}  // namespace
 
 void Tank::draw(DrawList& out, Pose pose, const TankNet& state, const Look& look, float dt) {
     recoil_ = std::max(0.0f, recoil_ - dt * (recoil_ > 0.85f ? 1.2f : 1.9f));
-    const Coat armour{kArmour, 2, look.health <= 0 ? 1.0f : 0.0f};
+    const Coat armour{{1, 1, 1}, 0, look.health <= 0 ? 1.0f : 0.0f};
     const Pose outer = out.space;
     const float lamp = out.lamp, sky = out.ambient, far = length(pose.position - out.eye);
-    const auto outdoors = [&] { out.lamp = lamp; out.ambient = sky; };
+    const auto outdoors = [&](float share = 1) { out.lamp = lamp * share; out.ambient = sky * share; };
     const auto indoors = [&] { out.lamp = 0; out.ambient = kInsideLight; };
     out.space = pose;
-    out.model(Model::TankHull, {}, armour);
+    out.model(Gear::TankHull, {}, armour);
 
     // ------------------------------------------------ wheels and tracks
+    outdoors(0.55f);  // behind the skirts
     const Quat round = about({0, 1, 0}, 3.14159265f);
     for (int side = 0; side < 2; ++side) {
         rolled_[side] += state.speed[side] * dt;
@@ -187,7 +203,7 @@ void Tank::draw(DrawList& out, Pose pose, const TankNet& state, const Look& look
             const bool end = i == 0 || i == kWheels - 1;
             centre[i] = wheelTop(side, i) - Vec3{0, look.ground[side][i], 0};
             const Quat turned = about({1, 0, 0}, -rolled_[side] / (end ? kEndRadius : kWheelRadius));
-            out.model(end ? Model::TankSprocket : Model::TankWheel, {centre[i], side ? turned : turned * round}, armour);
+            out.model(end ? Gear::TankSprocket : Gear::TankWheel, {centre[i], side ? turned : turned * round}, armour);
         }
         // The track: round the ends and under the wheels, over the top with a sag.
         Vec3 path[40];
@@ -211,18 +227,28 @@ void Tank::draw(DrawList& out, Pose pose, const TankNet& state, const Look& look
             const float len = length(d);
             const Vec3 along = d * (1 / std::max(len, 1e-4f)), outward = cross(along, {1, 0, 0}) * -1.0f;
             const Quat lie = about({1, 0, 0}, std::atan2(-along.y, along.z));
-            for (; want < gone + len; want += pitch) out.model(Model::TankLink, {a + along * (want - gone) + outward * 0.034f, lie}, {}, lod, {1, 1, stretch});
+            for (; want < gone + len; want += pitch) out.model(Gear::TankLink, {a + along * (want - gone) + outward * 0.034f, lie}, {}, lod, {1, 1, stretch});
             gone += len;
         }
     }
+    outdoors();
 
     // ------------------------------------------------ the driver's place
     if (look.inside) {
         indoors();
-        out.model(Model::TankDriverRoom, {});
+        out.model(Gear::TankDriverRoom, {});
+        const float yaw = yawOf(pose.rotation), mph = std::fabs(state.speed[0] + state.speed[1]) * 0.5f * 2.23694f;
+        const Display& d = kDriveScreen;
+        write(out, d, std::to_string(int(mph + 0.5f)), 0.19f, 0.44f, 0.046f, kScreenText);
+        write(out, d, "MPH", 0.19f, 0.84f, 0.013f, kScreenDim);
+        write(out, d, "ARMOUR", 0.83f, 0.14f, 0.0105f, kScreenDim);
+        write(out, d, std::to_string(int(std::ceil(clampf(look.health, 0, 1) * 100))) + "%", 0.83f, 0.34f, 0.020f, look.health > 0.6f ? kScreenGood : look.health > 0.3f ? kScreenWarn : kScreenAlarm);
+        write(out, d, "HEADING", 0.83f, 0.60f, 0.0105f, kScreenDim);
+        write(out, d, degrees(-yaw), 0.83f, 0.80f, 0.020f, kScreenText);
+        drawYouAreHere(out, kDriverMap, pose.position, yaw);
         for (int side = 0; side < 2; ++side) {
             const Pose top = leverPose(side, state.lever[side]);
-            out.model(Model::TankLever, {leverFoot(side), top.rotation});
+            out.model(Gear::TankLever, {leverFoot(side), top.rotation});
             if (!look.occupied[int(Seat::TankDriver)]) out.limb(top.position - rotate(top.rotation, {0, 0.03f, 0}), top.position + rotate(top.rotation, {0, 0.03f, 0}), 0.026f, 0.026f, kAmber, false, false);
         }
         outdoors();
@@ -237,19 +263,41 @@ void Tank::draw(DrawList& out, Pose pose, const TankNet& state, const Look& look
     const Pose turret = pose * turretPose(state.yaw), gun = pose * gunPose(state.yaw, state.pitch);
     const Pose kicked{{0, 0, 0.34f * smooth01(std::min(1.0f, recoil_ * 1.15f))}, {}};
     out.space = turret;
-    out.model(Model::TankTurret, {}, armour);
+    out.model(Gear::TankTurret, {}, armour);
     out.space = gun;
-    out.model(Model::TankMantlet, {}, armour);
-    out.model(Model::TankBarrel, kicked, armour);
+    out.model(Gear::TankMantlet, {}, armour);
+    out.model(Gear::TankBarrel, kicked, armour);
     if (look.inside) {
         indoors();
-        out.model(Model::TankBreech, kicked);
-        out.model(Model::TankBlock, kicked * Pose{{0, state.loaded ? 0.0f : -0.165f, 0}, {}});  // it drops to open
+        out.lamp = 0.5f;  // bare metal mirrors the lamps
+        out.model(Gear::TankBreech, kicked);
+        out.model(Gear::TankBlock, kicked * Pose{{0, state.loaded ? 0.0f : -0.165f, 0}, {}});  // it drops to open
+        out.lamp = 0;
         out.space = turret;
-        out.model(Model::TankTurretRoom, {});
-        for (int i = 0; i < kRacked; ++i) out.model(Model::TankShell, rackPlace(i), {}, 1);
+        out.model(Gear::TankTurretRoom, {});
+        out.lamp = 0.5f;
+        for (int i = 0; i < kRacked; ++i) out.model(Gear::TankShell, rackPlace(i), {}, 1);
+        out.lamp = 0;
+        // Which way the hull lies under the gun, seen from above: two tracks and the front.
+        const Display& t = kTurretScreen;
+        const Vec3 middle = t.at(0.34f, 0.52f);
+        const float c = std::cos(-state.yaw), n = std::sin(-state.yaw);
+        const Vec3 ahead = t.up * c - t.right * n, aside = t.right * c + t.up * n, face = cross(t.right, t.up) * 0.0004f;
+        for (float s : {-1.0f, 1.0f}) out.add(Shape::Cube, middle + aside * (0.0165f * s), aside * 0.0050f, ahead * 0.0330f, face, kScreenGood);
+        out.add(Shape::Cube, middle, aside * 0.0115f, ahead * 0.0280f, face, {0.02f, 0.10f, 0.05f, Material::Glow});
+        drawText(out, std::string(1, kPointer), middle + ahead * 0.014f + face * 2.0f, aside, ahead, 0.014f, kScreenGood);
+        for (float s : {-1.0f, 1.0f}) out.add(Shape::Cube, middle + t.right * (0.0022f * s) + t.up * 0.027f + face * 3.0f, t.right * 0.0006f, t.up * 0.026f, face, kScreenText);  // the gun
+        write(out, t, "TURRET", 0.83f, 0.14f, 0.0105f, kScreenDim);
+        write(out, t, degrees(-state.yaw), 0.83f, 0.34f, 0.020f, kScreenText);
+        write(out, t, "GUN", 0.83f, 0.58f, 0.0105f, kScreenDim);
+        const int raised = int(std::lround(state.pitch * 57.29578f));
+        write(out, t, (raised > 0 ? "+" : "") + std::to_string(raised) + kDegree, 0.83f, 0.78f, 0.020f, kScreenText);
+        const bool kicking = recoil_ > 0.5f;
+        write(out, kBreechScreen, "BREECH", 0.5f, 0.14f, 0.0125f, kScreenDim);
+        write(out, kBreechScreen, kicking ? "FIRED" : state.loaded ? "LOADED" : "EMPTY", 0.5f, 0.62f, 0.034f, kicking ? kScreenAlarm : state.loaded ? kScreenGood : kScreenWarn);
+        drawYouAreHere(out, kCommandMap, pose.position, yawOf(pose.rotation));
         const Pose h = handlePose(handleX_, handleY_);
-        out.model(Model::TankHandle, h);
+        out.model(Gear::TankHandle, h);
         if (!look.occupied[int(Seat::Gunner)]) out.limb(h.position - Vec3{0, 0.03f, 0}, h.position + Vec3{0, 0.03f, 0}, 0.027f, 0.027f, kAmber, false, false);
         outdoors();
     }

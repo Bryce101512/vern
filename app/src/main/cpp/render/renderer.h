@@ -24,8 +24,8 @@ struct ShaderCode {
 };
 
 struct ShaderSet {
-    ShaderCode worldVert, worldFrag, skyVert, skyFrag, objectVert, objectFrag, shadowVert, shadowFrag, puffVert, puffFrag, modelVert, modelFrag, personVert, glassVert, glassFrag,
-        depthVert, depthCopyVert, depthPersonVert, gearVert, gearFrag, depthLeafVert, depthLeafFrag;
+    ShaderCode worldVert, worldFrag, skyVert, skyFrag, objectVert, objectFrag, shadowVert, shadowFrag, puffVert, puffFrag, personVert, glassVert, glassFrag,
+        depthVert, depthCopyVert, depthPersonVert, gearVert, gearFrag, depthLeafVert, depthLeafFrag, carVert, depthCarVert, paneFrag, letterVert, letterFrag;
 };
 
 // The shaders compiled into the app by CMake.
@@ -63,8 +63,8 @@ private:
         void* scopeMapped = nullptr;
         Buffer moving;  // this frame's instances, then its contact shadows
         void* movingMapped = nullptr;
-        Buffer cars;     // bodywork, a fixed stretch for each car
-        void* carsMapped = nullptr;
+        Buffer metal;    // how far each point of each car's cage has moved
+        void* metalMapped = nullptr;
         Buffer bones;    // of everybody in view
         void* bonesMapped = nullptr;
         uint32_t carVersion[DrawList::kMaxCars] = {};
@@ -73,11 +73,11 @@ private:
         uint32_t firstIndex = 0, indexCount = 0;
         int32_t firstVertex = 0;
     };
-    enum class Layout { None, World, Object, Car, Shadow, Puff, Model, Person, Glass, GearFine, GearProps, Leaves, Depth, DepthObject, DepthModel, DepthPerson, DepthLeaves, Count };
+    enum class Layout { None, World, Object, Shadow, Puff, Letter, Person, Glass, GearFine, GearProps, Leaves, CarFine, CarProps, Bent, Pane, Depth, DepthObject, DepthModel, DepthPerson, DepthLeaves, DepthBent, Count };
     // Something drawn several times over: where its triangles and its copies are.
     struct Copies { ModelRange range; uint32_t first, count; };
     // Trees and street furniture: models that never move, grouped by kind.
-    struct Standing { uint32_t gear; Instance copy; Vec3 centre; float radius, reach; };
+    struct Standing { uint32_t gear; Instance copy; Vec3 centre; float radius, reach, fine; };  // fine: decides how near is near
 
     bool createRenderPass(VkFormat colorFormat, bool forScope, VkRenderPass* out);
     bool createScope(VkFormat colorFormat);
@@ -91,9 +91,10 @@ private:
     bool placeScenery(const SceneMesh& scene);
     bool uploadScene(const SceneMesh& scene);
     bool uploadModels();
+    bool uploadVehicles();
     bool upload(const void* vertices, VkDeviceSize vertexBytes, const void* indices, VkDeviceSize indexBytes, Buffer* vertexBuffer, Buffer* indexBuffer);
     // Copies of every model that `seen` lets through, into this frame's instances.
-    template <class Seen> void gather(const DrawList& objects, Instance* instances, uint32_t* used, uint32_t limit, int coarser, const Seen& seen, std::vector<Copies>* solid, std::vector<Copies>* glass, std::vector<Copies>* gear) const;
+    template <class Seen> void gather(const DrawList& objects, Instance* instances, uint32_t* used, uint32_t limit, int coarser, const Seen& seen, std::vector<Copies>* glass, std::vector<Copies>* gear) const;
     template <class Seen> void gatherScenery(const DrawList& objects, Instance* instances, uint32_t* used, uint32_t limit, const Seen& seen, std::vector<Copies>* gear) const;
 
     Gpu gpu_;
@@ -108,15 +109,15 @@ private:
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
     VkPipeline pipelines_[int(Layout::Count)] = {};  // None is the sky
     VkPipeline pipeline(Layout l) const { return pipelines_[int(l)]; }
-    uint32_t carFirstIndex_[3] = {};
+    VehicleFile vehicles_;
     ModelFile models_;
     GearFile gear_;
     PersonFile person_;
     std::vector<Standing> scenery_;
-    Buffer modelVertices_, modelIndices_, personVertices_, personIndices_, gearVertices_, gearIndices_, sceneryCopies_;
+    Buffer modelVertices_, modelIndices_, personVertices_, personIndices_, gearVertices_, gearIndices_, sceneryCopies_, vehicleVertices_, vehicleIndices_, vehicleBends_;
     Image gearPictures_[2][3];  // fine or for props; colour, slope, and the rest
     // Photographs: what things are covered with, the sky, and what shiny things mirror.
-    Image surfaceColor_, surfaceNormal_, sky_, around_;
+    Image surfaceColor_, surfaceNormal_, sky_, around_, font_;
     std::vector<VkImageView> skyAt_, aroundAt_;  // one for each hour
     VkSampler repeat_ = VK_NULL_HANDLE, skySampler_ = VK_NULL_HANDLE, smooth_ = VK_NULL_HANDLE, compare_ = VK_NULL_HANDLE;
     ShadowMap near_, far_, moving_;
@@ -129,7 +130,7 @@ private:
     bool scopeReady_ = false;
     std::vector<Chunk> chunks_;
     std::vector<DrawRange> visible_, scoped_, shaded_;
-    std::vector<Copies> copies_, glass_, casters_, gearCopies_[3], gearCasters_[3];
+    std::vector<Copies> glass_, gearCopies_[kGearKinds], gearCasters_[kGearKinds];
     uint32_t trianglesDrawn_ = 0;
     ShapeRange shapes_[size_t(Shape::Count)];
     Buffer vertices_, indices_;

@@ -5,7 +5,7 @@
 #include <cmath>
 #include <string>
 
-#include "../render/text.h"
+#include "displays.h"
 #include "../world/surface.h"
 #include "blast.h"
 #include "game.h"
@@ -308,8 +308,7 @@ void Game::drawBlasts(float dt) {
         const Vec3 right = normalize(cross(toHand, {0, 1, 0})), up = normalize(cross(right, toHand)), at = left.shown.position + up * 0.078f;
         int frags = 0;
         for (int k = 0; k < kGrenadesEach - 1; ++k) frags += online_.state(grenadeOf(online_.myId(), k)) == kReady;
-        drawText(draw_, "GRENADES " + std::to_string(frags) + "  SMOKE " + std::to_string(online_.state(grenadeOf(online_.myId(), kGrenadesEach - 1)) == kReady), at, right, up, 0.010f,
-                 {0.60f, 0.63f, 0.60f, Material::Glow});
+        drawText(draw_, "GRENADES " + std::to_string(frags) + "  SMOKE " + std::to_string(online_.state(grenadeOf(online_.myId(), kGrenadesEach - 1)) == kReady), at, right, up, 0.0098f, kScreenDim);
     }
 }
 

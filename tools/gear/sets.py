@@ -26,6 +26,9 @@ def groups(get):
     import nature as N
     import props as P
     import soldier as S
+    import cars as C
+    import traffic as T
+    import tank as A
     plain = lambda p_parts, how={}: (*p_parts, how)
 
     def wood_and_leaves(name, label, size, **kw):
@@ -49,6 +52,14 @@ def groups(get):
                                                                  'GrenadeFrag': 'FragBody', 'GrenadeSmoke': 'SmokeBody', 'GrenadeLever': 'SafetyLever', 'GrenadeRing': 'SafetyRing', 'GunMinigun': 'Minigun', 'GunMinigunBarrels': 'MinigunBarrels'}))),
         ('soldier_west', FINE, lambda size: (S.painted(get, size, S.west), {}, {})),
         ('soldier_east', FINE, lambda size: (S.painted(get, size, S.east), {}, {})),
+        ('hatch', FINE, lambda size: T.car('Hatch', C.Hatch, size, 'KLR 4821', (7000, 2000, 500), True)),
+        ('squad_body', FINE, lambda size: T.squad_body(size)),
+        ('squad_kit', FINE, lambda size: T.squad_kit(size, get)),
+        ('chopper_body', FINE, lambda size: T.chopper_body(size)),
+        ('chopper_kit', FINE, lambda size: T.chopper_kit(size, get)),
+        ('tank_hull', FINE, lambda size: plain(A.hull_pictures(size, get), {'TankLink': {'steps': [(1, 0), (0.40, 0.014), (0.10, 0.060)]}, 'TankSprocket': {'steps': [(1, 0), (0.35, 0.014), (0.08, 0.070)]}, 'TankWheel': {'steps': [(1, 0), (0.32, 0.010), (0.07, 0.045)]}})),
+        ('tank_turret', FINE, lambda size: plain(A.turret_pictures(size, get))),
+        ('tank_room', FINE, lambda size: plain(A.room_pictures(size, get))),
     ] + wood_and_leaves('tree_small_02', 'StreetTree', 1024, height=7.5, wood=(2600, 900, 260)) \
       + wood_and_leaves('jacaranda_tree', 'BroadTree', 1024, height=10, counts=(520, 200, 64), wood=(3600, 1200, 300), green=(0.66, 0.80, 0.74), ragged=0.65) \
       + wood_and_leaves('fir_tree_01', 'FirTree', 1024, height=14, counts=(520, 200, 64), wood=(2200, 800, 200), part='fir_tree_01_a', trunk='trunk_a', branches='bark', leaves='twig', green=(0.70, 0.78, 0.72), ragged=0.25) \
@@ -65,4 +76,8 @@ def groups(get):
         ('yard', PROPS, lambda size: plain(P.together(size, [('Tyre', dict(of='old_tyre', flat=True)), ('TrashBag', dict(of='trashbag')), ('CardboardBox', dict(of='cardboard_box_01')), ('PlasticCrate', dict(of='plastic_crate_02'))]),
             {'Tyre': {'counts': (1300, 420, 110)}, 'TrashBag': {'counts': (2000, 600, 150)}, 'CardboardBox': {'counts': (1400, 320, 70)}, 'PlasticCrate': {'counts': (3600, 900, 120)}})),
         ('generator', PROPS, lambda size: plain(P.together(size, [('Generator', dict(of='portable_generator', clean=0.3))]), {'Generator': {'counts': (6000, 1500, 300)}})),
+        ('sedan', PROPS, lambda size: T.car('Sedan', C.Sedan, size, 'VMD 7306', (7000, 1900, 480))),
+        ('suv', PROPS, lambda size: T.car('Suv', C.Suv, size, 'RHS 1594', (7000, 1900, 480))),
+        ('wheels', PROPS, lambda size: T.wheels(size, C.Wheel, 'CarWheel')),
+        ('offroad', PROPS, lambda size: T.wheels(size, C.OffroadWheel, 'OffroadWheel', (5000, 1100, 110), (0.0090, 0.028, 0.100))),
     ]

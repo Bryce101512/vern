@@ -47,7 +47,6 @@ void addStreetLamp(Builder& b, float x, float z, float towardX);
 void addBarrier(Builder& b, float x, float z, bool alongX);
 void addLadder(Builder& b, float x, float z, float top);
 void addTable(Builder& b, Vec3 lo, Vec3 hi);
-void addParkedCar(Builder& b, float x, float z, bool alongX, Color paint);
 void addContainer(Builder& b, Vec3 lo, bool alongX, Color paint);
 void addFence(Builder& b, Vec3 from, Vec3 to, float height, const Stuff& s);  // along X or Z
 // A wall of sandbags, laid like bricks: `count` bags long and `rows` high.

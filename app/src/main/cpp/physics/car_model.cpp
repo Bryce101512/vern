@@ -538,7 +538,7 @@ CarModel makeHelicopter() {
 // -------------------------------------------------------------------- tank
 
 // An open-topped medium tank. The turret is drawn by game/tank.cpp, because it turns.
-// Only its shape for physics: how it looks is in tools/models/tank.py.
+// Only its shape for physics: how it looks is in tools/gear/tank.py.
 CarModel makeTank() {
     using namespace tank;
     CarModel m;
@@ -574,7 +574,6 @@ const CarModel& tankModel() { static const CarModel m = makeTank(); return m; }
 const CarModel& heliModel() { static const CarModel m = makeHelicopter(); return m; }
 const CarModel& jeepModel() { static const CarModel m = makeJeep(); return m; }
 const CarModel& sedanModel() { static const CarModel m = makeSedan(1); return m; }
-CarModel simpleSedan() { return makeSedan(0.34f); }
 
 Binding CarModel::bind(Vec3 p) const {
     std::array<std::pair<float, uint16_t>, 4> best;

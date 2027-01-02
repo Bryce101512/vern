@@ -14,8 +14,8 @@ sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 import kit
 
-MAKERS = ['tank', 'parts']
-# The guns, grenades and what fits on guns are painted and written by tools/gear; here only their lenses.
+MAKERS = ['parts']
+# Everything solid is painted and written by tools/gear; here only the glass of sights, and the laser's beam.
 ELSEWHERE = lambda name: name.startswith('Part') and not name.endswith('Glass')
 
 

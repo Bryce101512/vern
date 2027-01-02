@@ -46,6 +46,16 @@ inline Quat normalize(Quat q) {
     return len > 1e-8f ? Quat{q.x / len, q.y / len, q.z / len, q.w / len} : Quat{};
 }
 // Turn about the vertical axis. Positive turns left, like OpenXR.
+// The turn that takes the axes of the world to these three, which must be at right angles and one long.
+inline Quat fromAxes(Vec3 x, Vec3 y, Vec3 z) {
+    const float trace = x.x + y.y + z.z;
+    if (trace > 0) { const float s = std::sqrt(trace + 1) * 2; return normalize(Quat{(y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, 0.25f * s}); }
+    if (x.x > y.y && x.x > z.z) { const float s = std::sqrt(1 + x.x - y.y - z.z) * 2; return normalize(Quat{0.25f * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s}); }
+    if (y.y > z.z) { const float s = std::sqrt(1 + y.y - x.x - z.z) * 2; return normalize(Quat{(y.x + x.y) / s, 0.25f * s, (z.y + y.z) / s, (z.x - x.z) / s}); }
+    const float s = std::sqrt(1 + z.z - x.x - y.y) * 2;
+    return normalize(Quat{(z.x + x.z) / s, (z.y + y.z) / s, 0.25f * s, (x.y - y.x) / s});
+}
+
 inline Quat yawRotation(float radians) { return {0, std::sin(radians * 0.5f), 0, std::cos(radians * 0.5f)}; }
 // Which way a rotation faces, ignoring pitch and roll. Inverse of yawRotation.
 inline float yawOf(Quat q) {
