@@ -6,8 +6,9 @@
 
 namespace vern {
 
-// A flash, a ball of fire that turns to black smoke as it climbs, a ring of dust
-// along the ground, and pieces flying. `size` 1 is a grenade, which is mostly dust.
+// A flash, a ball of fire that turns to black smoke as it climbs and rolls over on
+// itself, dust thrown out along the ground, and pieces flying. `size` 1 is a grenade,
+// which is mostly dust.
 void Effects::explosion(Vec3 at, float size, bool fiery, Surface surface, const PhysicsWorld& physics) {
     const float below = physics.raycast(at + Vec3{0, 0.3f, 0}, {0, -1, 0}, 30.0f, true) - 0.3f;
     const float ground = at.y - below + 0.015f;
@@ -23,21 +24,22 @@ void Effects::explosion(Vec3 at, float size, bool fiery, Surface surface, const 
         p.seed = random(); p.turn = random();
         p.glow = true;
         p.flame = flame;
+        if (low) { p.out = {0, 1, 0}; p.from = ground; }
         add(p);
     };
     flash(5.5f * size, 0.09f, 0, 0.9f);
     flash(2.2f * size, 0.10f, 170, 1);
     flash(1.6f * size, 0.13f, 85, 1);
-    for (int i = 0, n = fiery ? 14 : 6; i < n; ++i) {
+    for (int i = 0, n = fiery ? 9 : 5; i < n; ++i) {  // tongues that shoot out ahead of the ball
         Particle p{};
         const Vec3 way = normalize(scatter(1) + Vec3{0, low ? 0.7f : 0.0f, 0});
         p.position = at + way * range(0.1f, 0.5f) * size;
-        p.velocity = way * range(3, 9) * size;
-        p.size = range(0.35f, 0.75f) * size;
+        p.velocity = way * range(6, 14) * size;
+        p.size = range(0.35f, 0.70f) * size;
         p.grow = range(1.2f, 2.4f) * size;
-        p.life = range(0.25f, fiery ? 0.85f : 0.40f);
+        p.life = range(0.10f, fiery ? 0.28f : 0.18f);
         p.rise = 2.5f;
-        p.drag = 5.0f;
+        p.drag = 7.0f;
         p.r = 1; p.g = range(0.34f, 0.58f); p.b = range(0.08f, 0.22f);  // they add up, and would only be white
         p.density = range(0.40f, 0.70f);
         p.seed = random(); p.turn = random(); p.spin = range(-0.3f, 0.3f);
@@ -45,38 +47,37 @@ void Effects::explosion(Vec3 at, float size, bool fiery, Surface surface, const 
         p.flame = 85;
         add(p);
     }
-    for (int i = 0, n = fiery ? 22 : 12; i < n; ++i) {  // what is left of the fire
-        Particle p{};
-        const Vec3 way = normalize(scatter(1) + Vec3{0, 0.9f, 0});
-        p.position = at + way * range(0.2f, 0.7f) * size;
-        p.velocity = way * range(2.5f, 7.5f) * size;
-        p.size = range(0.45f, 0.85f) * size;
-        p.grow = range(0.55f, 1.0f) * size;
-        p.life = fiery ? range(3.0f, 6.5f) : range(2.2f, 4.2f);
-        p.rise = 0.65f;
-        p.drag = 2.6f;
-        const float shade = fiery ? range(0.030f, 0.075f) : range(0.12f, 0.21f);
-        p.r = shade * 1.05f; p.g = shade; p.b = shade * 0.94f;
-        p.density = range(0.80f, 1.0f);
-        p.seed = random(); p.turn = random(); p.spin = range(-0.08f, 0.08f);
-        p.soft = fiery ? range(0.25f, 0.60f) : 0.16f;  // the fire is seen first
-        add(p);
+    Smoke::Cloud& c = smoke_.begin(SmokeKind::Blast, at, ground);
+    c.size = size;
+    if (!fiery) c.color[0] = {0.20f, 0.185f, 0.165f};
+    c.color[1] = loose ? Vec3{0.36f, 0.28f, 0.19f} : Vec3{0.50f, 0.47f, 0.43f};
+    c.ring = {at + Vec3{0, 0.9f * size, 0}, 0.9f * size, (fiery ? 1.5f : 1.0f) * size, fiery ? 1.7f : 0.8f};
+    for (int i = 0, n = fiery ? 30 : 17; i < n; ++i) {
+        // It grows evenly: what starts further out flies faster, so it stays one cloud.
+        const Vec3 way = normalize(scatter(1) + Vec3{0, low ? 0.55f : 0.05f, 0}) * std::sqrt((float(i) + random()) / float(n));
+        Smoke::Parcel& p = smoke_.add(c, at + way * (0.75f * size) + Vec3{0, low ? 0.35f * size : 0, 0}, way * (range(8, 11) * size), range(0.55f, 0.80f) * size, range(10.0f, 15.0f) / size, fiery ? range(2.2f, 3.6f) : range(0.9f, 1.5f), fiery ? 0 : range(0, 0.5f));
+        p.life *= fiery ? 1.0f : 0.62f;
+        p.soft = 0.03f;
     }
     if (low)
-        for (int i = 0; i < 14; ++i) {
-            const float a = 0.45f * float(i) + range(-0.15f, 0.15f);
+        for (int i = 0, n = wet ? 14 : 16; i < n; ++i) {  // along the ground
+            const float a = 6.2831853f * float(i) / float(n) + range(-0.15f, 0.15f);
             const Vec3 way{std::cos(a), 0, std::sin(a)};
+            if (!wet) {
+                Smoke::Parcel& p = smoke_.add(c, {at.x + way.x * 0.5f * size, ground + 0.28f * size, at.z + way.z * 0.5f * size}, way * (range(9, 17) * size) + Vec3{0, range(0.4f, 2.0f), 0}, range(0.30f, 0.46f) * size, range(7.0f, 11.0f) / size, 0, 1);
+                p.life *= 0.62f;
+                p.soft = 0.05f;
+                continue;
+            }
             Particle p{};
             p.position = {at.x + way.x * 0.5f * size, ground + 0.25f, at.z + way.z * 0.5f * size};
-            p.velocity = way * range(7, 12) * size + Vec3{0, wet ? range(5, 9) : range(0.3f, 1.4f), 0};
+            p.velocity = way * (range(7, 12) * size) + Vec3{0, range(5, 9), 0};
             p.size = range(0.30f, 0.50f) * size;
             p.grow = range(0.8f, 1.5f) * size;
-            p.life = wet ? 1.1f : range(1.3f, 2.4f);
-            p.rise = wet ? -9.0f : 0.1f;
-            p.drag = wet ? 1.2f : 3.2f;
-            if (wet) { p.r = p.g = 0.55f; p.b = 0.58f; }
-            else if (loose) { p.r = 0.25f; p.g = 0.19f; p.b = 0.12f; }
-            else { p.r = 0.37f; p.g = 0.35f; p.b = 0.31f; }
+            p.life = 1.1f;
+            p.rise = -9.0f;
+            p.drag = 1.2f;
+            p.r = p.g = 0.80f; p.b = 0.84f;
             p.density = 0.75f;
             p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
             p.soft = 0.05f;
@@ -98,59 +99,32 @@ void Effects::flying(Vec3 at, Vec3 velocity, Vec3 half, float ground, float life
 // Out of the back of the tube, and a puff at the front.
 void Effects::backblast(Vec3 back, Vec3 along) {
     muzzle(back, along * -1.0f, 2.6f, 2.4f);
-    for (int i = 0; i < 9; ++i) {
-        const float k = float(i) / 9;
-        Particle p{};
-        p.position = back - along * (0.2f + 1.4f * k);
-        p.velocity = along * (-2 - 12 * k) + scatter(1.3f);
-        p.size = 0.10f + 0.16f * k;
-        p.grow = range(0.6f, 1.2f);
-        p.life = range(0.9f, 1.9f);
-        p.rise = 0.3f;
-        p.drag = 3.4f;
-        p.r = 0.44f; p.g = 0.43f; p.b = 0.42f;
-        p.density = 0.60f;
-        p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
+    Smoke::Cloud& c = smoke_.begin(SmokeKind::Gun, back - along, groundUnder(back));
+    for (int i = 0; i < 12; ++i) {
+        const float k = float(i) / 12;
+        Smoke::Parcel& p = smoke_.add(c, back - along * (0.2f + 1.4f * k), along * (-3 - 20 * k) + scatter(1.6f), 0.11f + 0.15f * k, 16 - 8 * k, 0.5f);
+        p.life *= 1.5f;
         p.soft = 0.04f;
-        add(p);
     }
 }
 
 void Effects::cannon(Vec3 at, Vec3 along, Surface below, const PhysicsWorld& physics) {
     const float high = physics.raycast(at, {0, -1, 0}, 6.0f, true);
-    const bool loose = below == Surface::Dirt || below == Surface::Grass;
-    for (int i = 0; i < 12; ++i) {  // rolls away from under it
-        const float a = 0.5236f * float(i) + range(-0.2f, 0.2f);
+    const Vec3 ground = at - Vec3{0, high, 0};
+    Smoke::Cloud& rolls = dust(ground, below, 0.1f);  // away from under it
+    for (int i = 0; i < 24; ++i) {
+        const float a = 0.5236f * float(i) + range(-0.2f, 0.2f), fast = i < 12 ? range(7, 11) : range(2, 6);
         const Vec3 way{std::cos(a), 0, std::sin(a)};
-        Particle p{};
-        p.position = at - Vec3{0, high - 0.3f, 0} + way * 0.6f;
-        p.velocity = way * range(4, 9) + along * 2.5f + Vec3{0, 0.4f, 0};
-        p.size = range(0.35f, 0.55f);
-        p.grow = range(0.8f, 1.4f);
-        p.life = range(1.0f, 2.0f);
-        p.rise = 0.1f;
-        p.drag = 2.8f;
-        if (loose) { p.r = 0.27f; p.g = 0.21f; p.b = 0.135f; } else { p.r = 0.38f; p.g = 0.36f; p.b = 0.33f; }
-        p.density = 0.55f;
-        p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
+        Smoke::Parcel& p = smoke_.add(rolls, ground + Vec3{0, 0.35f, 0} + way * 0.6f, way * fast + along * 2.5f + Vec3{0, 0.5f, 0}, range(0.50f, 0.75f), range(1.7f, 2.6f), 0);
+        p.life = range(2.0f, 3.6f);
         p.soft = 0.05f;
-        add(p);
     }
-    for (int i = 0; i < 8; ++i) {
-        Particle p{};
-        const float k = float(i) / 8;
-        p.position = at + along * (0.3f + 2.2f * k);
-        p.velocity = along * (4 + 14 * k) + scatter(1.5f);
-        p.size = 0.22f + 0.25f * k;
-        p.grow = range(0.7f, 1.3f);
-        p.life = range(1.2f, 2.4f);
-        p.rise = 0.35f;
-        p.drag = 3.5f;
-        p.r = 0.42f; p.g = 0.41f; p.b = 0.40f;
-        p.density = 0.65f;
-        p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
+    Smoke::Cloud& ahead = smoke_.begin(SmokeKind::Gun, at + along, ground.y);
+    for (int i = 0; i < 14; ++i) {
+        const float k = float(i) / 14;
+        Smoke::Parcel& p = smoke_.add(ahead, at + along * (0.3f + 2.2f * k), along * (6 + 26 * k) + scatter(2.2f), 0.22f + 0.22f * k, 9 - 4 * k, 0.6f);
+        p.life *= 1.8f;
         p.soft = 0.04f;
-        add(p);
     }
 }
 
@@ -172,7 +146,7 @@ void Effects::rocketTrail(Vec3 from, Vec3 to, float* since) {
         p.life = range(0.9f, 1.7f);
         p.rise = 0.15f;
         p.drag = 1.5f;
-        p.r = p.g = 0.47f; p.b = 0.48f;
+        p.r = p.g = 0.70f; p.b = 0.72f;
         p.density = 0.55f;
         p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
         p.soft = 0.03f;
@@ -180,42 +154,6 @@ void Effects::rocketTrail(Vec3 from, Vec3 to, float* since) {
     }
 }
 
-void Effects::cloud(Vec3 at, float strength, float age) {
-    if (strength > 0.01f) clouds_.push_back({at, strength, age});
-}
-
-// A smoke grenade's cloud is not made of particles: every headset draws the same one,
-// so that nobody sees through it. Large soft balls that turn slowly and breathe.
-void Effects::addClouds(std::vector<Particle>* out, Vec3 eye) const {
-    for (const Cloud& c : clouds_) {
-        if (c.strength > 0.9f && length(eye - c.at - Vec3{0, 1.2f, 0}) < 2.3f) continue;  // deep inside, the shaders hide everything anyway
-        constexpr int kBalls = 12;  // large ones: many small ones cost the headset more
-        for (int i = 0; i < kBalls; ++i) {
-            const float k = (float(i) + 0.5f) / kBalls, a = float(i) * 2.39996f + c.age * 0.05f * (i & 1 ? 1.0f : -1.0f);
-            const float up = 0.15f + 0.85f * k, round = std::sqrt(std::max(0.0f, 1 - up * up * 0.75f));
-            const float r = (i % 3 == 0 ? 1.1f : 2.7f) * c.strength;
-            Particle p{};
-            p.position = c.at + Vec3{std::cos(a) * r * round, 0.35f + up * 2.9f * c.strength + 0.12f * std::sin(c.age * 0.7f + float(i)), std::sin(a) * r * round};
-            p.size = (1.45f + 0.60f * float((i * 7) % 5) / 4) * (0.35f + 0.65f * c.strength);
-            p.life = 1;
-            p.age = 0.001f;  // neither appearing nor fading
-            p.soft = 1e-6f;
-            p.r = 0.47f; p.g = 0.48f; p.b = 0.49f;
-            p.density = 0.96f * std::min(1.0f, 0.35f + c.strength);
-            p.seed = float((i * 37) % 64) / 64;
-            p.turn = float(i) * 0.13f + c.age * 0.008f * (i & 2 ? 1.0f : -1.0f);
-            out->push_back(p);
-        }
-    }
-}
-
-float Effects::smokeAt(Vec3 eye) const {
-    float most = 0;
-    for (const Cloud& c : clouds_) {
-        const Vec3 d = eye - (c.at + Vec3{0, 1.2f, 0});
-        most = std::max(most, c.strength * smooth01((kCloud + 0.3f - length(Vec3{d.x, d.y * 1.15f, d.z})) / 1.7f));
-    }
-    return most;
-}
+void Effects::cloud(Vec3 at, float strength, float age) { smoke_.thick(at, strength, age); }
 
 }  // namespace vern

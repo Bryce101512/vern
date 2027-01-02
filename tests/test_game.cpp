@@ -1,6 +1,8 @@
 // Plays Phase 2 with scripted head and hand movement, no headset needed.
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 
 #include "../app/src/main/cpp/game/game.h"
 #include "../app/src/main/cpp/physics/jeep_spec.h"
@@ -798,6 +800,21 @@ static void blastForces() {
     EXPECT(length(p.pose(s.game.propBody(14)).position - far) < 0.5f && length(p.velocity(s.game.propBody(14)) - v0) < 12);
     EXPECT(blastShare(blastSpec(BlastKind::Grenade), 1) == 1 && blastShare(blastSpec(BlastKind::Grenade), 9.1f) == 0 && blastShare(blastSpec(BlastKind::Grenade), 5) < 0.6f);
 }
+// How much light gets from one place to another through the smoke that is drawn, leaving out its lumps.
+static float clearBetween(const DrawList& d, Vec3 a, Vec3 b) {
+    constexpr int kSteps = 400;
+    const float step = length(b - a) / kSteps;
+    float sum = 0;
+    for (int i = 0; i < kSteps; ++i) {
+        const Vec3 p = mix(a, b, (float(i) + 0.5f) / kSteps);
+        const auto body = [&](Vec3 at, float radius) { const Vec3 q = (p - at) * (1 / radius); return std::max(0.0f, 1 - dot(q, q)); };
+        for (const SmokeVolume& v : d.volumes)
+            for (int k = v.first; k < v.first + v.count; ++k) sum += d.parcels[size_t(k)].thick * v.fade * body(d.parcels[size_t(k)].at, d.parcels[size_t(k)].radius) * 0.6f * step;
+        for (const Puff& f : d.puffs)
+            if (!f.shape[1]) sum -= std::log(1 - std::min(float(f.color[3]) / 255, 0.985f)) * 1.5f / f.size * body({f.center[0], f.center[1], f.center[2]}, f.size) * 0.6f * step;
+    }
+    return std::exp(-sum);
+}
 static void smokeScreen() {
     Grenadier s;
     s.stand({0, 0, -16});
@@ -810,14 +827,17 @@ static void smokeScreen() {
     s.run(5);
     const Vec3 at = s.game.propPose(s.mine(2)).position;
     s.stand({at.x, 0, at.z + 9});
-    EXPECT(s.game.drawList().puffs.size() >= 12 && s.game.drawList().smoke == 0);
+    EXPECT(s.game.drawList().volumes.size() >= 1 && s.game.drawList().parcels.size() >= 12);
     EXPECT(cloudHides(at + Vec3{-12, 1.6f, 0}, at + Vec3{12, 1.6f, 0}, at, 1) && !cloudHides(at + Vec3{-12, 1.6f, 7}, at + Vec3{12, 1.6f, 7}, at, 1));
-    const float outside = s.game.drawList().smoke;
+    // What is drawn agrees with what the bots can see through.
+    const auto across = [&](float beside, float high) { return clearBetween(s.game.drawList(), at + Vec3{-12, high, beside}, at + Vec3{12, high, beside}); };
+    const float through = across(0, 1.6f), past = across(7, 1.6f), low = across(1.5f, 0.4f);
     s.stand({at.x, 0, at.z}); s.run(0.3f);
-    std::printf("  smoke: %.2f beside it, %.2f inside\n", outside, s.game.drawList().smoke);
-    EXPECT(s.game.drawList().smoke > 0.9f);
+    const float inside = clearBetween(s.game.drawList(), s.head(), s.head() + Vec3{0, 0, -4});
+    std::printf("  smoke: %.4f of the light gets through the middle, %.4f near the ground, %.2f past it; 4 m from inside %.3f\n", through, low, past, inside);
+    EXPECT(through < 0.01f && low < 0.03f && past > 0.9f && inside < 0.05f);
     s.run(kSmokeSeconds);
-    EXPECT(s.stateOf(2) != kSmoking && s.game.drawList().smoke == 0);
+    EXPECT(s.stateOf(2) != kSmoking && across(0, 1.6f) > 0.99f);
 }
 static void rocketLauncher() {
     Grenadier s;
@@ -836,8 +856,8 @@ static void rocketLauncher() {
     float worst = 0;
     const SoftBody& metal = s.physics().metal(s.game.propBody(car));
     for (size_t i = 0; i < metal.cage().nodes.size(); ++i) worst = std::max(worst, length(metal.moved(i)));
-    std::printf("  24 m in %.2f s; the car is bent %.2f m; %zu puffs\n", took, worst, s.game.drawList().puffs.size());
-    EXPECT(took > 0.15f && took < 0.8f && worst > 0.3f && s.game.drawList().puffs.size() > 50);
+    std::printf("  24 m in %.2f s; the car is bent %.2f m; %zu puffs, %zu parcels of smoke\n", took, worst, s.game.drawList().puffs.size(), s.game.drawList().parcels.size());
+    EXPECT(took > 0.15f && took < 0.8f && worst > 0.3f && s.game.drawList().puffs.size() > 20 && s.game.drawList().parcels.size() > 30);
     s.pull(0.05f);
     EXPECT(s.game.rockets().empty());  // empty: a click
     // Another rocket from the belt, pushed in at the front.
@@ -1174,22 +1194,156 @@ static void quickMenu() {
     std::printf("  a new helicopter lands %.1f m from someone standing on the pad\n", length(flat(s.game.player().feet() - s.craft().position)));
     EXPECT(length(s.craft().position - kHelipad) < 0.3f && length(flat(s.game.player().feet() - kHelipad)) > 1.8f && s.game.player().feet().y < 0.5f);
 }
+// Smoke rises while it is warm, drifts with the wind, stays above the ground and in front of walls, and goes away.
+static void smokeMoves() {
+    PhysicsWorld physics;
+    physics.addMap(PhysicsWorld::makeMap(scene().solids, countryHills()));
+    physics.step(kDt);
+    std::vector<SmokeCloud> clouds;
+    std::vector<SmokeParcel> parcels;
+    const auto look = [&](Smoke& s) { clouds.clear(); parcels.clear(); s.show(&clouds, &parcels); };
+
+    Smoke s;
+    Smoke::Cloud& fire = s.begin(SmokeKind::Fire, {18, 1, 100}, 0);
+    for (int i = 0; i < 20; ++i) s.add(fire, {18 + 0.05f * float(i % 5), 1, 100 + 0.05f * float(i / 5)}, {0, 1, 0}, 0.4f, 6, 1);
+    float high[3] = {}, along[3] = {}, thick[3] = {}, lowest = 1e9f;
+    float t = 0;
+    for (int k = 0; k < 3; ++k) {
+        for (const float until[3] = {0.2f, 2.0f, 5.0f}; t < until[k]; t += kDt) { s.update(kDt, &physics); for (const SmokeParcel& p : parcels) lowest = std::min(lowest, p.at.y); look(s); }
+        for (const SmokeParcel& p : parcels) { const float share = 1 / float(parcels.size()); high[k] += p.at.y * share; along[k] += p.at.x * share; thick[k] += p.thick * p.radius * share; }
+    }
+    std::printf("  a hot cloud is %.1f, %.1f and %.1f m up after 0.2, 2 and 5 s, %.1f m down the wind, and %.0f times thinner\n", high[0], high[1], high[2], along[2] - 18, thick[0] / thick[2]);
+    EXPECT(high[1] > high[0] + 1 && high[2] > high[1] + 1 && high[2] < 30 && along[2] > along[1] && along[2] - 18 > 1 && thick[2] < thick[0] * 0.5f && lowest > 0);
+    for (; s.parcels() && t < 30; t += kDt) s.update(kDt, &physics);
+    EXPECT(s.parcels() == 0 && t > 6 && t < 20);
+
+    // Blown against a wall it does not come out on the other side.
+    const Vec3 street{0, 1.5f, -30};
+    const float wall = physics.raycast(street, {1, 0, 0}, 40, true);
+    Effects e;
+    DrawList d;
+    size_t beyond = 0, all = 0;
+    for (int i = 0; i < 90 * 9; ++i) {
+        e.engineSmoke(street + Vec3{wall - 1.6f, 0, 0}, {}, 0.3f, kDt);
+        e.update(kDt, &physics);
+        if (i < 90 * 4 || i % 30) continue;
+        d.clear();
+        e.draw(d, street);
+        for (const SmokeParcel& p : d.parcels) { ++all; beyond += p.at.x > street.x + wall + p.radius * 0.5f && p.at.y < 8; }
+    }
+    std::printf("  %zu of %zu parcels are inside a wall %.1f m away\n", beyond, all, wall);
+    EXPECT(wall > 4 && wall < 30 && all > 60 && beyond * 12 < all);
+
+    // A smoke grenade's cloud is the same for somebody who has just arrived.
+    Smoke late;
+    for (int i = 0; i < 500; ++i) s.update(kDt, &physics);
+    s.clearThick(); s.thick({5, 0, 5}, 1, 9.3f);
+    late.thick({5, 0, 5}, 1, 9.3f);
+    look(s);
+    const std::vector<SmokeParcel> mine = parcels;
+    look(late);
+    EXPECT(mine.size() == parcels.size() && mine.size() > 20 && std::memcmp(mine.data(), parcels.data(), mine.size() * sizeof(SmokeParcel)) == 0);
+}
+// Whatever is asked for, the grids fit into the big one, cover all of their cloud, and do not overlap.
+static void smokeGrids() {
+    uint32_t dice = 5;
+    const auto random = [&](float lo, float hi) { dice = dice * 1664525u + 1013904223u; return lo + (hi - lo) * float(dice >> 8) / 16777216.0f; };
+    size_t most = 0, mostParcels = 0, balls = 0, drawn = 0, cells = 0;
+    double worst = 0;
+    for (int round = 0; round < 300; ++round) {
+        std::vector<SmokeCloud> clouds;
+        std::vector<SmokeParcel> all;
+        std::vector<float> solid(14, 1.0f);
+        const int count = 1 + round % 13, budget = round % 3 == 0 ? 180000 : 420000;
+        for (int c = 0; c < count; ++c) {
+            SmokeCloud k;
+            k.first = uint32_t(all.size());
+            k.count = uint32_t(random(1, 56));
+            k.crisp = random(0, 1);
+            k.tall = round % 4 ? 1.0f : 2.0f;
+            k.solid = &solid[size_t(c)];
+            const Vec3 at{random(-30, 30), random(0, 10), random(-30, 30)}, spread{random(0.1f, 9), random(0.1f, 4), random(0.1f, 20)};
+            for (uint32_t i = 0; i < k.count; ++i) {
+                SmokeParcel p;
+                p.at = at + Vec3{spread.x * random(-1, 1), spread.y * random(-1, 1), spread.z * random(-1, 1)};
+                p.radius = random(0.05f, 2.2f);
+                p.thick = random(0.1f, 5);
+                all.push_back(p);
+            }
+            clouds.push_back(k);
+        }
+        std::vector<SmokeVolume> volumes;
+        std::vector<SmokeParcel> parcels;
+        std::vector<SmokeBall> rest;
+        const Vec3 eye = round % 2 ? Vec3{random(-30, 30), 1.7f, random(-30, 30)} : all[0].at;
+        const auto start = std::chrono::steady_clock::now();
+        planSmoke(clouds, all, eye, budget, kDt, &volumes, &parcels, &rest);
+        worst = std::max(worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        size_t sum = 0;
+        bool fits = volumes.size() <= kMostVolumes && parcels.size() <= kMostSmokeParcels, apart = true, whole = true;
+        for (size_t i = 0; i < volumes.size(); ++i) {
+            const SmokeVolume& v = volumes[i];
+            const int big[3] = {kGridWide, kGridHigh, kGridDeep};
+            sum += size_t(v.size[0]) * size_t(v.size[1]) * size_t(v.size[2]);
+            fits = fits && v.first >= 0 && size_t(v.first + v.count) <= parcels.size();
+            for (int k = 0; k < 3; ++k) {
+                fits = fits && v.size[k] > 0 && v.size[k] % 4 == 0 && v.place[k] >= 0 && v.place[k] % 2 == 0 && v.place[k] + v.size[k] <= big[k];
+                whole = whole && v.corner[k] <= v.lo[k] - 1.9f * v.cell && v.corner[k] + v.cell * float(v.size[k]) >= v.hi[k] + 1.9f * v.cell;
+            }
+            for (size_t j = 0; j < i; ++j) {
+                const SmokeVolume& w = volumes[j];
+                bool touch = true;
+                for (int k = 0; k < 3; ++k) touch = touch && v.place[k] < w.place[k] + w.size[k] && w.place[k] < v.place[k] + v.size[k];
+                apart = apart && !touch;
+            }
+        }
+        fits = fits && sum <= size_t(budget);
+        // Every ball of a cloud with a grid lies inside its parts.
+        for (const SmokeCloud& c : clouds) {
+            bool grid = false;
+            for (uint32_t i = c.first; i < c.first + c.count; ++i) for (const SmokeParcel& p : parcels) grid = grid || std::memcmp(&p, &all[i], sizeof(p)) == 0;
+            drawn += grid;
+            if (!grid) continue;
+            for (uint32_t i = c.first; i < c.first + c.count; ++i)
+                for (int k = 0; k < 6; ++k) {
+                    const SmokeParcel& p = all[i];
+                    const Vec3 at = p.at + normalize(Vec3{random(-1, 1), random(-1, 1), random(-1, 1) + 0.001f}) * (p.radius * random(0, 1));
+                    bool in = false;
+                    for (const SmokeVolume& v : volumes) {
+                        bool here = true;
+                        for (int a = 0; a < 3; ++a) { const float x = a == 0 ? at.x : a == 1 ? at.y : at.z; here = here && x >= v.lo[a] - 1e-3f && x <= v.hi[a] + 1e-3f; }
+                        in = in || here;
+                    }
+                    whole = whole && in;
+                }
+        }
+        EXPECT(fits && apart && whole);
+        if (!fits || !apart || !whole) break;
+        most = std::max(most, volumes.size());
+        mostParcels = std::max(mostParcels, parcels.size());
+        cells = std::max(cells, sum);
+        balls += rest.size();
+    }
+    std::printf("  up to %zu grids with %zu parcels and %zu cells; %zu clouds drawn, %zu balls left over; %.2f ms at worst\n", most, mostParcels, cells, drawn, balls, worst);
+    EXPECT(most > 6 && drawn > 900);
+}
 // Fire for an instant, smoke that drifts off, and threads of it from a hot barrel.
 static void muzzleFire() {
     Effects e;
     DrawList d;
     const auto look = [&](int& fire, int& smoke) {
         d.clear(); e.draw(d, {0, 0, 0.6f});
-        fire = smoke = 0;
+        fire = 0;
+        smoke = int(d.parcels.size());
         for (const Puff& p : d.puffs) { fire += p.shape[1] == 85 || p.shape[1] == 170; smoke += p.shape[1] == 0; }
     };
     int fire = 0, smoke = 0, most = 0;
     e.muzzle({}, {0, 0, -1}, 1, 1);
     e.update(0.011f); look(fire, smoke);
-    EXPECT(fire >= 6 && smoke >= 3);
+    EXPECT(fire >= 6);
     for (int i = 0; i < 5; ++i) e.update(0.011f);
     look(fire, smoke);
-    EXPECT(fire == 0 && smoke >= 3);  // the flash is over, the smoke is not
+    EXPECT(fire == 0 && smoke >= 2);  // the flash is over, the smoke is not
     for (int i = 0; i < 270; ++i) { if (i % 8 == 0) e.muzzle({}, {0, 0, -1}, 1, 1); e.update(1.0f / 90); most = std::max(most, int(e.count())); }
     for (int i = 0; i < 90 * 3; ++i) e.update(1.0f / 90);
     EXPECT(e.count() == 0);
@@ -1332,7 +1486,7 @@ int main() {
         {"ladder and roof", ladder}, {"vault a barrier", barrierVault}, {"room keypad", keypad}, {"getting in and out of the jeep", getInAndOut},
         {"steering wheel", steeringWheel}, {"driving", driving}, {"rough driving", roughDriving}, {"crashing and mending", crashing}, {"kerbs do not dent", kerbsDoNotDent},
         {"leaning on things", leaning}, {"car into car", carIntoCar}, {"parked cars", parkedCars},
-        {"rifle", rifle}, {"shotgun", shotgun}, {"pistol", pistol}, {"grenades", grenades}, {"what a blast moves", blastForces}, {"smoke", smokeScreen}, {"rocket launcher", rocketLauncher}, {"driving and firing the tank", drivingTheTank}, {"a smooth tank", smoothTank}, {"tank armour", tankArmour}, {"helicopter guns", noseGuns}, {"fire and smoke", muzzleFire}, {"menu and respawning", quickMenu},
+        {"rifle", rifle}, {"shotgun", shotgun}, {"pistol", pistol}, {"grenades", grenades}, {"what a blast moves", blastForces}, {"smoke", smokeScreen}, {"rocket launcher", rocketLauncher}, {"driving and firing the tank", drivingTheTank}, {"a smooth tank", smoothTank}, {"tank armour", tankArmour}, {"helicopter guns", noseGuns}, {"fire and smoke", muzzleFire}, {"how smoke moves", smokeMoves}, {"grids for smoke", smokeGrids}, {"menu and respawning", quickMenu},
         {"fly the easy way", flyEasily}, {"fly by hand", flyByHand}, {"loops and rolls", stunts}, {"caught in the downwash", downwash}, {"helicopter crash", heliCrash}, {"landing without an engine", deadEngine},
         {"into a building and up to its roof", insideBuilding}, {"draw list", tooMuch}};
     for (const auto& t : tests) {

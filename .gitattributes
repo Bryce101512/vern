@@ -6,3 +6,4 @@ gradlew text eol=lf
 *.keystore binary
 *.bin binary
 *.S text eol=lf
+*.vox binary

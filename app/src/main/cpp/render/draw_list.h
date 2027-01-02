@@ -13,6 +13,7 @@
 #include "gear.h"
 #include "models.h"
 #include "person_rig.h"
+#include "smoke.h"
 
 namespace vern {
 
@@ -32,19 +33,21 @@ struct ContactShadow {
     float center[3];
     float radiusX;
     float axis[2];   // direction of the X radius on the ground (x, z)
-    float radiusZ;
+    float radiusZ;   // less than nothing: under something with corners, like a car, and dark right up to its sides
     float strength;
 };
 static_assert(sizeof(ContactShadow) == 32);
 
-// A card of smoke, dust or light that always faces the viewer. 24 bytes.
+// A small ball of smoke or dust, or a card of light or fire that always faces the viewer. 32 bytes.
 struct Puff {
     float center[3];
     float size;
     uint8_t color[4];   // linear colour, density
     uint8_t shape[4];   // rotation, kind (0 smoke, 85 flame, 170 star of fire, 255 light), seed, stretch
+    int8_t plane[4] = {};  // the way out of the surface it comes from, into which it fades
+    float above = -1;      // metres from there to its middle; less than nothing if there is no such surface
 };
-static_assert(sizeof(Puff) == 24);
+static_assert(sizeof(Puff) == 32);
 static_assert(kCarParts == size_t(kVehicleParts));
 
 struct Paint {
@@ -63,6 +66,7 @@ struct Coat {
 struct Daylight {
     int hour = 1;  // morning, day, evening, night
     float night = 0, lamps = 0;
+    float fog = 0;  // mist near the ground, 0 to 1
 };
 
 // A flashlight or a headlight. It really lights what it shines on.
@@ -113,6 +117,8 @@ struct DrawList {
     std::vector<PersonDraw> people;
     std::vector<ContactShadow> shadows;
     std::vector<Puff> puffs;  // furthest first
+    std::vector<SmokeVolume> volumes;  // larger clouds, each with a grid of its own, and what they are made of
+    std::vector<SmokeParcel> parcels;
     std::vector<CarDraw> cars;
     static constexpr size_t kMaxLights = 6;
     std::vector<SpotLight> lights;
@@ -123,7 +129,6 @@ struct DrawList {
     // the light of lamps, and how much of the sky is seen from there.
     float lamp = 0, ambient = 0.9f;
     float hurt = 0, dark = 0;  // 0 to 1: red edges, and everything fading out
-    float smoke = 0;       // 0 to 1: your head is inside a cloud of it
     Vec3 eye;              // where it will be seen from, for leaving out what is too small to see
     Pose space;            // everything added is placed relative to this
 
@@ -135,11 +140,12 @@ struct DrawList {
         people.clear();
         shadows.clear();
         puffs.clear();
+        volumes.clear();
+        parcels.clear();
         cars.clear();
         lights.clear();
         scope.on = false;
         space = {};
-        smoke = 0;
     }
 
     // x, y and z are the half-size axes of the stretched shape, in world space.
@@ -204,8 +210,8 @@ struct DrawList {
         const Vec3 x = normalize(cross(std::fabs(up.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0}, up));
         add(Shape::Cylinder, (a + b) * 0.5f, x * ra, half, cross(x, up) * ra, p, rb / ra);
     }
-    void shadow(Vec3 ground, float rx, float rz, Vec3 axis, float strength) {
-        if (strength > 0.01f) shadows.push_back({{ground.x, ground.y, ground.z}, rx, {axis.x, axis.z}, rz, strength});
+    void shadow(Vec3 ground, float rx, float rz, Vec3 axis, float strength, bool boxy = false) {
+        if (strength > 0.01f) shadows.push_back({{ground.x, ground.y, ground.z}, rx, {axis.x, axis.z}, boxy ? -rz : rz, strength});
     }
 };
 

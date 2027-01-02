@@ -177,7 +177,10 @@ void Game::drawHeli(float dt) {
 
     const Vec3 above = f.pose.position + Vec3{0, 0.8f, 0};
     const Vec3 ground = above - Vec3{0, physics_.raycast(above, {0, -1, 0}, 400, true), 0};
-    if (!state.rotorGone) effects_.downwash(ground, f.height, r.load, surfaceAt(ground), dt);
+    if (!state.rotorGone) {
+        effects_.downwash(ground, f.height, r.load, surfaceAt(ground), dt);
+        effects_.rotor((f.pose * Pose{{0, 2.9f, 0}, {}}).position, heli::kRotorRadius, 12.0f * r.load);
+    }
     const float health = engineHealth(true);
     if (health < 0.78f) effects_.engineSmoke((f.pose * Pose{{0, 2.25f, 0.8f}, {}}).position, f.velocity, health, dt);
 

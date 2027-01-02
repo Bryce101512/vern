@@ -41,9 +41,9 @@ bool Gpu::shared(VkDeviceSize size, VkBufferUsageFlags usage, Buffer* out, void*
 bool Gpu::image(const ImageShape& s, Image* out) const {
     VkImageCreateInfo info{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     info.flags = s.cubes ? VkImageCreateFlags(VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT) : 0;
-    info.imageType = VK_IMAGE_TYPE_2D;
+    info.imageType = s.view == VK_IMAGE_VIEW_TYPE_3D ? VK_IMAGE_TYPE_3D : VK_IMAGE_TYPE_2D;
     info.format = s.format;
-    info.extent = {s.size.width, s.size.height, 1};
+    info.extent = {s.size.width, s.size.height, s.depth};
     info.mipLevels = s.levels;
     info.arrayLayers = s.layers;
     info.samples = s.samples;

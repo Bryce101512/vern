@@ -257,7 +257,7 @@ void Game::drawTank(float dt) {
     if (health < 0.78f) effects_.engineSmoke((pose * Pose{{0, 1.45f, 1.9f}, {}}).position, velocity, health, dt * 1.3f);
 
     const float below = physics_.raycast(pose.position + Vec3{0, 0.5f, 0}, {0, -1, 0}, 4.0f, true) - 0.5f;
-    draw_.shadow(pose.position + Vec3{0, 0.014f - below, 0}, 1.9f, 3.2f, rotate(yawRotation(yawOf(pose.rotation)), {1, 0, 0}), 0.85f * clampf(1.0f - below / 2.0f, 0, 1));
+    draw_.shadow(pose.position + Vec3{0, 0.014f - below, 0}, 1.9f, 3.2f, rotate(yawRotation(yawOf(pose.rotation)), {1, 0, 0}), 0.94f * clampf(1.0f - below / 2.0f, 0, 1), true);
 
     if (seat == Seat::Gunner && health > 0) {
         const Pose gun = pose * tank::gunPose(state.yaw, state.pitch);

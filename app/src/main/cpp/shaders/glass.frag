@@ -28,7 +28,9 @@ void main() {
     if (kind == 16) {  // a laser beam: dust in the air lights up, more when you look along it
         float fade = exp(-length(inWorld - inMiddle) * 0.05), along = abs(dot(v, inZ)), rim = abs(dot(n, v));
         float dusty = 0.55 + 0.45 * valueNoise(vec2(dot(inWorld, inZ) * 9.0 - frame.sunAndTime.w * 0.7, frame.sunAndTime.w * 0.9));
-        float seen = mix(0.035, 0.42, frame.sunlight.w) + frame.smoke.w * 0.5;
+        vec3 mist;
+        float hidden = smokeTo(distance(inWorld, eye), gl_FragCoord.xy, mist);
+        float seen = (mix(0.035, 0.42, frame.sunlight.w) + 1.2 * hidden) * (1.0 - hidden);  // smoke lights up in it, and hides it
         outColor = vec4(cameraResponse(inPaint.rgb * 4.0) * seen * fade * dusty * rim * (0.5 + along) * shown, 0.0);
         return;
     }
@@ -82,5 +84,6 @@ void main() {
     vec3 shine = frame.sunlight.rgb * lit * pow(max(dot(n, h), 0.0), 400.0) * 8.0;
     vec3 tint = inColor.rgb * (softLight(vec3(0.0, 1.0, 0.0)) * inKind.z + spotlights(inWorld, n) * 0.3);
     vec3 c = mix(cameraResponse(tint), sky, clamp(fresnel * 1.2 + 0.05, 0.0, 1.0)) * solid + cameraResponse(shine);
-    outColor = vec4(withMood(inSmoke(c, distance(inWorld, eye)), gl_FragCoord.xy), solid);
+    // The light of smoke and mist is already on what lies behind.
+    outColor = vec4(withMood(c, gl_FragCoord.xy), solid) * clearTo(v, distance(inWorld, eye), gl_FragCoord.xy);
 }

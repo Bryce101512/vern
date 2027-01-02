@@ -220,8 +220,8 @@ void Game::update(const PlayerInput& wanted, float dt) {
     drawGuns();
     drawBench();
     drawBlasts(dt);
-    effects_.update(dt);
-    effects_.draw(draw_, player_.head().position);
+    effects_.update(dt, &physics_);
+    effects_.draw(draw_, player_.head().position, dt, int(float(Effects::kSmokeCells) * clampf(detail_, 0.5f, 1)));  // coarser when the headset is busy
     drawLights();
 
     if (seated) return;  // the car's own shadow covers it

@@ -14,18 +14,15 @@
 #include "draw_list.h"
 #include "gpu.h"
 #include "shadow_maps.h"
+#include "smoke_renderer.h"
 #include "visible.h"
 
 namespace vern {
 
-struct ShaderCode {
-    const uint32_t* words = nullptr;
-    size_t sizeBytes = 0;
-};
-
 struct ShaderSet {
     ShaderCode worldVert, worldFrag, skyVert, skyFrag, objectVert, objectFrag, shadowVert, shadowFrag, puffVert, puffFrag, personVert, glassVert, glassFrag,
         depthVert, depthCopyVert, depthPersonVert, gearVert, gearFrag, depthLeafVert, depthLeafFrag, carVert, depthCarVert, paneFrag, letterVert, letterFrag;
+    SmokeRenderer::Programs smoke;
 };
 
 // The shaders compiled into the app by CMake.
@@ -68,6 +65,9 @@ private:
         Buffer bones;    // of everybody in view
         void* bonesMapped = nullptr;
         uint32_t carVersion[DrawList::kMaxCars] = {};
+        Buffer smoke, scopeSmoke;
+        void* smokeMapped = nullptr;
+        void* scopeSmokeMapped = nullptr;
     };
     struct ShapeRange {
         uint32_t firstIndex = 0, indexCount = 0;
@@ -122,6 +122,7 @@ private:
     VkSampler repeat_ = VK_NULL_HANDLE, skySampler_ = VK_NULL_HANDLE, smooth_ = VK_NULL_HANDLE, compare_ = VK_NULL_HANDLE;
     ShadowMap near_, far_, moving_;
     int shadowHour_ = -1;
+    SmokeRenderer smoke_;
     // The picture in a telescopic sight: drawn first, in a small pass of its own.
     static constexpr uint32_t kScopeSize = 640;
     Image scopeImage_;

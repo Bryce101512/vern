@@ -13,7 +13,7 @@ namespace vern {
 namespace {
 
 // Morning, day, evening, night. What each looks like is in render/sky_light.h.
-constexpr float kNight[4] = {0, 0, 0, 1}, kLampsUp[4] = {0, 0, 0.75f, 1};
+constexpr float kNight[4] = {0, 0, 0, 1}, kLampsUp[4] = {0, 0, 0.75f, 1}, kFog[4] = {0.50f, 0, 0.10f, 0.22f};  // mornings are misty
 
 // Where each part lies on the bench, pointing away from you.
 Pose benchPlace(GunPart p) {
@@ -35,6 +35,7 @@ void Game::followHour(float dt) {
     if (away && hourFade_ >= 1) day_.hour = goal;
     day_.night = kNight[day_.hour];
     day_.lamps = kLampsUp[day_.hour];
+    day_.fog = kFog[day_.hour];
     draw_.day = day_;
 }
 

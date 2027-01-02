@@ -23,7 +23,9 @@ dedicated server hosts it all and decides who is hit.
 | South (behind you) | The river, a bridge, and a farm |
 
 **TIME** in the menu goes from morning to day, evening and night, for everybody in the room. At night it is properly dark away from the street
-lamps: bring a flashlight. Headlights, flashlights and lasers light up what they shine on.
+lamps: bring a flashlight. Headlights, flashlights and lasers light up what they shine on. Mornings are misty, with shafts of sunlight between the houses.
+
+![A misty morning on Main Street](docs/morning.png)
 
 About 30 buildings have rooms, stairs and furniture, including the red one on the left and the
 one on the right of the starting street; towers with flat painted windows are closed. You can
@@ -165,12 +167,12 @@ helicopter; a wrench puts that right.
 
 ## Grenades, smoke and rockets
 
-![A grenade in the hand, a smoke cloud, and a rocket hitting a car](docs/explosives.png)
+![A rocket hitting a car, the smoke after it, a smoke grenade, and a burning engine](docs/explosives.png)
 
 - **On your chest** hang two grenades (left) and one smoke grenade (right). Grab one with the grip button. Used ones come back after 15 seconds, or at once when you respawn.
 - **Pull the trigger** of that hand to flick the pin out, or pull the ring with your other hand. It stays safe for as long as you hold it. Let go and the fuse runs: 3.6 seconds.
 - They are ordinary loose objects: they bounce and roll, and anybody can pick a live one up and throw it back. A red **!** marks one that is about to go off near you.
-- **Smoke** burns for 22 seconds. Nobody sees through it, test bots included.
+- **Smoke** burns for 22 seconds. Nobody sees through it, test bots included. All smoke and dust in the game has real depth: walk round it or into it, and the wind, the sun, flashlights and the helicopter's rotor all act on it.
 - **Rocket launchers** lie at the end of the gun table, on the sandbags at BRAVO (two) and on the table at the army base. Take a rocket from your belt with the other hand and push it in at the front. One rocket cripples the helicopter or the jeep, two finish it.
 - Explosions hurt by distance, up to 9 metres, and walls shield you. They bend cars in, throw loose things about, and leave your ears ringing. Your own grenade can knock you out; your own side is safe from it during a match.
 
@@ -245,6 +247,8 @@ It redeploys on every push, which drops players for a moment; they reconnect by 
 | Private rooms on a real server: two rooms at once, full rooms, guessing codes | Pass |
 | Sound: direction, distance, walls, echoes, loudness, voice quality under an uneven network (`tests/test_sound.cpp`) | Pass, measured by computer, not by ear |
 | Matches: taking flags, score and clock, getting up armed, changing sides, and bots fighting for two minutes and making way for a friend (`tests/test_online.cpp`) | Pass |
+| Smoke: rising, drifting, staying in front of walls, thinning out, the same grenade cloud for everybody, and grids that always fit and cover it (`tests/test_game.cpp`) | Pass |
+| Every Vulkan call, memory barriers included, under Khronos' validation layers on a software GPU | No errors |
 | Grenades, smoke and rockets: throwing, fuses, damage by distance, cover, bent cars, both players seeing the same blast, and refusing made-up ones (`tests/test_game.cpp`, `tests/test_online.cpp`) | Pass |
 | The tank: levers, turning on the spot, flattening a car, aiming, loading, firing, armour, and a driver and a gunner seeing the same thing (`tests/test_game.cpp`, `tests/test_online.cpp`) | Pass |
 | Encrypted connection with the headset's own network code, including refusing fake servers | Pass |

@@ -7,6 +7,22 @@ namespace vern {
 namespace {
 constexpr Vec3 kWind{0.9f, 0, 0.45f};
 constexpr size_t kMostPuffs = 320, kMostBits = 110;
+
+Vec3 dustColor(Surface s) {
+    switch (s) {
+        case Surface::Dirt: return {0.46f, 0.36f, 0.25f};
+        case Surface::Grass: return {0.38f, 0.33f, 0.23f};
+        case Surface::Water: return {0.80f, 0.83f, 0.86f};  // spray
+        default: return {0.52f, 0.50f, 0.47f};
+    }
+}
+}
+
+float Effects::groundUnder(Vec3 at) const { return physics_ ? at.y + 0.3f - physics_->raycast(at + Vec3{0, 0.3f, 0}, {0, -1, 0}, 30.0f, true) : at.y - 1.5f; }
+
+Smoke::Cloud& Effects::dust(Vec3 at, Surface surface, float within) {
+    const Vec3 color = dustColor(surface);
+    return smoke_.keepOn(SmokeKind::Dust, at, at.y, within, &color);
 }
 
 void Effects::add(const Particle& p) {
@@ -14,7 +30,9 @@ void Effects::add(const Particle& p) {
     puffs_.push_back(p);
 }
 
-void Effects::update(float dt) {
+void Effects::update(float dt, const PhysicsWorld* physics) {
+    physics_ = physics;
+    smoke_.update(dt, physics);
     for (Particle& p : puffs_) {
         p.age += dt;
         const float slow = easing(p.drag, dt);
@@ -103,20 +121,30 @@ void Effects::loosePart(Vec3 at, Quat turn, Vec3 half, Paint paint, const Physic
 void Effects::wheel(Vec3 ground, Vec3 velocity, Surface surface, float slip, float dt) {
     const float speed = length(velocity);
     const bool loose = surface == Surface::Grass || surface == Surface::Dirt, wet = surface == Surface::Water;
-    const float rate = loose ? clampf((speed - 2.5f) * 1.3f, 0, surface == Surface::Dirt ? 15 : 7) + slip * 10 : wet ? clampf(speed * 5, 0, 22) : slip > 0.35f ? slip * 22 : 0;
-    if (rate <= 0 || !often(rate, dt)) return;
+    if (!wet) {
+        const float rate = loose ? clampf((speed - 2.5f) * 0.55f, 0, surface == Surface::Dirt ? 5.0f : 2.6f) + slip * 4 : slip > 0.35f ? slip * 8 : 0;
+        if (rate <= 0) return;
+        const Vec3 rubber{0.70f, 0.70f, 0.72f};
+        Smoke::Cloud& c = loose ? dust(ground, surface, 4.0f) : smoke_.keepOn(SmokeKind::Dust, ground, ground.y, 4.0f, &rubber);
+        const float much = loose ? (surface == Surface::Dirt ? 1.0f : 0.55f) * (0.4f + 0.6f * clampf(speed / 14, 0, 1)) : 0.35f + 0.5f * slip;
+        for (c.owed += rate * dt; c.owed >= 1; c.owed -= 1) {  // all four wheels share one cloud, and take turns
+            Smoke::Parcel& p = smoke_.add(c, ground + Vec3{range(-0.25f, 0.25f), 0.20f, range(-0.25f, 0.25f)} - velocity * range(0, 0.06f), velocity * range(0.15f, 0.40f) + scatter(0.7f) + Vec3{0, range(0.6f, 1.6f), 0}, range(0.38f, 0.58f), 2.3f * much, 0);
+            p.life = range(1.8f, 3.4f);
+            p.soft = 0.12f;
+        }
+        return;
+    }
+    if (!often(clampf(speed * 5, 0, 22), dt)) return;
     Particle p{};
     p.position = ground + Vec3{range(-0.1f, 0.1f), 0.12f, range(-0.1f, 0.1f)};
-    p.velocity = velocity * (wet ? 0.5f : 0.25f) + scatter(0.5f) + Vec3{0, wet ? range(1.5f, 3.0f) : 0.5f, 0};
-    p.size = wet ? 0.12f : 0.18f;
-    p.grow = wet ? 0.5f : 0.9f;
-    p.life = wet ? 0.7f : loose ? range(1.0f, 2.0f) : range(0.7f, 1.5f);
-    p.rise = wet ? -7.0f : 0.25f;
-    p.drag = wet ? 0.5f : 1.8f;
-    if (surface == Surface::Dirt) { p.r = 0.30f; p.g = 0.225f; p.b = 0.14f; }
-    else if (surface == Surface::Grass) { p.r = 0.23f; p.g = 0.20f; p.b = 0.12f; }
-    else { p.r = p.g = p.b = 0.50f; }
-    p.density = wet ? 0.5f : loose ? (surface == Surface::Dirt ? 0.50f : 0.32f) : 0.16f + 0.22f * slip;
+    p.velocity = velocity * 0.5f + scatter(0.5f) + Vec3{0, range(1.5f, 3.0f), 0};
+    p.size = 0.12f;
+    p.grow = 0.5f;
+    p.life = 0.7f;
+    p.rise = -7.0f;
+    p.drag = 0.5f;
+    p.r = 0.80f; p.g = 0.83f; p.b = 0.86f;
+    p.density = 0.5f;
     p.seed = random(); p.turn = random(); p.spin = range(-0.08f, 0.08f);
     add(p);
 }
@@ -125,24 +153,15 @@ void Effects::wheel(Vec3 ground, Vec3 velocity, Surface surface, float slip, flo
 void Effects::downwash(Vec3 ground, float height, float load, Surface surface, float dt) {
     const float near = clampf(1 - height / 11.0f, 0, 1) * clampf(load, 0, 1.3f);
     const float dusty = surface == Surface::Dirt ? 1.0f : surface == Surface::Water ? 1.1f : surface == Surface::Grass ? 0.55f : 0.30f;
-    if (near < 0.05f || !often(46 * near * (0.45f + dusty), dt)) return;
-    const float a = range(0, 6.2831853f), out = range(2.0f, 4.6f);
-    const Vec3 way{std::cos(a), 0, std::sin(a)};
-    Particle p{};
-    p.position = ground + way * out + Vec3{0, 0.15f, 0};
-    p.velocity = way * range(6, 10) * (0.5f + near * 0.5f) + Vec3{0, range(0.1f, 0.7f), 0};
-    p.size = range(0.25f, 0.5f);
-    p.grow = range(1.1f, 2.0f);
-    p.life = range(0.8f, 1.5f);
-    p.rise = 0.5f;
-    p.drag = 1.5f;
-    if (surface == Surface::Water) { p.r = p.g = 0.55f; p.b = 0.58f; }
-    else if (surface == Surface::Dirt) { p.r = 0.30f; p.g = 0.225f; p.b = 0.14f; }
-    else if (surface == Surface::Grass) { p.r = 0.22f; p.g = 0.205f; p.b = 0.13f; }
-    else { p.r = 0.36f; p.g = 0.34f; p.b = 0.31f; }
-    p.density = 0.30f * near * (0.4f + dusty);
-    p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
-    add(p);
+    if (near < 0.05f) return;
+    Smoke::Cloud& c = dust(ground, surface, 9.0f);
+    for (c.owed += 24 * near * (0.45f + 0.55f * dusty) * dt; c.owed >= 1; c.owed -= 1) {
+        const float a = range(0, 6.2831853f), out = range(2.0f, 5.2f);
+        const Vec3 way{std::cos(a), 0, std::sin(a)};
+        Smoke::Parcel& p = smoke_.add(c, ground + way * out + Vec3{0, 0.35f, 0}, way * range(3, 6) * (0.5f + near * 0.5f) + Vec3{0, range(0.1f, 0.7f), 0}, range(0.80f, 1.30f), 0.85f * near * (0.20f + dusty), 0);
+        p.life = range(1.8f, 3.2f);
+        p.soft = 0.30f;
+    }
 }
 
 void Effects::blades(Vec3 hub, Quat turn, Paint paint, const PhysicsWorld& physics) {
@@ -220,21 +239,12 @@ void Effects::muzzle(Vec3 at, Vec3 along, float fire, float smoke) {
             add(p);
         }
     }
-    for (int i = 0, n = std::max(1, int(3 * smoke + 0.5f)); i < n; ++i) {
+    if (smoke < 0.5f && random() > smoke) return;  // a minigun makes one puff for several shots
+    const float wide = 0.7f + 0.3f * std::max(fire, smoke);
+    Smoke::Cloud& cloud = smoke_.keepOn(SmokeKind::Gun, at, groundUnder(at), 0.5f + 0.25f * fire);
+    for (int i = 0, n = std::clamp(int(1.7f * smoke + 0.5f), 1, 9); i < n; ++i) {
         const float k = (float(i) + random()) / float(n);
-        Particle p{};
-        p.position = at + along * (0.03f + 0.10f * k);
-        p.velocity = along * (1.0f + 7.0f * k) * range(0.8f, 1.2f) + scatter(0.55f);
-        p.size = range(0.030f, 0.055f) * (0.8f + 0.4f * fire);
-        p.grow = range(0.15f, 0.28f) * std::max(0.7f + 0.3f * smoke, fire * 1.1f);
-        p.life = range(0.7f, 1.5f) * (0.8f + 0.2f * smoke);
-        p.rise = range(0.10f, 0.35f);
-        p.drag = range(5.0f, 7.5f);
-        p.r = 0.46f; p.g = 0.47f; p.b = 0.49f;
-        p.density = range(0.50f, 0.72f);
-        p.seed = random(); p.turn = random(); p.spin = range(-0.12f, 0.12f);
-        p.soft = 0.025f;
-        add(p);
+        smoke_.add(cloud, at + along * ((0.04f + 0.12f * k) * wide), along * ((1.0f + 8.0f * k) * range(0.8f, 1.2f) * wide) + scatter(0.5f * wide), range(0.040f, 0.062f) * wide, range(22.0f, 34.0f) / wide, 0.35f).soft = 0.025f;
     }
 }
 
@@ -249,7 +259,7 @@ void Effects::barrel(Vec3 at, Vec3 velocity, float heat, float dt) {
     p.life = range(0.7f, 1.3f) * (0.6f + 0.4f * std::min(heat, 1.0f));
     p.rise = 0.35f;
     p.drag = 0.6f;
-    p.r = 0.50f; p.g = 0.52f; p.b = 0.55f;
+    p.r = 0.72f; p.g = 0.75f; p.b = 0.80f;
     p.density = 0.16f + 0.24f * std::min(heat, 1.0f);
     p.seed = random(); p.turn = random(); p.spin = range(-0.2f, 0.2f);
     p.soft = 0.05f;
@@ -267,10 +277,12 @@ void Effects::impact(Vec3 at, Vec3 normal, int what, float size) {
         p.life = what == 3 ? 0.6f : range(0.5f, 1.3f);
         p.rise = what == 3 ? -7.0f : what == 2 ? -0.8f : 0.1f;
         p.drag = 3.0f;
-        if (what == 2) { p.r = 0.24f; p.g = 0.19f; p.b = 0.12f; }
-        else if (what == 3) { p.r = p.g = 0.55f; p.b = 0.58f; }
-        else if (what == 4) { p.r = 0.20f; p.g = 0.19f; p.b = 0.16f; }
-        else { p.r = 0.40f; p.g = 0.38f; p.b = 0.35f; }
+        if (what == 2) { p.r = 0.44f; p.g = 0.35f; p.b = 0.24f; }
+        else if (what == 3) { p.r = p.g = 0.80f; p.b = 0.84f; }
+        else if (what == 4) { p.r = 0.34f; p.g = 0.32f; p.b = 0.27f; }
+        else { p.r = 0.60f; p.g = 0.57f; p.b = 0.53f; }
+        p.out = normal;
+        p.from = dot(normal, at);
         p.density = what == 1 ? 0.15f : 0.45f;
         p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
         add(p);
@@ -297,10 +309,12 @@ void Effects::minigunHit(Vec3 at, Vec3 normal, int what) {
     p.life = range(0.6f, 1.1f);
     p.rise = what == 3 ? -7.0f : -0.5f;
     p.drag = 3.5f;
-    if (what == 2) { p.r = 0.24f; p.g = 0.19f; p.b = 0.12f; }
-    else if (what == 3) { p.r = p.g = 0.55f; p.b = 0.58f; }
-    else if (what == 1) { p.r = p.g = p.b = 0.25f; }
-    else { p.r = 0.42f; p.g = 0.39f; p.b = 0.35f; }
+    if (what == 2) { p.r = 0.44f; p.g = 0.35f; p.b = 0.24f; }
+    else if (what == 3) { p.r = p.g = 0.80f; p.b = 0.84f; }
+    else if (what == 1) { p.r = p.g = p.b = 0.40f; }
+    else { p.r = 0.60f; p.g = 0.57f; p.b = 0.53f; }
+    p.out = normal;
+    p.from = dot(normal, at);
     p.density = what == 1 ? 0.25f : 0.60f;
     p.seed = random(); p.turn = random(); p.spin = range(-0.1f, 0.1f);
     p.soft = 0.03f;
@@ -318,55 +332,76 @@ void Effects::casing(Vec3 at, Vec3 velocity, bool shell, const PhysicsWorld& phy
 // Steam at first, then grey smoke, then black smoke with flames under it.
 void Effects::engineSmoke(Vec3 at, Vec3 velocity, float health, float dt) {
     if (health > 0.78f) return;
-    const float bad = 1 - health / 0.78f;
-    if (often(4 + 13 * bad, dt)) {
-        Particle p{};
-        p.position = at + scatter(0.18f);
-        p.velocity = velocity * 0.45f + Vec3{0, range(0.7f, 1.3f), 0} + scatter(0.25f);
-        p.size = 0.14f + 0.10f * bad;
-        p.grow = 0.55f + 0.5f * bad;
-        p.life = range(1.6f, 2.6f) + 1.6f * bad;
-        p.rise = 0.55f;
-        p.drag = 0.9f;
-        const float shade = mixf(0.55f, 0.035f, clampf(bad * 1.25f, 0, 1));
-        p.r = p.g = p.b = shade;
-        p.density = 0.20f + 0.35f * bad;
-        p.seed = random(); p.turn = random(); p.spin = range(-0.06f, 0.06f);
-        add(p);
-    }
-    if (health < 0.12f && often(26, dt)) {
-        Particle p{};
-        p.position = at + Vec3{range(-0.3f, 0.3f), -0.05f, range(-0.25f, 0.25f)};
-        p.velocity = velocity * 0.9f + Vec3{0, range(0.6f, 1.4f), 0};
-        p.size = range(0.07f, 0.15f);
-        p.grow = -0.10f;
-        p.life = range(0.2f, 0.45f);
-        p.rise = 1.5f;
-        p.drag = 1.0f;
-        p.r = 0.9f; p.g = range(0.22f, 0.42f); p.b = 0.04f;
-        p.density = 0.55f;
-        p.stretch = 0.08f;
-        p.glow = true;
-        add(p);
-    }
+    const float bad = 1 - health / 0.78f, speed = length(velocity), ground = groundUnder(at);
+    const bool burning = health < 0.12f;
+    // Evenly, also along the way that was covered since the last time; a trail has no gaps.
+    const auto give = [&](SmokeKind kind, Vec3 from, float every, const auto& one) {
+        Smoke::Cloud& c = smoke_.keepOn(kind, from, ground, 2.0f + speed * 0.3f);
+        for (c.owed = std::min(c.owed + dt / every, 6.0f); c.owed >= 1; c.owed -= 1) one(c, from - velocity * ((c.owed - 1) * every));
+    };
+    if (burning)
+        give(SmokeKind::Flame, at, std::clamp(0.25f / std::max(speed, 0.1f), 0.019f, 0.038f), [&](Smoke::Cloud& c, Vec3 from) {
+            Smoke::Parcel& p = smoke_.add(c, from + Vec3{range(-0.34f, 0.34f), range(-0.18f, 0.02f), range(-0.28f, 0.28f)}, velocity * 0.80f + Vec3{0, range(1.1f, 2.3f), 0} + scatter(0.35f), range(0.20f, 0.34f), 9.0f, range(1.5f, 2.3f));
+            p.life = range(0.65f, 1.15f);
+            p.soft = 0.06f;
+        });
+    // Close enough together to stay one trail, and no more of them than one cloud holds.
+    const float every = std::min(0.26f - 0.13f * bad, 0.9f / std::max(speed, 0.1f) + 0.015f), most = 46 * every, wake = 0.40f * speed * every;
+    give(burning ? SmokeKind::Fire : SmokeKind::Vehicle, at + Vec3{0, burning ? 0.75f : 0.0f, 0}, every, [&](Smoke::Cloud& c, Vec3 from) {
+        Smoke::Parcel& p = burning ? smoke_.add(c, from + scatter(0.22f), velocity * 0.75f + Vec3{0, range(1.5f, 2.3f), 0} + scatter(0.3f), range(0.28f, 0.40f) + wake, 7.0f / (1 + 2 * wake), range(0.45f, 0.65f))
+                                   : smoke_.add(c, from + scatter(0.14f), velocity * 0.45f + Vec3{0, range(0.7f, 1.3f), 0} + scatter(0.25f), 0.20f + 0.10f * bad + wake, (1.6f + 5.5f * bad * bad) / (1 + 2 * wake), 0.5f * bad, clampf(bad * 1.25f, 0, 1));
+        p.warm = burning ? 1.0f : 0.5f + 0.3f * bad;
+        p.life = std::min(p.life * (burning ? 0.62f : 0.55f + 0.35f * bad), most);
+        p.soft = burning ? 0.25f : 0.10f;
+    });
 }
 
-void Effects::draw(DrawList& out, Vec3 eye) const {
+void Effects::draw(DrawList& out, Vec3 eye, float dt, int cells) {
     const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
-    std::vector<std::pair<float, const Particle*>> order;
-    std::vector<Particle> balls;
-    addClouds(&balls, eye);
-    order.reserve(puffs_.size() + balls.size());
-    for (const Particle& p : balls) order.push_back({dot(p.position - eye, p.position - eye), &p});
-    for (const Particle& p : puffs_) order.push_back({dot(p.position - eye, p.position - eye), &p});
-    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-    for (const auto& [far, q] : order) {
-        const Particle& p = *q;
+    clouds_.clear();
+    parcels_.clear();
+    smoke_.show(&clouds_, &parcels_);
+    planSmoke(clouds_, parcels_, eye, cells, dt, &out.volumes, &out.parcels, &balls_);
+
+    // Fire lights what is round it, most of all the ground below.
+    for (int k = 0; k < 2 && out.lights.size() < DrawList::kMaxLights; ++k) {
+        const SmokeVolume* best = nullptr;
+        float most = 0.00002f;
+        for (const SmokeVolume& v : out.volumes) {
+            const Vec3 at{v.fire[0], v.fire[1], v.fire[2]}, d = at - eye;
+            const float bright = v.fire[3] * v.fade / (25 + dot(d, d));
+            bool had = false;  // the parts of one cloud share their fire
+            for (const SpotLight& l : out.lights) had = had || length(l.from - at) < 0.6f;
+            if (!had && bright > most) { most = bright; best = &v; }
+        }
+        if (!best) break;
+        const float power = std::min(24.0f, 5.5f * best->fire[3] * best->fade) * range(0.88f, 1.0f) * (0.25f + 0.75f * out.day.lamps);  // hardly seen in sunlight
+        out.lights.push_back({{best->fire[0], best->fire[1], best->fire[2]}, {0, -1, 0}, Vec3{1.0f, 0.44f, 0.15f} * power, 26.0f, 3.1415926f});
+    }
+
+    std::vector<std::pair<float, Puff>> order;
+    order.reserve(puffs_.size() + balls_.size());
+    for (const SmokeBall& b : balls_) {
+        const SmokeParcel& p = b.parcel;
+        const Vec3 d = p.at - eye;
+        const float solid = 1 - std::exp(-p.thick * p.radius / 1.5f);  // as puff.frag reads it
+        if (solid < 0.004f) continue;
+        const uint8_t seed = byte(p.noise.x - std::floor(p.noise.x));
+        order.push_back({dot(d, d), {{p.at.x, p.at.y, p.at.z}, p.radius, {byte(b.color.x), byte(b.color.y), byte(b.color.z), byte(solid)}, {byte(yawOf(p.turn) / 6.2831853f + 0.5f), 0, seed, 0}}});
+        if (p.heat > 0.35f) order.push_back({dot(d, d) - 0.01f, {{p.at.x, p.at.y, p.at.z}, p.radius * 0.8f, {255, byte(0.55f), byte(0.22f), byte((p.heat - 0.35f) * 1.4f)}, {0, 85, seed, 0}}});
+    }
+    for (const Particle& p : puffs_) {
         const float t = p.age / p.life, in = clampf(p.age / p.soft, 0, 1);
         const float density = p.density * (p.glow ? 1 - t * t : in * (1 - t) * (1 - t * 0.4f));
-        out.puffs.push_back({{p.position.x, p.position.y, p.position.z}, std::max(p.size, 0.005f), {byte(p.r), byte(p.g), byte(p.b), byte(density)},
-                             {byte(p.turn - std::floor(p.turn)), p.flame ? p.flame : uint8_t(p.glow ? 255 : 0), byte(p.seed), byte(p.stretch)}});
+        const auto part = [](float v) { return int8_t(clampf(v, -1, 1) * 127); };
+        const Vec3 d = p.position - eye;
+        const bool flat = dot(p.out, p.out) > 0.5f;
+        order.push_back({dot(d, d), {{p.position.x, p.position.y, p.position.z}, std::max(p.size, 0.005f), {byte(p.r), byte(p.g), byte(p.b), byte(density)},
+                                     {byte(p.turn - std::floor(p.turn)), p.flame ? p.flame : uint8_t(p.glow ? 255 : 0), byte(p.seed), byte(p.stretch)},
+                                     {part(p.out.x), part(p.out.y), part(p.out.z), 0}, flat ? std::max(0.0f, dot(p.out, p.position) - p.from) : -1.0f}});
     }
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& p : order) out.puffs.push_back(p.second);
     for (const Bit& b : bits_) {
         const float s = std::sin(b.angle * 0.5f), shrink = clampf((b.life - b.age) * 2, 0, 1);
         out.add(Shape::Cube, {b.position, {b.axis.x * s, b.axis.y * s, b.axis.z * s, std::cos(b.angle * 0.5f)}}, b.half * shrink, b.paint);

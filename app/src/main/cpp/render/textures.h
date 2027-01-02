@@ -15,6 +15,8 @@ TextureFile surfaceNormalFile();
 TextureFile skyFile();
 TextureFile aroundFile();
 TextureFile fontFile();
+// The unevenness of smoke: a block of numbers that repeats in every direction (tools/textures/noise.py).
+bool uploadNoise(const Gpu& gpu, VkCommandBuffer commands, Image* out);
 // For tools/gear: colour, slope, and crevices / roughness / metal; the fine ones and those for props.
 TextureFile gearFile(bool props, int which);
 

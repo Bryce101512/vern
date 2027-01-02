@@ -20,13 +20,13 @@ bool createShadowPass(const Gpu& gpu, VkRenderPass* out) {
     subpass.pDepthStencilAttachment = &to;
     VkSubpassDependency d[2]{};
     d[0].srcSubpass = VK_SUBPASS_EXTERNAL;  // the last frame may still be looking at it
-    d[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    d[0].srcStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;  // smoke is lit by looking into it too
     d[0].dstStageMask = VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
     d[0].srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
     d[0].dstAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     d[1].dstSubpass = VK_SUBPASS_EXTERNAL;
     d[1].srcStageMask = d[0].dstStageMask;
-    d[1].dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    d[1].dstStageMask = d[0].srcStageMask;
     d[1].srcAccessMask = VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     d[1].dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
     VkRenderPassCreateInfo info{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};

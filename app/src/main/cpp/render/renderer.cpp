@@ -20,7 +20,8 @@ struct FrameUniforms {
     float eye[2][4];
     float sunAndTime[4];
     float mood[4];
-    float smoke[4];
+    float volume[4];
+    float fog[4];
     float sunlight[4];
     float sky[4];
     float horizon[4];
@@ -28,7 +29,7 @@ struct FrameUniforms {
     float shadow[3][3][4];  // near, far, moving
     float lights[3 * DrawList::kMaxLights][4];
 };
-static_assert(sizeof(FrameUniforms) == 64 * 4 + 16 * (2 + 6 + 9 + 9 + 18));
+static_assert(sizeof(FrameUniforms) == 64 * 4 + 16 * (2 + 7 + 9 + 9 + 18));
 
 constexpr uint32_t kBothEyes = 0b11;
 constexpr int kHourCount = int(sizeof(kSkyLight) / sizeof(kSkyLight[0]));
@@ -44,10 +45,15 @@ static_assert(kBoneBytes <= 65536);  // as much as one uniform buffer holds on t
 constexpr VkDeviceSize kShadowBytes = DrawList::kMaxShadows * sizeof(ContactShadow);
 constexpr VkDeviceSize kPuffBytes = DrawList::kMaxPuffs * sizeof(Puff);
 
-// The numbers of what shaders can look at: see describe().
-constexpr uint32_t kBindings = 19, kMetalAt = 17;
+// The numbers of what shaders can look at: see describe(). Those of the smoke come after them.
+constexpr uint32_t kBindings = SmokeRenderer::kFirstBinding, kAllBindings = kBindings + SmokeRenderer::kBindings, kMetalAt = 17;
 VkDescriptorType bindingType(uint32_t i) {
-    return i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == kMetalAt ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : i == 10 ? VK_DESCRIPTOR_TYPE_SAMPLER : i > 10 && i < 17 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+    return i >= kBindings ? SmokeRenderer::type(i) : i < 2 ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER : i == kMetalAt ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : i == 10 ? VK_DESCRIPTOR_TYPE_SAMPLER : i > 10 && i < 17 ? VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+}
+
+VkShaderStageFlags bindingStages(uint32_t i) {
+    constexpr VkShaderStageFlags vertex = VK_SHADER_STAGE_VERTEX_BIT, fragment = VK_SHADER_STAGE_FRAGMENT_BIT, compute = VK_SHADER_STAGE_COMPUTE_BIT;
+    return i >= kBindings ? SmokeRenderer::stages(i) : i == 0 ? vertex | fragment | compute : i == 1 || i == kMetalAt ? vertex : i >= 3 && i <= 10 ? fragment | compute : fragment;  // smoke is lit like everything else
 }
 
 uint8_t byte(float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); }
@@ -100,7 +106,7 @@ bool Renderer::createRenderPass(VkFormat colorFormat, bool forScope, VkRenderPas
     dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
                                VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
 
-    // The sight's picture is finished before anybody looks at it.
+    // The sight's picture is finished before anybody looks at it. Both kinds of pass have this, or the same pipelines would not fit both.
     dependencies[1].srcSubpass = 0;
     dependencies[1].dstSubpass = VK_SUBPASS_EXTERNAL;
     dependencies[1].srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -121,7 +127,7 @@ bool Renderer::createRenderPass(VkFormat colorFormat, bool forScope, VkRenderPas
     info.pAttachments = attachments;
     info.subpassCount = 1;
     info.pSubpasses = &subpass;
-    info.dependencyCount = forScope ? 2 : 1;
+    info.dependencyCount = 2;
     info.pDependencies = dependencies;
     VK_TRY(vkCreateRenderPass(gpu_.on.device, &info, nullptr, out));
     return true;
@@ -224,7 +230,7 @@ bool Renderer::createPictures() {
     VK_TRY(vkCreateSampler(gpu_.on.device, &s, nullptr, &smooth_));
     s.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     VK_TRY(vkCreateSampler(gpu_.on.device, &s, nullptr, &skySampler_));
-    s.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    s.addressModeV = s.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
     s.anisotropyEnable = gpu_.on.anisotropy ? VK_TRUE : VK_FALSE;  // streets stay sharp when seen at a slant
     s.maxAnisotropy = std::min(4.0f, props.limits.maxSamplerAnisotropy);
     VK_TRY(vkCreateSampler(gpu_.on.device, &s, nullptr, &repeat_));
@@ -256,27 +262,28 @@ void Renderer::describe(Frame& f, int hour) {
             else writes[i].pImageInfo = &pictures[i - 2];
         }
         vkUpdateDescriptorSets(gpu_.on.device, kBindings, writes, 0, nullptr);
+        smoke_.describe(gpu_, scope ? f.scopeDescriptors : f.descriptors, scope ? f.scopeSmoke.handle : f.smoke.handle, scope);
     }
 }
 
 bool Renderer::createFrames() {
-    VkDescriptorSetLayoutBinding bindings[kBindings]{};
-    for (uint32_t i = 0; i < kBindings; ++i) {
+    VkDescriptorSetLayoutBinding bindings[kAllBindings]{};
+    for (uint32_t i = 0; i < kAllBindings; ++i) {
         bindings[i].binding = i;
         bindings[i].descriptorType = bindingType(i);
         bindings[i].descriptorCount = 1;
-        bindings[i].stageFlags = i == 0 ? VkShaderStageFlags(VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT) : i == 1 || i == kMetalAt ? VkShaderStageFlags(VK_SHADER_STAGE_VERTEX_BIT) : VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT);
+        bindings[i].stageFlags = bindingStages(i);
     }
     VkDescriptorSetLayoutCreateInfo layout{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    layout.bindingCount = kBindings;
+    layout.bindingCount = kAllBindings;
     layout.pBindings = bindings;
     VK_TRY(vkCreateDescriptorSetLayout(gpu_.on.device, &layout, nullptr, &setLayout_));
 
-    const VkDescriptorPoolSize poolSizes[5] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kFramesInFlight}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4 * kFramesInFlight}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * kBindings * kFramesInFlight},
-                                               {VK_DESCRIPTOR_TYPE_SAMPLER, 2 * kFramesInFlight}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * kBindings * kFramesInFlight}};
+    const VkDescriptorPoolSize poolSizes[6] = {{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 * kFramesInFlight}, {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4 * kFramesInFlight}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 * kBindings * kFramesInFlight},
+                                               {VK_DESCRIPTOR_TYPE_SAMPLER, 4 * kFramesInFlight}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, 2 * kBindings * kFramesInFlight}, {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 2 * SmokeRenderer::kBindings * kFramesInFlight}};
     VkDescriptorPoolCreateInfo descPool{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     descPool.maxSets = 2 * kFramesInFlight;
-    descPool.poolSizeCount = 5;
+    descPool.poolSizeCount = 6;
     descPool.pPoolSizes = poolSizes;
     VK_TRY(vkCreateDescriptorPool(gpu_.on.device, &descPool, nullptr, &descriptorPool_));
 
@@ -284,7 +291,8 @@ bool Renderer::createFrames() {
         if (!gpu_.shared(sizeof(FrameUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &f.uniforms, &f.mapped) ||
             !gpu_.shared(sizeof(FrameUniforms), VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &f.scopeUniforms, &f.scopeMapped) ||
             !gpu_.shared(kInstanceBytes + kShadowBytes + kPuffBytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, &f.moving, &f.movingMapped) ||
-            !gpu_.shared(kMetalBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &f.metal, &f.metalMapped) || !gpu_.shared(kBoneBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &f.bones, &f.bonesMapped))
+            !gpu_.shared(kMetalBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &f.metal, &f.metalMapped) || !gpu_.shared(kBoneBytes, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, &f.bones, &f.bonesMapped) ||
+            !gpu_.shared(SmokeRenderer::kBufferBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &f.smoke, &f.smokeMapped) || !gpu_.shared(SmokeRenderer::kBufferBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, &f.scopeSmoke, &f.scopeSmokeMapped))
             return false;
         for (VkDescriptorSet* target : {&f.descriptors, &f.scopeDescriptors}) {
             VkDescriptorSetAllocateInfo set{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
@@ -318,7 +326,7 @@ bool Renderer::createPipelines(const ShaderSet& shaders) {
         {Layout::CarProps, shaders.gearVert, &shaders.gearFrag},     {Layout::Bent, shaders.carVert, &shaders.gearFrag},        {Layout::DepthBent, shaders.depthCarVert, nullptr},
         {Layout::Pane, shaders.carVert, &shaders.paneFrag}};
     for (const auto& p : all) if (!createPipeline(p.vert, p.frag, p.layout, &pipelines_[int(p.layout)])) return false;
-    return true;
+    return smoke_.createPipelines(gpu_, setLayout_, shaders.smoke);
 }
 
 bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode* frag, Layout layout, VkPipeline* out) {
@@ -430,6 +438,8 @@ bool Renderer::createPipeline(const ShaderCode& vert, const ShaderCode* frag, La
         field(0, VK_FORMAT_R32G32B32A32_SFLOAT, 0);
         field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Puff, color));
         field(0, VK_FORMAT_R8G8B8A8_UNORM, offsetof(Puff, shape));
+        field(0, VK_FORMAT_R8G8B8A8_SNORM, offsetof(Puff, plane));
+        field(0, VK_FORMAT_R32_SFLOAT, offsetof(Puff, above));
     }
     VkPipelineVertexInputStateCreateInfo vertexInput{VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vertexInput.vertexBindingDescriptionCount = uint32_t(bindings.size());
@@ -609,7 +619,7 @@ bool Renderer::init(const GraphicsDevice& gpu, VkFormat colorFormat, VkExtent2D 
     depth.usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
     depth.aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
     const bool ok = gpu_.image(color, &msaaColor_) && gpu_.image(depth, &depth_) && createRenderPass(colorFormat, false, &renderPass_) && createRenderPass(colorFormat, true, &scopePass_) &&
-                    createFramebuffers(colorFormat, targets) && createCommands() && createScope(colorFormat) && createPictures() && createFrames() && createPipelines(shaders) &&
+                    createFramebuffers(colorFormat, targets) && createCommands() && createScope(colorFormat) && createPictures() && smoke_.create(gpu_, frames_[0].commands, size_, {kScopeSize, kScopeSize}) && createFrames() && createPipelines(shaders) &&
                     uploadScene(scene) && uploadModels() && uploadVehicles() && placeScenery(scene);
     if (ok) VLOGI("Renderer ready: %ux%u per eye, 4x MSAA, %u triangles", size.width, size.height, indexCount_ / 3);
     return ok;
@@ -724,10 +734,11 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
         four(u.lights[i * 3 + 1], l.along, std::cos(l.halfAngle));
         four(u.lights[i * 3 + 2], l.color, 0);
     }
-    const Vec3 soft = light.soft[0] * 0.282095f + light.sun * 0.12f;
-    four(u.smoke, {clampf(soft.x, 0, 0.6f), clampf(soft.y, 0, 0.6f), clampf(soft.z, 0, 0.6f)}, objects.smoke * 0.85f);
-    std::memcpy(f.mapped, &u, sizeof(u));
     const bool scope = objects.scope.on;
+    const VkExtent2D small{std::min(kScopeSize, size_.width), std::min(kScopeSize, size_.height)};
+    const bool smoky = smoke_.prepare(objects, near_, light.sun.x + light.sun.y + light.sun.z > 0, area, small, f.smokeMapped, scope ? f.scopeSmokeMapped : nullptr);
+    smoke_.uniforms(false, u.volume, u.fog);
+    std::memcpy(f.mapped, &u, sizeof(u));
     Mat4 scopeViews[2];
     if (scope) {
         FrameUniforms sight = u;
@@ -739,6 +750,7 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
             sight.eye[e][0] = objects.scope.from.position.x; sight.eye[e][1] = objects.scope.from.position.y; sight.eye[e][2] = objects.scope.from.position.z;
         }
         sight.mood[0] = sight.mood[1] = 0;
+        smoke_.uniforms(true, sight.volume, sight.fog);
         std::memcpy(f.scopeMapped, &sight, sizeof(sight));
     }
 
@@ -923,6 +935,8 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
         }
     });
 
+    if (smoky) smoke_.record(f.commands, f.descriptors, scope ? f.scopeDescriptors : VK_NULL_HANDLE);
+
     VkClearValue clears[3]{};
     clears[0].color = {{0, 0, 0, 1}};
     clears[1].depthStencil = {0.0f, 0};  // reversed depth: 0 is "infinitely far"
@@ -1018,7 +1032,6 @@ bool Renderer::render(uint32_t targetIndex, const EyeView eyes[2], float timeSec
         }
         vkCmdEndRenderPass(f.commands);
     };
-    const VkExtent2D small{std::min(kScopeSize, size_.width), std::min(kScopeSize, size_.height)};
     if (scope || !scopeReady_) paint(true, !scope, small);  // once in any case, so that there is a picture to read
     scopeReady_ = true;
     paint(false, false, area);
@@ -1041,10 +1054,11 @@ void Renderer::shutdown() {
     for (Buffer* b : {&vertices_, &indices_, &modelVertices_, &modelIndices_, &personVertices_, &personIndices_, &gearVertices_, &gearIndices_, &sceneryCopies_, &vehicleVertices_, &vehicleIndices_, &vehicleBends_}) gpu_.free(b);
     for (Frame& f : frames_) {
         vkDestroyFence(d, f.fence, nullptr);
-        for (Buffer* b : {&f.uniforms, &f.moving, &f.metal, &f.bones, &f.scopeUniforms}) gpu_.free(b);
+        for (Buffer* b : {&f.uniforms, &f.moving, &f.metal, &f.bones, &f.scopeUniforms, &f.smoke, &f.scopeSmoke}) gpu_.free(b);
         f = {};
     }
     for (VkPipeline& p : pipelines_) vkDestroyPipeline(d, p, nullptr);
+    smoke_.destroy(gpu_);
     for (ShadowMap* m : {&near_, &far_, &moving_}) m->destroy(gpu_);
     for (VkImageView v : skyAt_) vkDestroyImageView(d, v, nullptr);
     for (VkImageView v : aroundAt_) vkDestroyImageView(d, v, nullptr);

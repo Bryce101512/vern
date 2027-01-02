@@ -1,0 +1,73 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "frame.glsl"
+#define SMOKE_ITSELF
+#include "light.glsl"
+#include "smoke.glsl"
+
+// For every second cell of one cloud: how much of the sun, the sky, fire and any lamps gets there through the rest of it.
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant) uniform Push { int which; } push;
+layout(set = 0, binding = 27, rgba16f) uniform writeonly image3D lightOut;
+
+float thickIn(Volume v, vec3 p) {
+    float t = textureLod(sampler3D(grid, edge), inGrid(v, p), 0.0).r;
+    return t * t * v.color0.w * v.hi.w;
+}
+// Whatever smoke there is at this place.
+float thickAt(vec3 p) {
+    float sum = 0.0;
+    for (int k = 0; k < smoke.counts.x; ++k) if (within(smoke.volumes[k], p)) sum += thickIn(smoke.volumes[k], p);
+    return sum;
+}
+// How much lies that way, in steps that grow.
+float through(vec3 p, vec3 way, float first, int steps) {
+    float sum = 0.0, t = 0.0, dt = first;
+    for (int i = 0; i < steps; ++i) {
+        sum += thickAt(p + way * (t + dt * 0.5)) * dt;
+        t += dt;
+        dt *= 1.6;
+    }
+    return sum;
+}
+
+// What is left of light that has bounced about on its way through so much smoke: a lot of it in white smoke, little in soot.
+float soaked(float thick, float bright) { return exp(-0.50 * (1.0 - bright) * (1.0 - bright) * thick) / (1.0 + 0.23 * thick); }
+
+void main() {
+    Volume v = smoke.volumes[push.which];
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (any(greaterThanEqual(id * 2, v.size.xyz))) return;  // the next cloud's part
+    vec3 at = v.corner.xyz + (vec3(id) * 2.0 + 1.0) * v.corner.w;
+    float cell = v.corner.w, first = max(cell * 1.3, v.bend.w * 0.030), near = thickIn(v, at);
+    for (int i = 0; i < 3 && near <= 0.0; ++i) { vec3 d = vec3(0.0); d[i] = cell * 2.0; near += thickIn(v, at + d) + thickIn(v, at - d); }
+    vec3 sun = frame.sunAndTime.xyz, sky = softLight(vec3(0.0, 1.0, 0.0)), ground = softLight(vec3(0.0, -1.0, 0.0));
+    sky = mix(vec3(dot(sky, vec3(0.3, 0.55, 0.15))), sky, 0.62);  // what walls and streets throw back takes the blue out of it
+    float lit = dot(frame.sunlight.rgb, vec3(1.0)) > 0.0 ? sunReaches(at, sun) : 0.0;
+    if (near <= 0.0) { imageStore(lightOut, id + v.place.xyz / 2, vec4(sky * 0.86 + ground * 0.14, lit)); return; }  // hardly anybody will look here
+    vec3 tone = mix(v.color0.rgb, v.color1.rgb, textureLod(sampler3D(grid, edge), inGrid(v, at), 0.0).b);
+    float bright = dot(tone, vec3(0.3333)), scattered = 0.0;
+    if (lit > 0.0) {
+        float thick = through(at, sun, first, 6);
+        scattered = lit * soaked(thick, bright);
+        lit *= exp(-thick);
+    }
+    // The sky from above, its glow from the sides, and what the ground throws back.
+    float up = soaked(through(at, vec3(0.0, 1.0, 0.0), first, 5), bright), down = soaked(through(at, vec3(0.0, -1.0, 0.0), first, 3), bright), side = 0.0;
+    side += soaked(through(at, vec3(0.8, 0.6, 0.0), first, 4), bright) + soaked(through(at, vec3(-0.8, 0.6, 0.0), first, 4), bright);
+    side += soaked(through(at, vec3(0.0, 0.6, 0.8), first, 4), bright) + soaked(through(at, vec3(0.0, 0.6, -0.8), first, 4), bright);
+    vec3 around = sky * (0.34 * up + 0.13 * side) + ground * (0.14 * down) + frame.sunlight.rgb * (0.16 * scattered);
+    int count = int(frame.sky.w + 0.5);
+    for (int i = 0; i < count; ++i) {  // fire, flashlights and headlights: you see the beam itself
+        vec4 from = frame.lights[i * 3], along = frame.lights[i * 3 + 1];
+        vec3 to = from.xyz - at;
+        float far = length(to);
+        if (far > from.w) continue;
+        vec3 d = to / max(far, 0.01);
+        float inside = -dot(d, along.xyz);
+        if (inside < along.w) continue;
+        float t = (inside - along.w) / (1.0 - along.w), beam = along.w < -0.99 ? 1.0 : 0.16 * smoothstep(0.0, 0.12, t) + 0.84 * smoothstep(0.35, 0.95, t);
+        around += frame.lights[i * 3 + 2].rgb * (0.30 * beam * (1.0 - smoothstep(0.75, 1.0, far / from.w)) / (1.0 + far * far * 0.035)) * exp(-through(at, d, min(first, far * 0.2), 4));
+    }
+    imageStore(lightOut, id + v.place.xyz / 2, vec4(around, lit));
+}

@@ -1,0 +1,99 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "frame.glsl"
+#include "smoke.glsl"
+#define SMOKE_PROGRAM
+#include "smoke_seen.glsl"
+
+// Looks through all the smoke, along one line for every few pixels of both eyes' pictures. What comes out is laid over
+// everything else by smoke_seen.glsl: the light on the way, and how the view fades with distance.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 10) uniform sampler wrapped;
+// For each eye the light, and how much is hidden in the end. Then, two layers on, what the first cloud hides; that
+// times how far it is; the same for all behind it; how deep they are.
+layout(set = 0, binding = 29, rgba16f) uniform writeonly image2DArray picture;
+
+// Smoke throws light mostly onward, so its edges glow when the sun is behind it.
+float lobe(float c, float g) { return (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * c, 1.5); }
+
+vec3 flame(float heat) {  // soot: dull red, orange, and yellow where it is hottest
+    float h = clamp((heat - 0.12) / 0.88, 0.0, 1.0);
+    return mix(vec3(1.0, 0.085, 0.010), mix(vec3(1.0, 0.27, 0.045), vec3(1.0, 0.60, 0.26), smoothstep(0.45, 1.0, h)), smoothstep(0.05, 0.45, h)) * (h * h * h * 11.0);
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    if (float(id.x) >= smoke.view.z || float(id.y) >= smoke.view.w) return;
+    vec2 pixel = (vec2(id.xy) + 0.5) * float(smoke.counts.z), ndc = pixel / smoke.view.xy * 2.0 - 1.0;
+    vec3 eye = frame.eye[id.z].xyz, way = normalize((frame.skyRay[id.z] * vec4(ndc, 1.0, 0.0)).xyz), sun = frame.sunAndTime.xyz;
+    vec2 span[MOST_VOLUMES];
+    int which[MOST_VOLUMES], n = 0;
+    float t = 1e9, last = 0.0;
+    for (int k = 0; k < smoke.counts.x; ++k) {
+        vec2 s = crossing(smoke.volumes[k], eye, way);
+        if (s.y <= s.x) continue;
+        span[n] = s;
+        which[n++] = k;
+        t = min(t, s.x);
+        last = max(last, s.y);
+    }
+    vec3 light = vec3(0.0);
+    float clear = 1.0, first = 0.0, firstAt = 0.0, restAt = 0.0, square = 0.0, sofar = 0.0;
+    bool gap = false;
+    float c = dot(way, sun);
+    for (int i = 0; i < smoke.counts.y && n > 0 && t < last && clear > 0.015; ++i) {
+        float next = 1e9, dt = 1e9, hides = 0.0;
+        vec3 glow = vec3(0.0);
+        bool inside = false;
+        vec3 p = eye + way * t;
+        for (int k = 0; k < n; ++k) {
+            if (t >= span[k].y) continue;
+            if (t < span[k].x - 1e-4) { next = min(next, span[k].x); continue; }
+            Volume v = smoke.volumes[which[k]];
+            inside = true;
+            dt = min(dt, min(max(v.corner.w * 0.85, t * 0.010), span[k].y - t + 1e-3));
+            vec3 q = inGrid(v, p);
+            vec4 s = textureLod(sampler3D(grid, edge), q, 0.0);
+            float much = s.r * s.r * v.color0.w * v.hi.w;
+            if (much < 0.002) continue;
+            // Finer lumps than the grid can hold: the thinner the smoke, the more they show. Close by there are finer ones still,
+            // drawn out by the larger ones.
+            vec3 place = (p - v.middle.xyz) * v.middle.w - vec3(0.03, 0.08, 0.02) * v.bend.z;
+            vec3 f = textureLod(sampler3D(lumps, wrapped), place, 0.0).rgb;
+            float lump = 0.35 * f.r + 0.40 * f.g + 0.25 * f.b - 0.5, close = smoothstep(14.0, 4.0, t) * smoothstep(0.015, 0.04, v.corner.w);
+            if (close > 0.0) {
+                vec3 h = textureLod(sampler3D(lumps, wrapped), place.yzx * 3.7 + f.zxy * 0.55 - vec3(0.04, 0.03, 0.17) * v.bend.z, 0.0).rgb;
+                lump += close * 0.75 * (0.40 * h.r + 0.35 * h.g + 0.25 * h.b - 0.5);
+            }
+            much *= clamp(1.0 + 3.2 * (1.0 - s.r) * lump, 0.02, 2.4);
+            vec4 l = textureLod(sampler3D(gridLight, edge), q, 0.0);
+            vec3 tone = mix(v.color0.rgb, v.color1.rgb, s.b);
+            // Light that has been thrown about a few times gets deeper and has half forgotten where it came from.
+            float g = v.lo.w, fromSun = l.a * mix(lobe(c, g), lobe(c, -0.25), 0.35) * 0.50 + sqrt(l.a) * lobe(c, g * 0.4) * 0.27 * dot(tone, vec3(0.34));
+            glow += much * tone * (frame.sunlight.rgb * fromSun + l.rgb * (1.0 - 0.80 * lump));  // darker in the folds
+            if (s.g > 0.12) glow += much * flame(s.g) * (0.35 / max(frame.horizon.w, 0.05) * (1.0 - 0.45 * frame.sunlight.w));
+            hides += much;
+        }
+        if (!inside) { if (next > 1e8) break; gap = gap || sofar > 0.001; t = next; continue; }
+        dt = min(dt, next - t);
+        if (hides > 0.0) {
+            float left = exp(-hides * dt), much = clear * (1.0 - left), at = t + dt * 0.5;
+            light += clear * glow / hides * (1.0 - left);
+            clear *= left;
+            sofar += much;
+            if (gap) restAt += much * at; else { first += much; firstAt += much * at; }
+            square += much * at * at;
+        }
+        t += dt;
+    }
+    // What is as good as hidden is hidden.
+    float all = 1.0 - max(clear - 0.02, 0.0) / 0.98, more = all / max(1.0 - clear, 1e-5);
+    light *= more; first *= more; firstAt *= more; restAt *= more; square *= more;
+    float mean = (firstAt + restAt) / max(all, 1e-5), rest = max(all - first, 0.0), deep = square - (first > 0.0 ? firstAt * firstAt / first : 0.0) - (rest > 1e-5 ? restAt * restAt / rest : 0.0);
+    // The air and the mist in between, as on everything else.
+    vec3 mist, seen = throughAir(light / max(all, 1e-5), way, mean, eye.y + way.y * mean);
+    float misty = mistTo(eye, way, mean, pixel, id.z, mist);
+    seen = mix(seen, mist, misty) * all;
+    imageStore(picture, id, vec4(seen, all));
+    imageStore(picture, id + ivec3(0, 0, 2), vec4(first, firstAt, restAt, sqrt(max(deep / max(all, 1e-5), 0.0)) * all));
+}

@@ -32,5 +32,6 @@ void main() {
     float lit = through > 0.02 || glint > 0.01 ? sunReaches(inWorld, n) : 0.0;
     c += frame.sunlight.rgb * lit * (through * dust * 2.5 + glint) + softLight(vec3(0.0, 1.0, 0.0)) * dust * 0.25;
     solid = clamp(solid + dust, 0.0, 1.0);
-    outColor = vec4(withMood(inSmoke(cameraResponse(c), dist), gl_FragCoord.xy), solid);
+    // The light of smoke and mist is already on what lies behind.
+    outColor = vec4(withMood(cameraResponse(c), gl_FragCoord.xy), solid) * clearTo(-v, dist, gl_FragCoord.xy);
 }

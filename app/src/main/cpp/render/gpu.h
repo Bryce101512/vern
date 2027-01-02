@@ -28,6 +28,11 @@ struct GraphicsDevice {
     bool anisotropy = false;  // pictures can stay sharp when seen at a slant
 };
 
+struct ShaderCode {
+    const uint32_t* words = nullptr;
+    size_t sizeBytes = 0;
+};
+
 struct Buffer {
     VkBuffer handle = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -43,6 +48,7 @@ struct ImageShape {
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkExtent2D size{};
     uint32_t layers = 1, levels = 1;
+    uint32_t depth = 1;     // more for a block that is as deep as it is wide
     VkSampleCountFlagBits samples = VK_SAMPLE_COUNT_1_BIT;
     VkImageUsageFlags usage = 0;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;

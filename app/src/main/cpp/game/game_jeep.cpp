@@ -206,7 +206,7 @@ void Game::drawSedans(float dt) {
         const float engine = car.skin.damage().engine;
         if (engine < 0.6f) effects_.engineSmoke((pose * Pose{{0, 0.85f, -1.5f}, {}}).position, {}, engine, dt * 0.6f);
         const float below = physics_.raycast(pose.position + Vec3{0, 0.5f, 0}, {0, -1, 0}, 4.0f, true) - 0.5f;
-        draw_.shadow(pose.position + Vec3{0, 0.014f - below, 0}, 1.15f, 2.55f, rotate(yawRotation(yawOf(pose.rotation)), {1, 0, 0}), 0.75f * clampf(1.0f - below / 2.0f, 0, 1));
+        draw_.shadow(pose.position + Vec3{0, 0.014f - below, 0}, 1.15f, 2.55f, rotate(yawRotation(yawOf(pose.rotation)), {1, 0, 0}), 0.92f * clampf(1.0f - below / 2.0f, 0, 1), true);
     }
 }
 
@@ -311,7 +311,7 @@ void Game::drawJeep(float dt) {
 
     const float below = physics_.raycast(car.position + Vec3{0, 0.5f, 0}, {0, -1, 0}, 4.0f, true) - 0.5f;
     draw_.shadow(car.position + Vec3{0, 0.014f - below, 0}, 1.15f, 2.35f, rotate(yawRotation(yawOf(car.rotation)), {1, 0, 0}),
-                 0.75f * clampf(1.0f - below / 2.0f, 0, 1));
+                 0.92f * clampf(1.0f - below / 2.0f, 0, 1), true);
 }
 
 }  // namespace vern

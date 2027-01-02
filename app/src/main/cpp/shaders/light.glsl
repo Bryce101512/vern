@@ -6,6 +6,10 @@ layout(set = 0, binding = 6) uniform samplerCube around;
 layout(set = 0, binding = 7) uniform sampler2DShadow shadowNear;
 layout(set = 0, binding = 8) uniform sampler2DShadow shadowFar;
 layout(set = 0, binding = 9) uniform sampler2DShadow shadowMoving;
+#ifndef SMOKE_ITSELF
+#include "smoke_seen.glsl"
+layout(set = 0, binding = 25) uniform texture2D smokeShade;  // the sun's light that is left behind the smoke, and how far down that is in shadowNear
+#endif
 
 struct Look {
     vec3 albedo;
@@ -51,6 +55,12 @@ float sunReaches(vec3 world, vec3 n) {
     float lit;
     if (max(e.x, e.y) < 0.495) {
         lit = softShadow(shadowNear, s, 2048.0);
+#ifndef SMOKE_ITSELF
+        if (frame.volume.y > 0.5) {
+            vec2 shade = textureLod(sampler2D(smokeShade, smokeEdge), s.xy, 0.0).rg;
+            lit *= mix(1.0, shade.r, clamp((s.z - shade.g) * 120.0 + 0.5, 0.0, 1.0));
+        }
+#endif
     } else {
         s = into(frame.shadowFar, world + n * (0.15 + 0.30 * lean));
         e = abs(s.xy - 0.5);
@@ -75,7 +85,7 @@ vec3 spotlights(vec3 world, vec3 n) {
         float inside = -dot(d, along.xyz), edge = along.w;  // cosines
         if (inside < edge) continue;
         float t = (inside - edge) / (1.0 - edge);
-        float beam = 0.16 * smoothstep(0.0, 0.12, t) + 0.84 * smoothstep(0.35, 0.95, t);  // a weak rim round a hot middle
+        float beam = edge < -0.99 ? 1.0 : 0.16 * smoothstep(0.0, 0.12, t) + 0.84 * smoothstep(0.35, 0.95, t);  // a fire shines all round; a lamp has a weak rim round a hot middle
         float fade = 1.0 - smoothstep(0.75, 1.0, far / from.w);
         sum += frame.lights[i * 3 + 2].rgb * (beam * fade * max(dot(n, d), 0.0) / (1.0 + far * far * 0.035));
     }
@@ -114,6 +124,8 @@ vec3 shade(Look s, vec3 world, vec3 n, vec3 flat_, vec3 v) {
     return color;
 }
 
+#ifndef SMOKE_ITSELF
 vec3 finished(vec3 color, vec3 world, vec3 v, float dist, vec2 pixel) {
-    return withMood(inSmoke(cameraResponse(throughAir(color, -v, dist, world.y)), dist), pixel);
+    return withMood(cameraResponse(seenThrough(throughAir(color, -v, dist, world.y), -v, dist, pixel)), pixel);
 }
+#endif

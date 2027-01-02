@@ -1,6 +1,8 @@
 #version 450
+#extension GL_EXT_multiview : require
 #extension GL_GOOGLE_include_directive : require
 #include "frame.glsl"
+#include "smoke_seen.glsl"
 
 layout(set = 0, binding = 5) uniform sampler2D skyPicture;  // the upper half: zenith at the top, horizon at the bottom
 
@@ -21,5 +23,5 @@ void main() {
     c += frame.sunlight.rgb * (0.9 * pow(s, 1800.0) + 0.16 * pow(s, 180.0));
     // The same haze the ground fades into.
     c = mix(c, hazeColor(d), 0.92 * exp(-max(d.y, 0.0) * 14.0) * smoothstep(0.0, 0.6, frame.sky.y * 300.0));
-    outColor = vec4(withMood(inSmoke(cameraResponse(c), 99.0), gl_FragCoord.xy), 1.0);
+    outColor = vec4(withMood(cameraResponse(seenThrough(c, d, 1e5, gl_FragCoord.xy)), gl_FragCoord.xy), 1.0);
 }

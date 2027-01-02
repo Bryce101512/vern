@@ -5,7 +5,8 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     vec4 eye[2];
     vec4 sunAndTime;    // xyz = direction toward the sun (or moon), w = seconds
     vec4 mood;          // x = hurt, y = darkness, zw = 1 / picture size
-    vec4 smoke;         // the smoke your head is in: colour, and how much of the view each metre hides
+    vec4 volume;        // is there smoke to look through; does it throw a shadow; from pixels to its picture (smoke_seen.glsl)
+    vec4 fog;           // the mist on the ground: how much each metre hides; one over how many metres it is deep; from pixels to its picture
     // The light of the hour (render/sky_light.h).
     vec4 sunlight;      // w: how much of a night it is
     vec4 sky;           // how bright a full white in the sky pictures is; haze per metre; how far the street lamps are up; how many lights there are below
@@ -19,12 +20,6 @@ layout(std140, set = 0, binding = 0) uniform Frame {
 
 const vec3 kLampColor = vec3(1.00, 0.88, 0.70);  // street lamps
 const vec3 kRoomColor = vec3(1.00, 0.88, 0.69);  // ceiling lights
-
-// Inside a smoke cloud your hands are clear, and what is three metres away is gone.
-vec3 inSmoke(vec3 c, float dist) {
-    if (frame.smoke.w <= 0.0) return c;
-    return mix(frame.smoke.rgb, c, exp(-dist * frame.smoke.w));
-}
 
 // Red edges when you are hurt, darkness when you are knocked out.
 vec3 withMood(vec3 c, vec2 pixel) {

@@ -1,0 +1,28 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "frame.glsl"
+#include "smoke.glsl"
+
+// The shadow that smoke throws: looking from the sun, how much light is left and how far down the smoke is.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 28, rgba16f) uniform writeonly image2D shadeOut;
+
+void main() {
+    ivec2 id = ivec2(gl_GlobalInvocationID.xy), size = imageSize(shadeOut);
+    vec2 uv = (vec2(id) + 0.5) / vec2(size) * 2.0 - 1.0;
+    vec3 sun = frame.sunAndTime.xyz, from = smoke.shadeMiddle.xyz + smoke.shadeAcross.xyz * uv.x + smoke.shadeDown.xyz * uv.y + sun * 200.0;
+    float sum = 0.0, place = 0.0;
+    for (int k = 0; k < smoke.counts.x; ++k) {
+        Volume v = smoke.volumes[k];
+        vec2 t = crossing(v, from, -sun);
+        if (t.y <= t.x) continue;
+        float dt = (t.y - t.x) / 14.0;
+        for (int i = 0; i < 14; ++i) {
+            float d = t.x + (float(i) + 0.5) * dt, q = textureLod(sampler3D(grid, edge), inGrid(v, from - sun * d), 0.0).r, much = q * q * v.color0.w * v.hi.w * dt;
+            sum += much;
+            place += much * d;
+        }
+    }
+    vec3 middle = from - sun * (sum > 0.0 ? place / sum : 0.0);
+    imageStore(shadeOut, id, vec4(exp(-sum), dot(vec4(middle, 1.0), frame.shadowNear[2]), 0.0, 0.0));
+}

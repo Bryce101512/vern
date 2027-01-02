@@ -1,4 +1,4 @@
-// The .inc files are produced from shaders/*.vert|*.frag by CMake (glslc).
+// The .inc files are produced from shaders/*.vert|*.frag|*.comp by CMake (glslc).
 #include "renderer.h"
 
 namespace vern {
@@ -78,6 +78,24 @@ const uint32_t kDepthLeafVert[] = {
 const uint32_t kDepthLeafFrag[] = {
 #include "depth_leaf.frag.inc"
 };
+const uint32_t kSmokeFill[] = {
+#include "smoke_fill.comp.inc"
+};
+const uint32_t kSmokeLight[] = {
+#include "smoke_light.comp.inc"
+};
+const uint32_t kSmokeShade[] = {
+#include "smoke_shade.comp.inc"
+};
+const uint32_t kSmokeMarch[] = {
+#include "smoke_march.comp.inc"
+};
+const uint32_t kFog[] = {
+#include "fog.comp.inc"
+};
+const uint32_t kFogSmooth[] = {
+#include "fog_smooth.comp.inc"
+};
 }  // namespace
 
 ShaderSet builtinShaders() {
@@ -90,6 +108,7 @@ ShaderSet builtinShaders() {
             {kGlassVert, sizeof(kGlassVert)}, {kGlassFrag, sizeof(kGlassFrag)},
             {kDepthVert, sizeof(kDepthVert)}, {kDepthCopyVert, sizeof(kDepthCopyVert)}, {kDepthPersonVert, sizeof(kDepthPersonVert)},
             {kGearVert, sizeof(kGearVert)}, {kGearFrag, sizeof(kGearFrag)}, {kDepthLeafVert, sizeof(kDepthLeafVert)}, {kDepthLeafFrag, sizeof(kDepthLeafFrag)},
-            {kCarVert, sizeof(kCarVert)}, {kDepthCarVert, sizeof(kDepthCarVert)}, {kPaneFrag, sizeof(kPaneFrag)}, {kLetterVert, sizeof(kLetterVert)}, {kLetterFrag, sizeof(kLetterFrag)}};
+            {kCarVert, sizeof(kCarVert)}, {kDepthCarVert, sizeof(kDepthCarVert)}, {kPaneFrag, sizeof(kPaneFrag)}, {kLetterVert, sizeof(kLetterVert)}, {kLetterFrag, sizeof(kLetterFrag)},
+            {{kSmokeFill, sizeof(kSmokeFill)}, {kSmokeLight, sizeof(kSmokeLight)}, {kSmokeShade, sizeof(kSmokeShade)}, {kSmokeMarch, sizeof(kSmokeMarch)}, {kFog, sizeof(kFog)}, {kFogSmooth, sizeof(kFogSmooth)}}};
 }
 }  // namespace vern

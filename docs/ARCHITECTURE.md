@@ -142,7 +142,7 @@ On the development PC one crashing car takes about 0.3 ms a frame and two about 
 about 1.5. A Quest 3 has not been measured yet; the board shows its figure.
 
 Smoke, dust, sparks and debris (`game/effects.cpp`) are made by each
-headset from what it knows has happened, and drawn as cards in one GPU call.
+headset from what it knows has happened.
 
 ## How the jeep works
 
@@ -166,8 +166,8 @@ headset from what it knows has happened, and drawn as cards in one GPU call.
   placed exactly in the hand every frame, so it never lags, and passes through things while held.
 - **Bullets** fly at real speeds and drop. Each frame tests the stretch flown against the map, cars, loose things, the
   steel plates and other players' heads, trunks and legs.
-- **Fire and smoke** (`Effects::muzzle`, `Effects::barrel`) are camera-facing cards: a star and a jet of flame that live for
-  two to four frames, smoke thrown forward that stops and drifts, and threads from a barrel that is still hot.
+- **Fire and smoke** (`Effects::muzzle`, `Effects::barrel`): a star and a jet of flame live for two to four frames. The smoke thrown
+  forward is real smoke (next but one section); only the threads from a barrel that is still hot are small balls.
 - **Online:** a shot is one 21-byte message with a seed, from which everyone works out the same pellets, tracers and
   holes. The shooter's headset says what it hit, where it saw it. The server checks that the shooter has that gun, that
   it cannot fire that fast, and that there is no wall between, and only then takes health away.
@@ -185,9 +185,26 @@ ended, and `net/server_blasts.cpp` checks that such a rocket was fired and could
 
 A blast is one small message. The server works out who is hurt (distance, and whether they are in view) and
 pushes whatever nobody is running; each headset pushes and dents what it runs itself. Cars are bent in one go
-by `PhysicsWorld::dent` instead of by the crash simulation, which keeps an explosion cheap. Smoke clouds are not
-particles but the same seventeen soft balls on every headset, so nobody sees through a cloud that blinds
-someone else. Inside one, the shaders hide the view by distance.
+by `PhysicsWorld::dent` instead of by the crash simulation, which keeps an explosion cheap. The cloud of a smoke
+grenade is worked out from its age alone, so it is the same on every headset and nobody sees through a cloud that blinds someone else.
+
+## How smoke works
+
+Smoke has no pictures of smoke in it. It is air with a thickness, a colour and a temperature at every point.
+
+1. **Moving** (`game/smoke.cpp`, on the processor). A cloud is 20 to 56 parcels of air. The wind and its eddies carry them, they rise while they are
+   warm, take in the air around them, roll over, thin out, flatten on the ground and slide along walls. Seven kinds differ only in a row of numbers:
+   guns, explosions, engines, flames, burning oil, dust, and smoke grenades. An explosion also sends up a ring of air that rolls them over; a rotor blows them away.
+2. **Sharing out the detail** (`render/smoke_plan.cpp`). The clouds that fill most of the view get grids of small cells, finer where they are close, about 420,000 cells
+   in all and fewer when the headset is busy. What is small or far away is drawn as single balls instead, and fades from one to the other.
+3. **On the graphics chip** (`render/smoke_renderer.cpp`), before the picture is drawn: `smoke_fill.comp` fills the grids with the parcels, whose lumps come from a block of noise;
+   `smoke_light.comp` works out how much sun, sky, fire and lamp light reaches each part through the rest; `smoke_shade.comp` makes its shadow;
+   `smoke_march.comp` looks through everything along a line for every four pixels, for each eye from its own place.
+4. **Seeing it** (`smoke_seen.glsl`). That leaves a small picture of how much light and how much hiding there is, and at what distance. Every shader looks into it with the
+   distance of what it is drawing, so anything can be in front of smoke, behind it or halfway in, with no edges, and no smoke has to be blended over the picture many times.
+
+Mist (`fog.comp`) is a layer on the ground that drifts about in banks. It is looked through in the same way, more coarsely, with a look into the shadow maps at each step: that makes the
+shafts of sunlight between houses. How misty it is depends on the hour (`kFog` in `game/game_parts.cpp`).
 
 ## How matches work
 
@@ -220,14 +237,14 @@ tracks instead, and gives the tank a jolt. That is cheaper than a crash and neve
 
 ## How the detailed models work
 
-`tools/models` holds a small modelling kit in Python (`kit.py`) and a file for each thing made with it. `build.py` runs them all
-and writes `render/models.bin`, which `render/models.S` builds into the program, and `render/model_names.h`. Nobody needs Python to build the game.
+`tools/gear` turns very detailed shapes into ones a headset can draw, and keeps the lost detail in pictures. The results are in the repository
+(`render/gear.bin`, `render/soldier.bin`, `render/vehicles.bin`, `render/gear_*.vtex`), so nobody needs Python to build the game.
 
 - Every model comes in three versions: near, middling and far. `DrawList::model` picks by how large it will look; the renderer leaves out copies that neither eye sees.
-- There are no textures. Each corner carries a colour, a finish (paint, gunmetal, steel, rubber, cloth...), how much of its colour the game decides, and how worn
-  it is. `shaders/finish.glsl` adds grain, camouflage, scratches down to bare metal, and reflections of the sky.
-- `bake.cpp` works out beforehand how dark every corner and gap is. Inside the tank it also bakes the light of the small lamps.
-- Edges are bevelled, because real ones catch the light.
+- Three pictures cover each: its colour, the slope of its surface, and how deep in a crevice, how rough and how metallic each point is. `shaders/finish.glsl` adds what the
+  game decides, such as paint and camouflage, and the light.
+- The light of the small lamps inside the tank and the helicopter is baked into their pictures.
+- `tools/models` only makes the glass of the gun sights and the laser beam, which need no pictures.
 
 ## How the helicopter works
 
@@ -263,9 +280,9 @@ and writes `render/models.bin`, which `render/models.S` builds into the program,
 |---|---|
 | Multiview: one draw call covers both eyes | Roughly halves the CPU cost of drawing |
 | 4x MSAA in on-chip memory, never written to RAM | Clean edges, cheap on a tile-based GPU |
-| Single render pass, no full-screen effects | Each extra pass costs memory bandwidth, the scarcest resource |
+| Single render pass, no full-screen effects | Each extra pass costs memory bandwidth, the scarcest resource. Smoke is worked out beforehand, and small |
 | Reversed, infinite depth | No flickering surfaces across kilometre-sized maps |
-| Sun shadows and ambient light baked per vertex | Good lighting at almost no run-time cost |
+| The sun's shadows of the city are kept until you have moved on; only what moves is drawn again each frame | Sharp shadows at a small cost |
 | Requests 90 Hz, accepts the default | 72 is the floor, 90 the goal |
 | Viewport set every frame | Dynamic resolution can be added without rebuilding anything |
 
@@ -277,8 +294,6 @@ per second; the board shows the rate and the picture resolution in percent.
 | Need | Choice | Phase |
 |---|---|---|
 | Physics, vehicles, ragdolls | Jolt Physics (**in use**) | 2 to 4 |
-| Models, textures | glTF via cgltf; KTX2 with ASTC compression | 3 |
-| Level of detail | meshoptimizer | 3 |
 | Network transport | WebSocket over the system's TLS (**in use**); a UDP transport for combat | networking, 6 |
 | Spatial sound | Our own mixer over AAudio (**in use**); Steam Audio if maps need more | 6 to 8 |
 | Voice chat | Opus (**in use**) | networking |
@@ -291,8 +306,7 @@ All are open source. Licences and versions get checked again when each is added.
 mobile chip that must draw two high-resolution views 72 to 90 times a second. Plan for small
 matches first and raise the player count only when measurements allow it. The
 large-battle feeling can come from distant simplified AI fights, smoke and sound.
-Smoke should be layered particles and not true volumetrics, and bodycam lens
-distortion should stay out of the headset view because it causes motion sickness.
+Bodycam lens distortion should stay out of the headset view because it causes motion sickness.
 
 ## Roadmap
 
@@ -304,5 +318,5 @@ distortion should stay out of the headset view because it causes motion sickness
 6. Helicopter, then planes
 7. Combat (guns done)
 8. Full multiplayer: teams and matches (done)
-9. Explosions, smoke, destruction, advanced audio
+9. Explosions, tank, smoke (done), clouds and weather, destruction
 10. Optimisation pass (and measuring on the headset in every phase before it)

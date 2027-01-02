@@ -299,7 +299,6 @@ void Game::drawBlasts(float dt) {
         const float thick = 0.045f + length(r.position - eye) * 0.0008f;
         draw_.limb(r.position - way * 0.45f, r.position - way * (0.55f + flame), thick, thick * 0.3f, {1.0f, 0.60f, 0.22f, Material::Glow});
     }
-    draw_.smoke = effects_.smokeAt(eye);
 
     // On your wrist, under the rest.
     const HandState& left = player_.hand(0);

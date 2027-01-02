@@ -1,0 +1,52 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "frame.glsl"
+#define SMOKE_ITSELF
+#include "light.glsl"
+#include "smoke.glsl"
+
+// Mist near the ground. For a coarse grid of lines of sight: its light, with shafts where the sun gets in between the
+// houses, and how thick it is along the way, since it drifts about in banks. See smoke_seen.glsl for what becomes of it.
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 10) uniform sampler wrapped;
+layout(set = 0, binding = 29, rgba16f) uniform writeonly image2DArray picture;
+
+float sunGets(vec3 p) {  // one look into the sharp map, or the wide one
+    vec3 s = into(frame.shadowNear, p);
+    vec2 e = abs(s.xy - 0.5);
+    if (max(e.x, e.y) < 0.495) return texture(shadowNear, s);
+    s = into(frame.shadowFar, p);
+    e = abs(s.xy - 0.5);
+    return max(e.x, e.y) < 0.498 ? texture(shadowFar, s) : 1.0;
+}
+
+void main() {
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    vec2 pixel = (vec2(id.xy) + 0.5) * float(smoke.counts.z * 2);
+    if (pixel.x > smoke.view.x + float(smoke.counts.z * 4) || pixel.y > smoke.view.y + float(smoke.counts.z * 4)) return;
+    vec3 eye = frame.eye[id.z].xyz, way = normalize((frame.skyRay[id.z] * vec4(pixel / smoke.view.xy * 2.0 - 1.0, 1.0, 0.0)).xyz), sun = frame.sunAndTime.xyz;
+    const int STEPS = 14;
+    // From where there is some mist to where the ground must be.
+    float top = 5.0 / frame.fog.y, start = eye.y > top && way.y < 0.0 ? (top - eye.y) / way.y : 0.0, end = way.y < -0.001 ? min((eye.y + 1.0) / -way.y, start + 240.0) : 240.0;
+    // Each line begins a little differently, so that no rings show: sixteen ways, which fog_smooth.comp blends into one.
+    const int ORDER[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+    float shift = (float(ORDER[(id.x & 3) + 4 * (id.y & 3)]) + 0.5) / 16.0, c = dot(way, sun);
+    float toward = 0.75 / pow(1.5625 - 1.5 * c * 0.75, 1.5) * 0.44, bow = start > 0.0 ? 1.0 : 2.2;
+    vec3 sky = softLight(vec3(0.0, 1.0, 0.0)) * 0.55 + softLight(vec3(way.x, 0.2, way.z)) * 0.35, light = vec3(0.0);
+    float clear = 1.0, even = 0.0, real = 0.0, from = 0.0;
+    for (int i = 0; i < STEPS; ++i) {
+        float to = (end - start) * pow(float(i + 1) / float(STEPS), bow), dt = to - from;
+        vec3 middle = eye + way * (start + from + dt * 0.5), p = eye + way * (start + from + dt * shift);
+        float thin = exp(-max(middle.y, 0.0) * frame.fog.y);
+        vec3 q = vec3(middle.x, middle.y * 1.8, middle.z) * 0.0135 + vec3(0.0085, 0.0011, 0.0041) * frame.sunAndTime.w;
+        vec4 n = textureLod(sampler3D(lumps, wrapped), q, 0.0);
+        float much = frame.fog.x * thin * (0.30 + 1.45 * (0.6 * n.a + 0.4 * n.g));
+        float stay = exp(-much * dt);
+        light += clear * (1.0 - stay) * (frame.sunlight.rgb * (sunGets(p) * toward) + sky);
+        clear *= stay;
+        even += thin * dt;
+        real += much * dt;
+        from = to;
+    }
+    imageStore(picture, id + ivec3(0, 0, 4), vec4(light / max(1.0 - clear, 1e-4), real / max(even, 1e-2)));
+}

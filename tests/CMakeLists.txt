@@ -16,7 +16,7 @@ find_package(Threads REQUIRED)
 set_source_files_properties(${SRC}/audio/recordings.S PROPERTIES INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/${SRC}/audio OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/${SRC}/audio/recordings.bin)
 add_library(vern_logic STATIC
     ${SRC}/audio/mixer.cpp ${SRC}/audio/synth.cpp ${SRC}/audio/recordings.S ${SRC}/audio/voice_chat.cpp
-     ${SRC}/game/effects.cpp ${SRC}/game/effects_blast.cpp ${SRC}/game/blast.cpp ${SRC}/game/game_blasts.cpp ${SRC}/game/tank.cpp ${SRC}/game/game_tank.cpp ${SRC}/game/game.cpp ${SRC}/game/game_jeep.cpp ${SRC}/game/jeep.cpp
+     ${SRC}/game/effects.cpp ${SRC}/game/effects_blast.cpp ${SRC}/game/smoke.cpp ${SRC}/render/smoke_plan.cpp ${SRC}/game/blast.cpp ${SRC}/game/game_blasts.cpp ${SRC}/game/tank.cpp ${SRC}/game/game_tank.cpp ${SRC}/game/game.cpp ${SRC}/game/game_jeep.cpp ${SRC}/game/jeep.cpp
     ${SRC}/game/helicopter.cpp
     ${SRC}/game/game_heli.cpp ${SRC}/game/keypad.cpp ${SRC}/game/quick_menu.cpp ${SRC}/game/game_match.cpp ${SRC}/game/room_code.cpp ${SRC}/game/online.cpp ${SRC}/game/props.cpp ${SRC}/game/soundscape.cpp
     ${SRC}/net/net_client.cpp ${SRC}/net/plain_stream.cpp ${SRC}/net/protocol.cpp ${SRC}/net/server_world.cpp ${SRC}/net/server_bots.cpp ${SRC}/net/server_blasts.cpp ${SRC}/net/server_tank.cpp ${SRC}/net/nav_grid.cpp ${SRC}/net/match.cpp ${SRC}/net/websocket.cpp

@@ -1,0 +1,56 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "smoke.glsl"
+
+// Fills one cloud's grid with its parcels. Each is a ball whose lumps come from the noise and roll over with it.
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 4) in;
+layout(push_constant) uniform Push { int which; } push;
+layout(set = 0, binding = 10) uniform sampler wrapped;
+layout(set = 0, binding = 26, rgba8) uniform writeonly image3D gridOut;
+
+shared uint near[56];
+shared uint nearCount;
+
+void main() {
+    Volume v = smoke.volumes[push.which];
+    ivec3 id = ivec3(gl_GlobalInvocationID);
+    // First the whole group agrees on which parcels can reach it at all.
+    if (gl_LocalInvocationIndex == 0u) {
+        uint n = 0u;
+        vec3 middle = v.corner.xyz + (vec3(gl_WorkGroupID) * 4.0 + 2.0) * v.corner.w;
+        float reach = v.corner.w * 2.6 + v.bend.y * 0.87;
+        for (int i = 0; i < v.place.w && n < 56u; ++i) {
+            Parcel p = smoke.parcels[v.size.w + i];
+            vec3 d = (middle - p.at) * vec3(1.0, 1.0 / v.tall.x, 1.0);
+            float r = p.radius + reach;
+            if (dot(d, d) < r * r) near[n++] = uint(v.size.w + i);
+        }
+        nearCount = n;
+    }
+    memoryBarrierShared();
+    barrier();
+
+    vec3 at = v.corner.xyz + (vec3(id) + 0.5) * v.corner.w;
+    // All balls are bent the same way, so that they run into each other instead of lying side by side.
+    vec3 b = (at - v.middle.xyz) * v.bend.x + vec3(0.013, -0.021, 0.017) * v.bend.z;
+    vec4 b0 = textureLod(sampler3D(lumps, wrapped), b, 1.0), b1 = textureLod(sampler3D(lumps, wrapped), b.zxy + vec3(0.37, 0.71, 0.13), 1.0);
+    at += (vec3(b0.a, b1.a, b0.r) - 0.5) * v.bend.y;
+    float crisp = v.color1.w, thick = 0.0, heat = 0.0, tint = 0.0;
+    for (uint k = 0u; k < nearCount; ++k) {
+        Parcel p = smoke.parcels[near[k]];
+        vec3 d = (at - p.at) * vec3(1.0, 1.0 / v.tall.x, 1.0) / p.radius;
+        float q = dot(d, d);
+        if (q >= 1.0) continue;
+        float cells = v.corner.w / p.radius * p.grain * 64.0;  // points of the noise from one cell to the next
+        vec4 n = textureLod(sampler3D(lumps, wrapped), turned(p.turn, d) * p.grain + p.noise, max(log2(cells), 0.0));
+        float body = 1.0 - q, lump = mix(n.a, n.r * 0.56 + n.g * 0.30 + n.b * 0.14, 0.35 + 0.65 * crisp);
+        float shape = body - p.ragged * (1.0 - lump) * (1.15 - 0.45 * body);
+        shape = smoothstep(0.0, max(mix(0.75, 0.22, crisp), min(3.0 * v.tall.y / p.radius, 1.3)), shape);
+        float much = p.thick * shape;
+        thick += much;
+        heat += much * p.heat * sqrt(body) * (0.35 + 1.15 * n.g);  // soot on the outside and in the folds, fire in between
+        tint += much * p.tint;
+    }
+    if (thick > 0.0) { heat /= thick; tint /= thick; }
+    imageStore(gridOut, id + v.place.xyz, vec4(sqrt(clamp(thick / v.color0.w, 0.0, 1.0)), clamp(heat, 0.0, 1.0), clamp(tint, 0.0, 1.0), 0.0));
+}

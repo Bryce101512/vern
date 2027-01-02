@@ -15,9 +15,10 @@ find_program(GLSLC glslc
 set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 set(SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 file(MAKE_DIRECTORY "${SHADER_OUT}")
-set(SHADER_INCLUDES "${SHADER_DIR}/frame.glsl" "${SHADER_DIR}/light.glsl" "${SHADER_DIR}/surface.glsl" "${SHADER_DIR}/finish.glsl" "${SHADER_DIR}/metal.glsl")
+set(SHADER_INCLUDES "${SHADER_DIR}/frame.glsl" "${SHADER_DIR}/light.glsl" "${SHADER_DIR}/surface.glsl" "${SHADER_DIR}/finish.glsl" "${SHADER_DIR}/metal.glsl" "${SHADER_DIR}/smoke.glsl" "${SHADER_DIR}/smoke_seen.glsl")
 set(SHADER_OUTPUTS "")
-foreach(name world.vert world.frag sky.vert sky.frag object.vert object.frag shadow.vert shadow.frag puff.vert puff.frag person.vert glass.vert glass.frag depth.vert depth_copy.vert depth_person.vert gear.vert gear.frag depth_leaf.vert depth_leaf.frag car.vert depth_car.vert pane.frag letter.vert letter.frag)
+foreach(name world.vert world.frag sky.vert sky.frag object.vert object.frag shadow.vert shadow.frag puff.vert puff.frag person.vert glass.vert glass.frag depth.vert depth_copy.vert depth_person.vert gear.vert gear.frag depth_leaf.vert depth_leaf.frag car.vert depth_car.vert pane.frag letter.vert letter.frag
+        smoke_fill.comp smoke_light.comp smoke_shade.comp smoke_march.comp fog.comp fog_smooth.comp)
     add_custom_command(
         OUTPUT "${SHADER_OUT}/${name}.inc"
         COMMAND "${GLSLC}" --target-env=vulkan1.1 -O -mfmt=num -I "${SHADER_DIR}"
@@ -62,7 +63,7 @@ set_source_files_properties(render/models.S PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/render"
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/render/models.bin")
 # And the photographed surfaces and skies, made by tools/textures and tools/gear.
-file(GLOB PICTURES "${CMAKE_CURRENT_SOURCE_DIR}/render/*.vtex")
+file(GLOB PICTURES "${CMAKE_CURRENT_SOURCE_DIR}/render/*.vtex" "${CMAKE_CURRENT_SOURCE_DIR}/render/*.vox")
 set_source_files_properties(render/textures.S PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/render"
     OBJECT_DEPENDS "${PICTURES}")
@@ -74,6 +75,7 @@ add_library(vern SHARED
     audio/voice_chat.cpp
     game/effects.cpp
     game/effects_blast.cpp
+    game/smoke.cpp
     game/blast.cpp
     game/game_blasts.cpp
     game/tank.cpp
@@ -119,6 +121,8 @@ add_library(vern SHARED
     render/shaders_builtin.cpp
     render/shadow_maps.cpp
     render/shapes.cpp
+    render/smoke_plan.cpp
+    render/smoke_renderer.cpp
     render/text.cpp
     render/textures.cpp
     render/textures.S
