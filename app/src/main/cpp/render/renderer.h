@@ -10,18 +10,13 @@
 #include <vector>
 
 #include "../core/math.h"
-#include "draw_list.h"
 #include "../world/scene.h"
+#include "draw_list.h"
+#include "gpu.h"
+#include "shadow_maps.h"
 #include "visible.h"
 
 namespace vern {
-
-struct GraphicsDevice {
-    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
-    VkDevice device = VK_NULL_HANDLE;
-    uint32_t queueFamily = 0;
-    VkQueue queue = VK_NULL_HANDLE;
-};
 
 struct ShaderCode {
     const uint32_t* words = nullptr;
@@ -29,7 +24,8 @@ struct ShaderCode {
 };
 
 struct ShaderSet {
-    ShaderCode worldVert, worldFrag, skyVert, skyFrag, objectVert, objectFrag, shadowVert, shadowFrag, puffVert, puffFrag, modelVert, modelFrag;
+    ShaderCode worldVert, worldFrag, skyVert, skyFrag, objectVert, objectFrag, shadowVert, shadowFrag, puffVert, puffFrag, modelVert, modelFrag, personVert, glassVert, glassFrag,
+        depthVert, depthCopyVert, depthPersonVert, gearVert, gearFrag, depthLeafVert, depthLeafFrag;
 };
 
 // The shaders compiled into the app by CMake.
@@ -56,51 +52,53 @@ private:
     static constexpr VkFormat kDepthFormat = VK_FORMAT_D32_SFLOAT;
     static constexpr float kNearPlane = 0.05f;
 
-    struct Buffer {
-        VkBuffer handle = VK_NULL_HANDLE;
-        VkDeviceMemory memory = VK_NULL_HANDLE;
-    };
-    struct Image {
-        VkImage handle = VK_NULL_HANDLE;
-        VkDeviceMemory memory = VK_NULL_HANDLE;
-        VkImageView view = VK_NULL_HANDLE;
-    };
     struct Frame {
         VkCommandBuffer commands = VK_NULL_HANDLE;
         VkFence fence = VK_NULL_HANDLE;
         Buffer uniforms;
         void* mapped = nullptr;
-        VkDescriptorSet descriptors = VK_NULL_HANDLE;
+        VkDescriptorSet descriptors = VK_NULL_HANDLE, scopeDescriptors = VK_NULL_HANDLE;
+        int hour = -1;   // whose sky the descriptors point at
+        Buffer scopeUniforms;
+        void* scopeMapped = nullptr;
         Buffer moving;  // this frame's instances, then its contact shadows
         void* movingMapped = nullptr;
         Buffer cars;     // bodywork, a fixed stretch for each car
         void* carsMapped = nullptr;
+        Buffer bones;    // of everybody in view
+        void* bonesMapped = nullptr;
         uint32_t carVersion[DrawList::kMaxCars] = {};
     };
     struct ShapeRange {
         uint32_t firstIndex = 0, indexCount = 0;
         int32_t firstVertex = 0;
     };
-    enum class Layout { None, World, Object, Car, Shadow, Puff, Model };
+    enum class Layout { None, World, Object, Car, Shadow, Puff, Model, Person, Glass, GearFine, GearProps, Leaves, Depth, DepthObject, DepthModel, DepthPerson, DepthLeaves, Count };
+    // Something drawn several times over: where its triangles and its copies are.
+    struct Copies { ModelRange range; uint32_t first, count; };
+    // Trees and street furniture: models that never move, grouped by kind.
+    struct Standing { uint32_t gear; Instance copy; Vec3 centre; float radius, reach; };
 
-    bool findMemory(uint32_t typeBits, VkMemoryPropertyFlags wanted, uint32_t* index) const;
-    bool createBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkMemoryPropertyFlags props, Buffer* out);
-    void destroyBuffer(Buffer* b);
-    bool createAttachment(VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect, Image* out);
-    void destroyImage(Image* i);
-    bool createRenderPass(VkFormat colorFormat);
+    bool createRenderPass(VkFormat colorFormat, bool forScope, VkRenderPass* out);
+    bool createScope(VkFormat colorFormat);
     bool createFramebuffers(VkFormat colorFormat, const std::vector<VkImage>& targets);
+    bool createCommands();
+    bool createPictures();
     bool createFrames();
+    void describe(Frame& f, int hour);
     bool createPipelines(const ShaderSet& shaders);
-    bool createPipeline(const ShaderCode& vert, const ShaderCode& frag, Layout layout, VkPipeline* out);
+    bool createPipeline(const ShaderCode& vert, const ShaderCode* frag, Layout layout, VkPipeline* out);
+    bool placeScenery(const SceneMesh& scene);
     bool uploadScene(const SceneMesh& scene);
     bool uploadModels();
     bool upload(const void* vertices, VkDeviceSize vertexBytes, const void* indices, VkDeviceSize indexBytes, Buffer* vertexBuffer, Buffer* indexBuffer);
+    // Copies of every model that `seen` lets through, into this frame's instances.
+    template <class Seen> void gather(const DrawList& objects, Instance* instances, uint32_t* used, uint32_t limit, int coarser, const Seen& seen, std::vector<Copies>* solid, std::vector<Copies>* glass, std::vector<Copies>* gear) const;
+    template <class Seen> void gatherScenery(const DrawList& objects, Instance* instances, uint32_t* used, uint32_t limit, const Seen& seen, std::vector<Copies>* gear) const;
 
-    GraphicsDevice gpu_;
-    VkPhysicalDeviceMemoryProperties memory_{};
+    Gpu gpu_;
     VkExtent2D size_{};
-    VkRenderPass renderPass_ = VK_NULL_HANDLE;
+    VkRenderPass renderPass_ = VK_NULL_HANDLE, shadowPass_ = VK_NULL_HANDLE;
     Image msaaColor_, depth_;
     std::vector<VkImageView> targetViews_;
     std::vector<VkFramebuffer> framebuffers_;
@@ -108,18 +106,30 @@ private:
     VkDescriptorPool descriptorPool_ = VK_NULL_HANDLE;
     VkDescriptorSetLayout setLayout_ = VK_NULL_HANDLE;
     VkPipelineLayout pipelineLayout_ = VK_NULL_HANDLE;
-    VkPipeline worldPipeline_ = VK_NULL_HANDLE;
-    VkPipeline skyPipeline_ = VK_NULL_HANDLE;
-    VkPipeline objectPipeline_ = VK_NULL_HANDLE;
-    VkPipeline carPipeline_ = VK_NULL_HANDLE;  // the same, but both sides of the metal show
+    VkPipeline pipelines_[int(Layout::Count)] = {};  // None is the sky
+    VkPipeline pipeline(Layout l) const { return pipelines_[int(l)]; }
     uint32_t carFirstIndex_[3] = {};
-    VkPipeline modelPipeline_ = VK_NULL_HANDLE;
     ModelFile models_;
-    Buffer modelVertices_, modelIndices_;
-    VkPipeline shadowPipeline_ = VK_NULL_HANDLE;
-    VkPipeline puffPipeline_ = VK_NULL_HANDLE;
+    GearFile gear_;
+    PersonFile person_;
+    std::vector<Standing> scenery_;
+    Buffer modelVertices_, modelIndices_, personVertices_, personIndices_, gearVertices_, gearIndices_, sceneryCopies_;
+    Image gearPictures_[2][3];  // fine or for props; colour, slope, and the rest
+    // Photographs: what things are covered with, the sky, and what shiny things mirror.
+    Image surfaceColor_, surfaceNormal_, sky_, around_;
+    std::vector<VkImageView> skyAt_, aroundAt_;  // one for each hour
+    VkSampler repeat_ = VK_NULL_HANDLE, skySampler_ = VK_NULL_HANDLE, smooth_ = VK_NULL_HANDLE, compare_ = VK_NULL_HANDLE;
+    ShadowMap near_, far_, moving_;
+    int shadowHour_ = -1;
+    // The picture in a telescopic sight: drawn first, in a small pass of its own.
+    static constexpr uint32_t kScopeSize = 640;
+    Image scopeImage_;
+    VkRenderPass scopePass_ = VK_NULL_HANDLE;
+    VkFramebuffer scopeFramebuffer_ = VK_NULL_HANDLE;
+    bool scopeReady_ = false;
     std::vector<Chunk> chunks_;
-    std::vector<DrawRange> visible_;
+    std::vector<DrawRange> visible_, scoped_, shaded_;
+    std::vector<Copies> copies_, glass_, casters_, gearCopies_[3], gearCasters_[3];
     uint32_t trianglesDrawn_ = 0;
     ShapeRange shapes_[size_t(Shape::Count)];
     Buffer vertices_, indices_;

@@ -771,7 +771,7 @@ static void shootOut() {
     cheat.me = {};
     cheat.me.feet = b.game.player().feet();
     cheat.me.head = b.game.player().head();
-    for (int i = 0; i < 30; ++i) { cheat.shots.push_back({0, uint8_t(GunKind::Rifle), 1, b.head(), {0, 0, -1}}); cheat.hits.push_back({uint8_t(a.id), uint8_t(GunKind::Rifle), 1}); }
+    for (int i = 0; i < 30; ++i) { cheat.shots.push_back({0, uint8_t(GunKind::Rifle), 1, false, b.head(), {0, 0, -1}}); cheat.hits.push_back({uint8_t(a.id), uint8_t(GunKind::Rifle), 1}); }
     w.server.receive(b.id, cheat, w.now);
     w.run(0.5f);
     EXPECT(a.game.online().health() == 100);
@@ -824,7 +824,7 @@ static void explosives() {
         cheat.sequence = 1000000;
         cheat.me.feet = b.game.player().feet();
         cheat.me.head = b.game.player().head();
-        if (fire) cheat.shots.push_back({0, uint8_t(GunKind::Launcher), 1, b.head(), {0, 0, -1}});
+        if (fire) cheat.shots.push_back({0, uint8_t(GunKind::Launcher), 1, false, b.head(), {0, 0, -1}});
         cheat.blasts.push_back({BlastKind::Rocket, 0, kHeli, where});
         cheat.blasts.push_back({BlastKind::Grenade, 0, kHeli, where});
         w.server.receive(b.id, cheat, w.now);
@@ -894,7 +894,7 @@ static void tankTogether() {
     EXPECT(a.game.scorches() == marks + 1 || a.game.scorches() == b.game.scorches());
     // Nobody can fire an empty gun, or one they are not sitting at.
     ClientState cheat; cheat.sequence = 1000000; cheat.me.seat = uint8_t(Seat::TankDriver); cheat.me.head.position = seatEyes(Seat::TankDriver);
-    cheat.shots.push_back({0, uint8_t(GunKind::Cannon), 1, a.head(), {0, 0, 1}});
+    cheat.shots.push_back({0, uint8_t(GunKind::Cannon), 1, false, a.head(), {0, 0, 1}});
     cheat.blasts.push_back({BlastKind::Shell, 0, 0xff, a.head() + Vec3{0, 0, 9}});
     w.run(5);
     const size_t was = b.game.scorches();

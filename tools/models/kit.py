@@ -342,17 +342,19 @@ class Part:
                 for j in range(1, n-1): T.append((k, k+j, k+j+1) if s > 0 else (k, k+j+1, k+j))
         self.raw(V, N, T, look)
 
-    def sheet(self, f, nu, nv, look, crease=180, flip=False, both=False, wear=None):
+    def sheet(self, f, nu, nv, look, crease=180, flip=False, both=False, wear=None, out=None):
         """A smooth surface f(u, v) -> point, u and v from 0 to 1. Its outside is where dv x du... use flip if it comes out inside out."""
         u, v = np.meshgrid(np.linspace(0, 1, nu+1), np.linspace(0, 1, nv+1))
         P = np.array([f(a, b) for a, b in zip(u.ravel(), v.ravel())], float).reshape(nv+1, nu+1, 3)
-        self.grid(P, look, flip, both, wear)
+        self.grid(P, look, flip, both, wear, out=out)
 
-    def grid(self, P, look, flip=False, both=False, wear=None, closeu=False):
+    def grid(self, P, look, flip=False, both=False, wear=None, closeu=False, out=None):
+        """out: a point behind the surface, if which side is outside is not known."""
         P = np.asarray(P, float); nv, nu = P.shape[0], P.shape[1]
         if closeu: P = np.concatenate([P, P[:, :1]], 1); nu += 1
         N = np.zeros_like(P); T = []
         q = np.cross(P[:-1, 1:] - P[:-1, :-1], P[1:, :-1] - P[:-1, :-1]) + np.cross(P[1:, :-1] - P[1:, 1:], P[:-1, 1:] - P[1:, 1:])
+        if out is not None: flip = float((q * (P[:-1, :-1] - np.asarray(out, float))).sum()) < 0
         for a in (0, 1):
             for b in (0, 1): N[a:nv-1+a, b:nu-1+b] += q
         if closeu: s = N[:, 0] + N[:, -1]; N[:, 0] = N[:, -1] = s
@@ -436,3 +438,5 @@ def lamps(part, lights, floor=0.05):
             d = np.array(at) - P; r2 = (d ** 2).sum(1) + 0.02
             s += k * np.clip((d * N[:, :3]).sum(1) / np.sqrt(r2), 0, 1) / r2 + k * 0.12 / (r2 + 0.3)
         S[:, 2] = np.clip(np.maximum(S[:, 2], s), 0, 1)
+
+RETICLE, HOLOGRAM, EYEPIECE, BEAM = 13, 14, 15, 16   # only in models whose names end in "Glass": see shaders/glass.frag

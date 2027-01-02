@@ -2,10 +2,10 @@
 
 Native VR combat game for Meta Quest 3. C++20, OpenXR and Vulkan. No game engine.
 
-**Current stage: first combat.** You and up to seven others share Raven City in a private room, with
-guns you hold, aim and load by hand, cars that crumple, a jeep to drive and a helicopter to fly. Everyone sees each
+**Current stage: combat with vehicles.** You and up to seven others share Raven City in a private room, with
+guns you hold, aim and load by hand, grenades and rockets, cars that crumple, a jeep, a tank and a helicopter. Everyone sees each
 other's head, hands, body and movement, every loose object is shared, and you can talk to each other. A
-dedicated server hosts it all and decides who is hit. There are no computer-controlled enemies yet.
+dedicated server hosts it all and decides who is hit.
 
 ![Computer preview of the starting view](docs/preview.png)
 
@@ -21,6 +21,9 @@ dedicated server hosts it all and decides who is hit. There are no computer-cont
 | West (left) | Suburb with houses, then a forest with dirt tracks and a cabin |
 | East (right) | Warehouses, a factory, a container yard and a garage, then the military base with a hangar, barracks, watchtowers and a helicopter pad |
 | South (behind you) | The river, a bridge, and a farm |
+
+**TIME** in the menu goes from morning to day, evening and night, for everybody in the room. At night it is properly dark away from the street
+lamps: bring a flashlight. Headlights, flashlights and lasers light up what they shine on.
 
 About 30 buildings have rooms, stairs and furniture, including the red one on the left and the
 one on the right of the starting street; towers with flat painted windows are closed. You can
@@ -143,6 +146,12 @@ Steel plates along the street ring and fall when you hit them.
 | Look at the back of your left hand | Health, and rounds left |
 
 ![Fire and smoke from a rifle and a shotgun](docs/gunfire.png)
+
+### What you can fit
+
+A second table holds sights, a scope, a suppressor, a foregrip, a flashlight and a laser. Take one and hold it to your gun, or choose
+**GUN PARTS** in the menu. They click on, and everybody sees them. With one hand steadying the gun, the trigger of that hand switches the
+light and the laser. Take a sight or the suppressor off with your free hand.
 
 The shots, magazines and bolts are recordings of real guns, from Ben Jaszczak's [Free Firearm Sound Library](https://opengameart.org/content/the-free-firearm-sound-library),
 which its makers gave to the public domain (CC0). `tools/gun_recordings.py` shows how they were cut and mixed.
@@ -329,3 +338,16 @@ look for the **first** line beginning with `E`.
 install over each other. Never use it for a store release.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for how the code fits together and what comes next.
+
+## Where the pictures and models come from
+
+Everything below was given to the public domain (CC0) by the people who made it. Nobody asked to be named; thank you anyway.
+
+- Surfaces, skies, trees, the road barriers, hydrants, drums, tyres, bags, boxes, crates, air conditioners, utility boxes, fuel cans and the generator:
+  [Poly Haven](https://polyhaven.com) and [ambientCG](https://ambientcg.com).
+- The rifle's shape: *M4A1* by nisu, on [OpenGameArt](https://opengameart.org).
+- The soldiers' bodies: [MakeHuman](http://www.makehumancommunity.org). Their clothes and equipment were made for VERN.
+- Gun sounds: see [Guns](#guns).
+
+The other guns, the tank, the jeep, the helicopter, the cars and the buildings are made by the code in `tools/` and `app/src/main/cpp/world/`.
+No real maker's name or mark appears on anything.

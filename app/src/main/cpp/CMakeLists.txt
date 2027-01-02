@@ -15,9 +15,9 @@ find_program(GLSLC glslc
 set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/shaders")
 set(SHADER_OUT "${CMAKE_CURRENT_BINARY_DIR}/shaders")
 file(MAKE_DIRECTORY "${SHADER_OUT}")
-set(SHADER_INCLUDES "${SHADER_DIR}/frame.glsl" "${SHADER_DIR}/surface.glsl" "${SHADER_DIR}/finish.glsl")
+set(SHADER_INCLUDES "${SHADER_DIR}/frame.glsl" "${SHADER_DIR}/light.glsl" "${SHADER_DIR}/surface.glsl" "${SHADER_DIR}/finish.glsl")
 set(SHADER_OUTPUTS "")
-foreach(name world.vert world.frag sky.vert sky.frag object.vert object.frag shadow.vert shadow.frag puff.vert puff.frag model.vert model.frag)
+foreach(name world.vert world.frag sky.vert sky.frag object.vert object.frag shadow.vert shadow.frag puff.vert puff.frag model.vert model.frag person.vert glass.vert glass.frag depth.vert depth_copy.vert depth_person.vert gear.vert gear.frag depth_leaf.vert depth_leaf.frag)
     add_custom_command(
         OUTPUT "${SHADER_OUT}/${name}.inc"
         COMMAND "${GLSLC}" --target-env=vulkan1.1 -O -mfmt=num -I "${SHADER_DIR}"
@@ -49,9 +49,20 @@ set_source_files_properties(audio/recordings.S PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/audio"
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/audio/recordings.bin")
 # So are the detailed models, made by tools/models/build.py.
+set_source_files_properties(render/gear.S PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/render"
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/render/gear.bin")
+set_source_files_properties(render/soldier.S PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/render"
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/render/soldier.bin")
 set_source_files_properties(render/models.S PROPERTIES
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/render"
     OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/render/models.bin")
+# And the photographed surfaces and skies, made by tools/textures and tools/gear.
+file(GLOB PICTURES "${CMAKE_CURRENT_SOURCE_DIR}/render/*.vtex")
+set_source_files_properties(render/textures.S PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/render"
+    OBJECT_DEPENDS "${PICTURES}")
 add_library(vern SHARED
     audio/device.cpp
     audio/mixer.cpp
@@ -85,6 +96,8 @@ add_library(vern SHARED
     physics/helicopter.cpp
     game/seats.cpp
     game/gun_spec.cpp
+    game/gun_parts.cpp
+    game/game_parts.cpp
     game/game_guns.cpp
     physics/physics_world.cpp
     physics/soft_body.cpp
@@ -92,16 +105,25 @@ add_library(vern SHARED
     platform/mic_permission.cpp
     player/avatar.cpp
     player/player.cpp
+    player/rig.cpp
+    render/gpu.cpp
     render/models.cpp
+    render/gear.cpp
+    render/gear.S
+    render/soldier.S
     render/models.S
     render/renderer.cpp
     render/shaders_builtin.cpp
+    render/shadow_maps.cpp
     render/shapes.cpp
     render/text.cpp
+    render/textures.cpp
+    render/textures.S
     render/visible.cpp
     world/builder.cpp
     world/buildings.cpp
     world/city.cpp
+    world/furniture.cpp
     world/scene.cpp
     world/terrain.cpp
     xr/xr_app.cpp

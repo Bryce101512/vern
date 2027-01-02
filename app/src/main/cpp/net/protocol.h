@@ -15,7 +15,7 @@ namespace vern {
 
 // Raise this whenever the format or the prop list changes. The server turns
 // away headsets with a different number and they show "UPDATE NEEDED".
-inline constexpr uint16_t kProtocolVersion = 14;
+inline constexpr uint16_t kProtocolVersion = 15;
 
 inline constexpr int kMaxPlayers = 8;
 inline constexpr uint8_t kNobody = 0xff;
@@ -79,7 +79,7 @@ struct PropNet {
     uint8_t owner = kNobody;  // filled in by the server
     Pose pose;
     Vec3 velocity, spin;
-    uint8_t state = 0;        // guns: what is loaded, see GunState
+    uint16_t state = 0;       // guns: what is loaded and fitted, see GunState
 };
 
 // Short sounds caused by a player, heard by everyone.
@@ -98,6 +98,7 @@ struct ShotNet {
     uint8_t shooter = kNobody;   // filled in by the server
     uint8_t gun = 0;             // GunKind
     uint8_t seed = 0;            // scatters the pellets the same way for all
+    bool quiet = false;          // through a suppressor
     Vec3 from, direction;
 };
 // One of our bullets hit something that can be hurt. The server decides what it does.
@@ -129,7 +130,7 @@ enum class RejectReason : uint8_t {
 struct Reject { RejectReason reason = RejectReason::Full; };
 
 // Asked for with the menu, as bits of ClientState::ask.
-inline constexpr uint16_t kRespawnMe = 1, kRespawnHeli = 2, kStartMatch = 4, kEndMatch = 8, kSwitchTeam = 16, kBotsOn = 32, kBotsOff = 64, kRespawnTank = 128,
+inline constexpr uint16_t kRespawnMe = 1, kRespawnHeli = 2, kStartMatch = 4, kEndMatch = 8, kSwitchTeam = 16, kBotsOn = 32, kBotsOff = 64, kRespawnTank = 128, kNextHour = 512,
     kShellIn = 256;  // not from the menu: a shell has just gone into the tank's gun
 
 struct ClientState {
@@ -187,6 +188,7 @@ struct Snapshot {
     uint8_t yourLife = 0;      // goes up whenever the server wants you back at your spawn
     uint8_t gifts[2] = {kNoGift, kNoGift};  // guns to put on, when you get up in a match
     BotState bots = BotState::Unavailable;
+    uint8_t hour = 1;          // 0 morning, 1 day, 2 evening, 3 night
     MatchNet match;
 };
 

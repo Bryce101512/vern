@@ -5,7 +5,8 @@
 namespace vern {
 namespace {
 
-constexpr Color kTrack{0.115f, 0.085f, 0.050f};
+constexpr Stuff kTrack = stuff(Skin::Dirt, 1, {1, 1, 1}, Material::Ground);
+constexpr Stuff kWild = stuff(Skin::DryGrass, 0.62f, {1, 1, 1}, Material::Ground);
 
 // A 9 m wide road around the town. A rectangle with round corners.
 constexpr float kLoopX = 130.0f, kLoopNorth = -41.0f, kLoopSouth = 130.0f, kLoopCorner = 40.0f;
@@ -91,36 +92,31 @@ const CountryHills& countryHills() {
 
 void addTerrain(Builder& b) {
     const CountryHills& land = countryHills();
-    const uint32_t base = uint32_t(b.mesh.vertices.size());
-    for (size_t i = 0; i < land.points.size(); ++i) {
-        const Vec3 p = land.points[i];
-        const float e = 4.0f, shade = 0.85f + 0.3f * float(hash(uint32_t(i)) & 255) / 255.0f;
-        const bool bed = p.y < -0.5f;
-        const Vec3 n = normalize(Vec3{hillHeight(p.x - e, p.z) - hillHeight(p.x + e, p.z), 2 * e, hillHeight(p.x, p.z - e) - hillHeight(p.x, p.z + e)});
-        b.vertex(p, n, bed ? kTrack : Color{0.066f * shade, 0.085f * shade, 0.033f * shade}, Material::Grass);
-    }
-    for (size_t i = 0; i + 2 < land.triangles.size(); i += 3) {
-        const Vec3 p = land.points[land.triangles[i]];
+    const auto slope = [](Vec3 p) { const float e = 4.0f; return normalize(Vec3{hillHeight(p.x - e, p.z) - hillHeight(p.x + e, p.z), 2 * e, hillHeight(p.x, p.z - e) - hillHeight(p.x, p.z + e)}); };
+    for (size_t i = 0; i + 5 < land.triangles.size(); i += 6) {  // two triangles make one square
+        const Vec3 p = land.points[land.triangles[i]], q[4] = {p, land.points[land.triangles[i + 1]], land.points[land.triangles[i + 2]], land.points[land.triangles[i + 5]]};
+        const Vec3 n[4] = {slope(q[0]), slope(q[1]), slope(q[2]), slope(q[3])};
         const Anchor broad(b, {std::floor(p.x / 240) * 240 + 120, 0, std::floor(p.z / 240) * 240 + 120});  // open country needs no small squares
-        b.triangle(base + land.triangles[i], base + land.triangles[i + 1], base + land.triangles[i + 2]);
+        const float low = std::min({q[0].y, q[1].y, q[2].y, q[3].y}), k = 0.85f + 0.3f * float(hash(uint32_t(i)) & 255) / 255.0f;
+        b.patch(q, n, low < -0.5f ? kTrack : shade(kWild, k));
     }
 
     // Lawns around the buildings, in pieces small enough to show shadows.
-    b.quad({-175, 0, 178}, {350, 0, 0}, {0, 0, -518}, kGrass, Material::Grass, 4.5f);
-    b.quad({172, 0, 158}, {170, 0, 0}, {0, 0, -196}, kGrass, Material::Grass, 6.0f);
-    b.quad({-130, 0, 330}, {260, 0, 0}, {0, 0, -108}, kGrass, Material::Grass, 6.0f);
-    b.quad({-345, 0, 150}, {170, 0, 0}, {0, 0, -190}, kGrass, Material::Grass, 6.0f);
+    b.quad({-175, 0, 178}, {350, 0, 0}, {0, 0, -518}, kGrass, 5.0f);
+    b.quad({172, 0, 158}, {170, 0, 0}, {0, 0, -196}, kGrass, 6.0f);
+    b.quad({-130, 0, 330}, {260, 0, 0}, {0, 0, -108}, kGrass, 6.0f);
+    b.quad({-345, 0, 150}, {170, 0, 0}, {0, 0, -190}, kGrass, 6.0f);
 
-    b.quad({-900, kWaterLevel, kRiverZ + kRiverHalf}, {1800, 0, 0}, {0, 0, -2 * kRiverHalf}, {0.030f, 0.045f, 0.038f}, Material::Water, 36.0f);
+    b.quad({-900, kWaterLevel, kRiverZ + kRiverHalf}, {1800, 0, 0}, {0, 0, -2 * kRiverHalf}, Stuff{Skin::Plaster, {0.016f, 0.024f, 0.020f}, Material::Water}, 36.0f);
 }
 
 void addRoads(Builder& b) {
     float level = 0.004f;
     for (const Road& r : kRoads) {
         const bool alongX = r.x1 - r.x0 > r.z1 - r.z0;
-        const Color c = r.surface == Surface::Dirt ? kTrack : kAsphalt;
+        const Stuff c = r.surface == Surface::Dirt ? kTrack : &r - kRoads > 7 ? stuff(Skin::CrackedAsphalt, 1, {1, 1, 1}, Material::Road) : kAsphalt;
         level += 0.0006f;  // crossing roads must not flicker against each other
-        b.quad({r.x0, level, r.z1}, {r.x1 - r.x0, 0, 0}, {0, 0, r.z0 - r.z1}, c, Material::Asphalt, 2.2f);
+        b.quad({r.x0, level, r.z1}, {r.x1 - r.x0, 0, 0}, {0, 0, r.z0 - r.z1}, c, 2.6f);
         if (!r.lines) continue;
         const float middle = alongX ? (r.z0 + r.z1) * 0.5f : (r.x0 + r.x1) * 0.5f, half = alongX ? (r.z1 - r.z0) * 0.5f : (r.x1 - r.x0) * 0.5f;
         const float from = alongX ? r.x0 : r.z0, to = alongX ? r.x1 : r.z1;
@@ -131,17 +127,17 @@ void addRoads(Builder& b) {
             return true;
         };
         const auto line = [&](float a, float e, float side, float width) {
-            if (alongX) b.quad({a, 0.018f, side + width}, {e - a, 0, 0}, {0, 0, -2 * width}, kPaint, Material::Asphalt, 3.0f);
-            else b.quad({side - width, 0.018f, e}, {2 * width, 0, 0}, {0, 0, a - e}, kPaint, Material::Asphalt, 3.0f);
+            if (alongX) b.quad({a, 0.018f, side + width}, {e - a, 0, 0}, {0, 0, -2 * width}, kLine, 3.0f);
+            else b.quad({side - width, 0.018f, e}, {2 * width, 0, 0}, {0, 0, a - e}, kLine, 3.0f);
         };
         for (float a = from + 1.5f; a + 3 < to; a += 6) if (clear(a, middle) && clear(a + 3, middle)) line(a, a + 3, middle, 0.07f);
         for (float side : {middle - half + 0.4f, middle + half - 0.4f})
             for (float a = from; a < to - 0.1f; a += 6) if (clear(a, side) && clear(std::min(a + 6, to), side)) line(a, std::min(a + 6, to), side, 0.05f);
     }
     // Finer road surface near the starting point, where you look at it up close.
-    b.quad({-4.5f, 0.016f, 24}, {9, 0, 0}, {0, 0, -58}, kAsphalt, Material::Asphalt, 0.5f);
-    for (float z = 22.5f; z > -33; z -= 6) b.quad({-0.07f, 0.020f, z}, {0.14f, 0, 0}, {0, 0, -3}, kPaint, Material::Asphalt, 1.0f);
-    for (float x = -4.0f; x < 3.9f; x += 1.0f) b.quad({x, 0.020f, -32.6f}, {0.5f, 0, 0}, {0, 0, -2.4f}, kPaint, Material::Asphalt, 0.6f);  // crossing
+    b.quad({-4.5f, 0.016f, 24}, {9, 0, 0}, {0, 0, -58}, kAsphalt, 0.9f);
+    for (float z = 22.5f; z > -33; z -= 6) b.quad({-0.07f, 0.020f, z}, {0.14f, 0, 0}, {0, 0, -3}, kLine, 1.0f);
+    for (float x = -4.0f; x < 3.9f; x += 1.0f) b.quad({x, 0.020f, -32.6f}, {0.5f, 0, 0}, {0, 0, -2.4f}, kLine, 0.6f);  // crossing
 
     // The loop: walk around it from one end of Raven Avenue to the other.
     std::vector<Vec3> at, out;  // centre line and the direction away from town
@@ -169,44 +165,41 @@ void addRoads(Builder& b) {
     out.push_back({0, 0, -1});
 
     const auto crossing = [&](Vec3 p) { for (const Road& r : kRoads) if (inside(r, p.x, p.z, 1.0f)) return true; return false; };
-    const auto strip = [&](float from, float to, float y, int across, Color c, size_t first, size_t last) {
-        const uint32_t base = uint32_t(b.mesh.vertices.size()), row = uint32_t(across + 1);
-        for (size_t i = first; i <= last; ++i)
-            for (int k = 0; k <= across; ++k)
-                b.vertex(at[i] + out[i] * mixf(from, to, float(k) / float(across)) + Vec3{0, y, 0}, {0, 1, 0}, c, Material::Asphalt);
-        for (uint32_t i = 0; i < uint32_t(last - first); ++i)
-            for (uint32_t k = 0; k < uint32_t(across); ++k) {
-                const uint32_t a = base + i * row + k;
-                b.triangle(a, a + row, a + row + 1);
-                b.triangle(a, a + row + 1, a + 1);
+    const auto strip = [&](float from, float to, float y, int across, const Stuff& c, size_t first, size_t last) {
+        constexpr Vec3 up[4] = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
+        for (size_t i = first; i < last; ++i)
+            for (int k = 0; k < across; ++k) {
+                const auto point = [&](size_t j, int m) { return at[j] + out[j] * mixf(from, to, float(m) / float(across)) + Vec3{0, y, 0}; };
+                const Vec3 p[4] = {point(i, k), point(i + 1, k), point(i + 1, k + 1), point(i, k + 1)};
+                b.patch(p, up, c);
             }
     };
-    strip(-kLoopHalf, kLoopHalf, 0.003f, 4, kAsphalt, 0, at.size() - 1);
+    strip(-kLoopHalf, kLoopHalf, 0.003f, 3, kAsphalt, 0, at.size() - 1);
     for (size_t i = 0; i + 1 < at.size(); ++i) {
         for (float e : {-4.1f, 4.1f})
-            if (!crossing(at[i] + out[i] * e) && !crossing(at[i + 1] + out[i + 1] * e)) strip(e - 0.05f, e + 0.05f, 0.018f, 1, kPaint, i, i + 1);
-        if (i % 2 == 0 && !crossing(at[i]) && !crossing(at[i + 1])) strip(-0.07f, 0.07f, 0.018f, 1, kPaint, i, i + 1);
+            if (!crossing(at[i] + out[i] * e) && !crossing(at[i + 1] + out[i + 1] * e)) strip(e - 0.05f, e + 0.05f, 0.018f, 1, kLine, i, i + 1);
+        if (i % 2 == 0 && !crossing(at[i]) && !crossing(at[i + 1])) strip(-0.07f, 0.07f, 0.018f, 1, kLine, i, i + 1);
     }
     // Marker posts on the outside show the road's shape from a distance.
     for (size_t i = 3; i < at.size(); i += 5) {
         const Vec3 c = at[i] + out[i] * 5.6f;
         if (crossing(c)) continue;
-        const Color white{0.55f, 0.54f, 0.50f}, red{0.60f, 0.07f, 0.03f};
-        b.box({c.x - 0.05f, 0, c.z - 0.05f}, {c.x + 0.05f, 0.95f, c.z + 0.05f}, white, Material::Plain, white, Material::Plain, 1.0f, true, false);
-        b.box({c.x - 0.055f, 0.72f, c.z - 0.055f}, {c.x + 0.055f, 0.84f, c.z + 0.055f}, red, Material::Plain, red, Material::Plain, 1.0f, false, false);
+        const Stuff white = painted({0.55f, 0.54f, 0.50f}), red = painted({0.50f, 0.05f, 0.03f});
+        b.box({c.x - 0.05f, 0, c.z - 0.05f}, {c.x + 0.05f, 0.95f, c.z + 0.05f}, white, 1.0f, true, false);
+        b.box({c.x - 0.055f, 0.72f, c.z - 0.055f}, {c.x + 0.055f, 0.84f, c.z + 0.055f}, red, 1.0f, false, false);
     }
 
     // Bridge over the river: deck, pavements, railings and piers.
     const float z0 = kRiverZ - kRiverHalf - 1, z1 = kRiverZ + kRiverHalf + 1;
-    const Color stone{0.25f, 0.245f, 0.23f};
-    b.box({-6.2f, -0.55f, z0}, {6.2f, 0, z1}, stone, Material::Concrete, stone, Material::Concrete, 2.0f);
+    const Stuff stone = stuff(Skin::Concrete, 0.88f);
+    b.box({-6.2f, -0.55f, z0}, {6.2f, 0, z1}, stone, 2.0f);
     for (float side : {-1.0f, 1.0f}) {
-        b.box(lowest({side * 4.5f, 0, z0}, {side * 6.2f, 0, z0}), highest({side * 4.5f, 0.14f, z1}, {side * 6.2f, 0.14f, z1}), kPavement, Material::Concrete, 1.5f);
-        for (float y : {0.55f, 1.05f}) b.box({side * 6.05f - 0.04f, y - 0.04f, z0}, {side * 6.05f + 0.04f, y + 0.04f, z1}, kSteel, Material::Metal, 4.0f);
-        for (float z = z0 + 0.1f; z < z1; z += 2.22f) b.box({side * 6.05f - 0.05f, 0.14f, z - 0.05f}, {side * 6.05f + 0.05f, 1.05f, z + 0.05f}, kSteel, Material::Metal, 2.0f, false);
+        b.box(lowest({side * 4.5f, 0, z0}, {side * 6.2f, 0, z0}), highest({side * 4.5f, 0.14f, z1}, {side * 6.2f, 0.14f, z1}), kPavement, 1.5f);
+        for (float y : {0.55f, 1.05f}) b.box({side * 6.05f - 0.04f, y - 0.04f, z0}, {side * 6.05f + 0.04f, y + 0.04f, z1}, kSteel, 4.0f);
+        for (float z = z0 + 0.1f; z < z1; z += 2.22f) b.box({side * 6.05f - 0.05f, 0.14f, z - 0.05f}, {side * 6.05f + 0.05f, 1.05f, z + 0.05f}, kSteel, 2.0f, false);
         b.solid({side * 6.05f - 0.06f, 0, z0}, {side * 6.05f + 0.06f, 1.09f, z1});
     }
-    for (float z : {kRiverZ - 6, kRiverZ + 6}) b.box({-5.2f, kRiverBed - 0.5f, z - 0.6f}, {5.2f, -0.55f, z + 0.6f}, stone, Material::Concrete, 1.5f);
+    for (float z : {kRiverZ - 6, kRiverZ + 6}) b.box({-5.2f, kRiverBed - 0.5f, z - 0.6f}, {5.2f, -0.55f, z + 0.6f}, stone, 1.5f);
 }
 
 }  // namespace vern

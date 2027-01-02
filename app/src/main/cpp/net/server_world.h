@@ -71,7 +71,7 @@ private:
         PropNet heard;  // what its owner last said
         bool car = false;
         PropKind kind = PropKind::Crate;
-        uint8_t state = 0;    // guns: what is loaded
+        uint16_t state = 0;   // guns: what is loaded
         float lonely = 0;     // seconds lying about with nobody near
         uint8_t lastOwner = kNobody;
         double releasedAt = -10;
@@ -128,6 +128,8 @@ private:
     // Computer soldiers, in server_bots.cpp.
     Bot bots_[kMaxPlayers];
     bool wantBots_ = false;
+    uint8_t hour_ = 1;        // 0 morning, 1 day, 2 evening, 3 night
+    bool lampOn(int player) const;  // does a lamp or a shot give them away?
     double now_ = 0;
     int nextBot_ = 0;
     void stepBots(float dt, double now);

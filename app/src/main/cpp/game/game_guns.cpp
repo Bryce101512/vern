@@ -74,6 +74,7 @@ void Game::useGuns(const PlayerInput& input, float dt) {
         if (gunBusy_[i]) { player_.setBusy(i, false); gunBusy_[i] = false; }
     }
     const auto busy = [&](int i) { player_.setBusy(i, true); gunBusy_[i] = true; };
+    useParts();
     const bool button[2] = {input.reload, input.reloadRight};
     bool releases[2];
     for (int i = 0; i < 2; ++i) { releases[i] = button[i] && !reloadWas_[i]; reloadWas_[i] = button[i]; }
@@ -88,11 +89,16 @@ void Game::useGuns(const PlayerInput& input, float dt) {
         const bool tube = g.kind == GunKind::Launcher;  // no magazine and no bolt: a rocket is either in it or not
         if (hand < 0) {
             if (g.hand >= 0) {  // just let go: close to your body it is put away, at arm's length it falls
-                const Vec3 from = (inverse(belt) * g.pose).position;
-                const bool close = std::fabs(from.x) < 0.45f && std::fabs(from.z) < 0.42f && from.y > -0.45f && from.y < 0.75f;
+                const Vec3 from = (inverse(belt) * g.pose * Pose{spec.grip, {}}).position;  // where the hand was
+                const bool close = std::fabs(from.x) < 0.45f && std::fabs(from.z) < 0.40f && from.y > -0.45f && from.y < 0.75f;
                 if (worn_[slot] < 0 && close && length(physics_.velocity(body)) < 2.5f && online_.mayGrab(body)) {
                     worn_[slot] = int(k);
                     physics_.setMotion(body, true, false);
+                    GunState away = GunState::of(online_.state(g.prop));
+                    Fitted f = Fitted::of(away.parts);
+                    f.lightOn = f.laserOn = false;  // no shining out of your trousers
+                    away.parts = f.packed();
+                    online_.setState(g.prop, away.packed());
                     sound(WorldSoundKind::Grab, g.pose.position, 0.5f);
                 }
                 g.hand = g.support = g.boltHand = -1;
@@ -108,6 +114,8 @@ void Game::useGuns(const PlayerInput& input, float dt) {
 
         // ---------------------------------------------------------- in our hand
         GunState state = GunState::of(online_.state(g.prop));
+        Fitted fitted = Fitted::of(state.parts);
+        const Vec3 fore = forePlace(g.kind, fitted);
         const int other = 1 - hand;
         const HandState &h = player_.hand(hand), &o = player_.hand(other);
         if (g.hand != hand) {
@@ -127,7 +135,7 @@ void Game::useGuns(const PlayerInput& input, float dt) {
             g.support = -1;
         }
         if (fresh[other] && otherFree) {
-            const float toFore = length(o.pose.position - onGun(spec.fore)), toBolt = spec.pump || tube ? 9 : length(o.pose.position - onGun(spec.bolt));
+            const float toFore = length(o.pose.position - onGun(fore)), toBolt = spec.pump || tube ? 9 : length(o.pose.position - onGun(spec.bolt));
             const Vec3 atBelt = (inverse(belt) * o.pose).position;
             const float side = hand == 1 ? -1.0f : 1.0f;
             const bool pouch = length(atBelt - Vec3{side * 0.13f, -0.02f, -0.12f}) < 0.19f || length(atBelt - Vec3{0, 0.02f, -0.16f}) < 0.16f;
@@ -151,7 +159,7 @@ void Game::useGuns(const PlayerInput& input, float dt) {
         float pump = 0;
         if (g.support == other) {
             const Vec3 line = o.pose.position - h.pose.position;
-            const Vec3 natural = rotate(aim, spec.fore - spec.grip);
+            const Vec3 natural = rotate(aim, fore - spec.grip);
             if (length(line) > length(natural) + 0.30f) {
                 g.support = -1;
             } else {
@@ -160,6 +168,16 @@ void Game::useGuns(const PlayerInput& input, float dt) {
                 busy(other);
             }
         }
+
+        // The trigger of the steadying hand is the switch of the lamp and the laser.
+        const bool pressing = g.support == other && o.trigger > (switchWas_[other] ? 0.35f : 0.60f);
+        if (pressing && !switchWas_[other] && (fitted.light || fitted.laser)) {
+            fitted.nextSwitch();
+            state.parts = fitted.packed();
+            keyBuzz_[other] = 0.35f;
+            sound(WorldSoundKind::DryFire, o.pose.position, 0.35f);
+        }
+        switchWas_[other] = pressing;
 
         // Recoil settles by itself, faster with both hands.
         const bool steady = g.support >= 0;
@@ -243,17 +261,17 @@ void Game::useGuns(const PlayerInput& input, float dt) {
                 if (pressed) { sound(WorldSoundKind::DryFire, g.pose.position, 0.6f); keyBuzz_[hand] = 0.2f; }
             } else {
                 const Vec3 along = rotate(g.pose.rotation, {0, 0, -1});
-                Vec3 from = at(spec.muzzle);
+                Vec3 from = at(spec.muzzle + Vec3{0, 0, fitted.suppressor ? -kSuppressorLength : 0});
                 // Never through a wall the barrel is poking into.
                 const Vec3 eye = player_.head().position, reach = from - eye;
                 const float clear = physics_.raycast(eye, reach, length(reach), true);
                 if (clear < length(reach) - 0.01f) from = eye + normalize(reach) * std::max(0.0f, clear - 0.05f);
                 dice_ = dice_ * 1664525u + 1013904223u;
-                const ShotNet shot{kNobody, uint8_t(g.kind), uint8_t(dice_ >> 24), from, along};
+                const ShotNet shot{kNobody, uint8_t(g.kind), uint8_t(dice_ >> 24), fitted.suppressor, from, along};
                 spawnBullets(shot, -1);
                 online_.fire(shot);
                 flash(shot);
-                sound_.play(shotSound(g.kind), from, shotGain(g.kind) * 0.5f, 0.03f, 900);
+                sound_.play(shotSound(g.kind), from, shotGain(g.kind) * (shot.quiet ? 0.11f : 0.5f), 0.03f, shot.quiet ? 220 : 900);
                 state.chambered = false;
                 if (spec.pump) {
                     g.open = true;
@@ -262,7 +280,7 @@ void Game::useGuns(const PlayerInput& input, float dt) {
                     chamber();
                     g.open = !state.chambered;
                 }
-                const float kick = steady ? 0.45f : 1.0f, stray = float((dice_ >> 8) & 255) / 127.5f - 1;
+                const float kick = (steady ? fitted.grip ? 0.30f : 0.45f : 1.0f) * (fitted.suppressor ? 0.85f : 1.0f), stray = float((dice_ >> 8) & 255) / 127.5f - 1;
                 g.climb += spec.climb * kick;
                 g.aside += spec.climb * kick * 0.45f * stray;
                 g.shove = std::min(g.shove + spec.shove, 0.06f);
@@ -276,14 +294,15 @@ void Game::useGuns(const PlayerInput& input, float dt) {
         physics_.place(body, g.pose);
         const Quat gripTurn = conjugate(handToGun());
         player_.showHand(hand, {at(spec.grip), g.pose.rotation * gripTurn});
-        if (g.support >= 0) player_.showHand(other, {at(spec.fore + Vec3{0, g.kind == GunKind::Pistol ? 0 : -0.030f, spec.pump ? g.bolt * 0.085f : 0}), o.pose.rotation});
+        if (g.support >= 0) player_.showHand(other, {at(fore + Vec3{0, g.kind == GunKind::Pistol || fitted.grip ? 0 : -0.030f, spec.pump ? g.bolt * 0.085f : 0}), o.pose.rotation});
     }
 
     for (int i = 0; i < 2; ++i) {
         if (carrying_[i] < 0) continue;
         if (squeezed[i]) { busy(i); continue; }
         const Pose& at = player_.hand(i).pose;
-        if (carrying_[i] == int(GunKind::Cannon)) effects_.emptyShell(at.position, {}, at.position.y - physics_.raycast(at.position, {0, -1, 0}, 4) + 0.01f);
+        if (carrying_[i] >= kPartInHand) effects_.loosePart(at.position, at.rotation, {0.016f, 0.016f, 0.035f}, {0.04f, 0.041f, 0.044f}, physics_);
+        else if (carrying_[i] == int(GunKind::Cannon)) effects_.emptyShell(at.position, {}, at.position.y - physics_.raycast(at.position, {0, -1, 0}, 4) + 0.01f);
         else effects_.loosePart(at.position, at.rotation, {0.012f, 0.012f, 0.04f}, {0.022f, 0.023f, 0.022f}, physics_);
         carrying_[i] = -1;
     }
@@ -311,7 +330,7 @@ void Game::useNoseGuns(float dt) {
         const Vec3 along = rotate(craft.rotation, {0, 0, -1});
         for (; noseCool_ <= 0; noseCool_ += 1.0f / spec.perSecond) {
             dice_ = dice_ * 1664525u + 1013904223u;
-            const ShotNet shot{kNobody, uint8_t(GunKind::Nose), uint8_t(dice_ >> 24), (craft * Pose{{0, 0.56f, -1.80f}, {}}).position, along};
+            const ShotNet shot{kNobody, uint8_t(GunKind::Nose), uint8_t(dice_ >> 24), false, (craft * Pose{{0, 0.56f, -1.80f}, {}}).position, along};
             spawnBullets(shot, -1);
             noseFlash(shot);
             online_.fire(shot);
@@ -342,7 +361,8 @@ void Game::flash(const ShotNet& s) {
     const GunKind kind = GunKind(s.gun);
     if (kind == GunKind::Cannon) return cannonBlast(s);
     if (kind == GunKind::Launcher) { effects_.backblast(s.from - s.direction * 0.98f, s.direction); return; }
-    if (kind == GunKind::Shotgun) effects_.muzzle(s.from, s.direction, 1.7f, 2.0f);
+    if (s.quiet) effects_.muzzle(s.from, s.direction, 0.12f, 0.7f);
+    else if (kind == GunKind::Shotgun) effects_.muzzle(s.from, s.direction, 1.7f, 2.0f);
     else if (kind == GunKind::Pistol) effects_.muzzle(s.from, s.direction, 0.75f, 0.8f);
     else effects_.muzzle(s.from, s.direction, 1.0f, 1.0f);
     Gun* mine = nullptr;
@@ -430,7 +450,7 @@ void Game::flyBullets(float dt) {
             continue;
         }
         flash(s);
-        sound_.play(shotSound(GunKind(s.gun)), s.from, shotGain(GunKind(s.gun)), 0.04f, 900);
+        sound_.play(shotSound(GunKind(s.gun)), s.from, shotGain(GunKind(s.gun)) * (s.quiet ? 0.20f : 1.0f), 0.04f, s.quiet ? 220 : 900);
     }
     const Vec3 ear = player_.head().position;
     int loud = 0;
@@ -573,8 +593,8 @@ float Game::engineHealth(bool heli) const { return std::min(carDamage(heli ? hel
 
 void Game::drawGuns() {
     draw_.hurt = clampf(std::max(pain_ * 0.9f, (1 - float(online_.health()) / 100.0f) * 0.55f), 0, 1);
-    draw_.dark = dark_;
-    draw_.sun = bodySun_;
+    draw_.dark = std::max(dark_, hourFade_);
+    draw_.lamp = bodyLamp_;
     draw_.ambient = bodyAmbient_;
     for (int i = 0; i < 2; ++i) {
         if (carrying_[i] < 0) continue;
@@ -584,10 +604,14 @@ void Game::drawGuns() {
             drawShell(draw_, {hand.position - rotate(along, {0, 0.26f, 0}), along}, false);
             continue;
         }
+        if (carrying_[i] >= kPartInHand) {
+            drawPart(draw_, GunPart(carrying_[i] - kPartInHand), {hand.position + rotate(hand.rotation, {0, 0, -0.030f}), hand.rotation * handToGun()});
+            continue;
+        }
         drawMagazine(draw_, GunKind(carrying_[i]), {hand.position + rotate(hand.rotation, {0, 0, -0.055f}), hand.rotation * handToGun()});
     }
     const Vec3 eye = player_.head().position;
-    draw_.sun = 1;
+    draw_.lamp = 0;
     draw_.ambient = 1;
     for (const Bullet& b : bullets_) {  // a streak of light
         if (b.age < 0.008f) continue;
@@ -603,7 +627,7 @@ void Game::drawGuns() {
         const Vec3 side = normalize(cross(way, std::fabs(way.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0}));
         draw_.add(Shape::Cube, b.position - way * half, side * thick, cross(side, way) * thick, way * half, {1.0f, 0.62f, 0.22f, Material::Glow});
     }
-    draw_.sun = 0.4f;
+    draw_.lamp = 0;
     for (const BulletHole& h : holes_) {
         const Pose at = h.prop < props_.size() ? online_.propPose(h.prop) * h.place : h.place;
         if (length(at.position - eye) > 45) continue;
@@ -612,7 +636,7 @@ void Game::drawGuns() {
     for (size_t i = 0; i < targets_.size(); ++i) {
         const Target& t = targets_[i];
         if (length(t.base - eye) > 220) continue;
-        draw_.sun = targetSun_[i];
+        draw_.lamp = targetLamp_[i];
         draw_.ambient = 1;
         const Quat tip = about({1, 0, 0}, -1.35f * t.lean);
         const auto on = [&](Vec3 v) { return t.base + Vec3{0, 0.62f, 0} + rotate(tip, v); };

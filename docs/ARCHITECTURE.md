@@ -31,6 +31,7 @@ VERN/
   Dockerfile                      how Render builds it
   tests/                          tests that run on any computer
   scripts/                        install-and-run helpers
+  tools/                          make the models, pictures and sounds that are in render/ and audio/ (not needed to build the app)
   docs/
   .github/workflows/              cloud APK build
 ```
@@ -58,8 +59,8 @@ collision capsule follows your real head; if something blocks it, your head may 
 to 45 cm past it (so you can peek over cover) but never into a wall.
 
 The body is estimated from three tracked points: head and two hands. Arms and legs are
-solved as two-part limbs, and feet stay planted until a step is needed. It is drawn from
-about 200 stretched copies of four simple shapes, in four GPU calls.
+solved as two-part limbs, and feet stay planted until a step is needed. The soldier is one human figure whose
+skin follows 49 bones (`render/person_rig.h`, `shaders/person.vert`), in three levels of detail.
 
 ## How multiplayer works
 
@@ -99,6 +100,20 @@ district has what) and `builder.cpp` (baked light, shared between cores, and map
   come late, and returns when there is time to spare.
 
 Not in yet: hiding what is behind a building, and foveated rendering.
+
+## How it is lit and drawn
+
+Light is worked out the way it behaves, not painted on (`shaders/light.glsl`): every surface has a colour, a roughness and a share of metal.
+
+- **The hour** (`render/sky_light.h`, made by `tools/textures/sky.py` from a photographed sky) gives the sun, the light from the rest of the sky, what shiny things
+  mirror, the haze and the camera's exposure.
+- **Shadows** come from three maps (`render/shadow_maps.cpp`): a sharp one around you that is only redrawn when you have walked nine metres, one of the whole
+  city for each hour, and one for everything that moves, redrawn every frame.
+- **Pictures** are packed for the headset's GPU (ASTC). `surfaces_*.vtex` has 36 materials for the city; `gear_*.vtex` covers guns, soldiers, trees and street furniture,
+  each with a colour, a slope, and crevices, roughness and metal in one. They are mapped straight from the library file, so nothing is unpacked at start-up.
+- **Trees and furniture** (`world/furniture.cpp`) are copies of a few models in a buffer of their own, in three levels of detail. Leaves cover part of a pixel at their edges, sway, and let
+  sunlight through from behind.
+- **Lamps**: street lamps and ceiling lights are baked into the map; flashlights and headlights are worked out for each pixel, six at most.
 
 ## How damage works
 

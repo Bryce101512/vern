@@ -100,7 +100,7 @@ void ServerWorld::botSenses(int id) {
         if (!there(o) || !o.placed || o.health <= 0 || o.team == me.team) continue;
         const Vec3 head = (seatSpace(o.state) * o.state.head).position, way = head - eyes;
         const float far = length(way);
-        if (far > kSight) continue;
+        if (far > kSight * (hour_ == 3 && !lampOn(i) ? 0.35f : hour_ == 2 ? 0.8f : 1.0f)) continue;  // they cannot see in the dark either
         const bool angry = i == me.hurtBy && b.lost > 1;
         if (dot(way, ahead) < 0.35f * far && far > 9 && !angry && i != b.foe) continue;
         if (!canSee(eyes, o.state) || smokeBetween(eyes, head)) continue;
@@ -251,7 +251,7 @@ void ServerWorld::botShoots(int id, double now) {
     const Vec3 to = normalize(b.foeAt - muzzle), side = normalize(cross(to, {0, 1, 0})), up = cross(side, to);
     const Vec3 along = normalize(to + side * b.missX + up * b.missY);
 
-    ShotNet shot{uint8_t(id), uint8_t(GunKind::Rifle), uint8_t(b.dice >> 24), muzzle, along};
+    ShotNet shot{uint8_t(id), uint8_t(GunKind::Rifle), uint8_t(b.dice >> 24), false, muzzle, along};
     for (Player& p : players_) if (p.connected && p.toWatch.size() < kMaxShots) p.toWatch.push_back(shot);
     const Vec3 end = muzzle + along * 160;
     const PhysicsWorld::Strike wall = physics_.bullet(muzzle, end);

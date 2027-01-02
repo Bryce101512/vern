@@ -19,9 +19,9 @@ constexpr float kThrowHelp = 1.4f, kFastest = 21.0f;  // arms in VR stop short, 
 void drawGrenade(DrawList& out, PropKind kind, Pose at, uint8_t state) {
     const bool frag = kind == PropKind::Frag;
     const float top = frag ? 0.0325f : 0.049f;
-    out.model(frag ? Model::GrenadeFrag : Model::GrenadeSmoke, at);
-    if (state <= kPinOut) out.model(Model::GrenadeLever, at * Pose{{0, top, 0}, {}});
-    if (state <= kPinIn) out.model(Model::GrenadeRing, at * Pose{{0, top + 0.016f, 0}, {}});
+    out.model(frag ? Gear::FragBody : Gear::SmokeBody, at);
+    if (state <= kPinOut) out.model(Gear::SafetyLever, at * Pose{{0, top, 0}, {}});
+    if (state <= kPinIn) out.model(Gear::SafetyRing, at * Pose{{0, top + 0.016f, 0}, {}});
 }
 
 // Where along a to b does it enter this box? 2 if it does not.
@@ -257,7 +257,7 @@ void Game::drawBlasts(float dt) {
     const Vec3 eye = player_.head().position;
     for (const Scorch& s : scorches_)
         if (length(s.at - eye) < 90) draw_.shadow(s.at, s.size, s.size, {1, 0, 0}, 0.88f);
-    draw_.sun = bodySun_;
+    draw_.lamp = bodyLamp_;
     draw_.ambient = bodyAmbient_;
     if (!down_)
         for (int k = 0; k < kGrenadesEach; ++k)
@@ -269,7 +269,7 @@ void Game::drawBlasts(float dt) {
         const Pose at = online_.propPose(k);
         const float far = length(at.position - eye);
         if (far > 60) continue;
-        draw_.sun = p.sun;
+        draw_.lamp = p.lamp;
         draw_.ambient = p.ambient;
         drawGrenade(draw_, p.kind, at, state);
         bool inHand = false;
@@ -284,7 +284,8 @@ void Game::drawBlasts(float dt) {
                 drawText(draw_, "!", at.position + Vec3{0, 0.30f, 0}, right, {0, 1, 0}, 0.10f + far * 0.012f, {1.0f, 0.10f, 0.03f, Material::Glow});
         }
     }
-    draw_.sun = draw_.ambient = 1;
+    draw_.lamp = 0;
+    draw_.ambient = 1;
     for (const Rocket& r : rockets_) {
         if (r.ended) continue;
         const Vec3 way = normalize(r.velocity);

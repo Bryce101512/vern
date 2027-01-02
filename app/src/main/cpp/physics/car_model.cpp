@@ -691,7 +691,7 @@ CarDamage assessDamage(const CarModel& model, const SoftBody& metal) {
     right /= float(std::max(nr, 1));
     d.front = std::max(0.0f, (left + right) * 0.5f);
     d.rear = std::max(0.0f, rear / float(std::max(nb, 1)));
-    d.engine = 1 - clampf((d.front - 0.10f) / 0.55f, 0, 1);
+    d.engine = 1 - clampf((d.front - 0.08f) / 0.42f, 0, 1);
     d.pull = clampf((right - left) * 0.16f, -0.09f, 0.09f);
     for (int k = 0; k < 4; ++k) d.flat[k] = wheel[k] > 0.34f;
     // Brittle things break where the metal under them has moved unevenly.

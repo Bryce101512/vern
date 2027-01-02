@@ -10,7 +10,9 @@
 #include "../core/math.h"
 #include "../physics/car_model.h"
 #include "../world/scene.h"
+#include "gear.h"
 #include "models.h"
+#include "person_rig.h"
 
 namespace vern {
 
@@ -21,7 +23,7 @@ enum class Shape : uint8_t { Cube, RoundedBox, Sphere, Cylinder, Count };
 struct Instance {
     float rows[3][4];
     uint8_t color[4];
-    uint8_t surface[4];  // sun visibility, ambient, material, taper (width at +Y end / width at -Y end)
+    uint8_t surface[4];  // lamp light, sky seen, material, taper (width at +Y end / width at -Y end)
 };
 static_assert(sizeof(Instance) == 56);
 
@@ -56,6 +58,20 @@ struct Coat {
     float burnt = 0;
 };
 
+// The hour: which sky (render/sky_light.h), how much of a night it is, and how far the street lamps are up.
+struct Daylight {
+    int hour = 1;  // morning, day, evening, night
+    float night = 0, lamps = 0;
+};
+
+// A flashlight or a headlight. It really lights what it shines on.
+struct SpotLight {
+    Vec3 from, along;
+    Vec3 color{9, 9.3f, 10};
+    float reach = 45;      // metres
+    float halfAngle = 0.30f;
+};
+
 // A car's bodywork: one of the meshes in physics/car_model.h, as bent as it is now.
 struct CarDraw {
     uint8_t model = 0;       // 0 jeep, 1 sedan, 2 helicopter
@@ -63,12 +79,25 @@ struct CarDraw {
     uint32_t version = 0;
     const std::vector<Vertex>* vertices = nullptr;
     Pose pose;
-    float sun = 1, ambient = 1;
+    float lamp = 0, ambient = 1;
     Paint paints[kCarParts];
     bool hidden[kCarParts] = {};
 };
 
+// Where one of a person's bones has taken the cloth and skin around it: three rows.
+struct BoneMatrix { float rows[3][4]; };
+
+struct PersonDraw {
+    BoneMatrix bones[kBones];
+    Vec3 centre;              // for leaving out people who are not in view
+    Coat coat;                // camouflage: the side he is on
+    float lamp = 0, ambient = 1;
+    bool shown[kPersonParts] = {true, true, true};
+    uint8_t lod[kPersonParts] = {};
+};
+
 struct DrawList {
+    static constexpr size_t kMaxPeople = 16;
     static constexpr size_t kMaxCars = 12;
     static constexpr size_t kCarVertices = 4096;
     static constexpr size_t kMaxInstances = 6144;
@@ -77,11 +106,19 @@ struct DrawList {
 
     std::vector<Instance> shapes[size_t(Shape::Count)];
     std::vector<Instance> models[kModels][kLods];
+    std::vector<Instance> gear[kGears][kLods];
+    std::vector<PersonDraw> people;
     std::vector<ContactShadow> shadows;
     std::vector<Puff> puffs;  // furthest first
     std::vector<CarDraw> cars;
-    float sun = 1.0f;      // light applied to whatever is added next
-    float ambient = 0.9f;
+    static constexpr size_t kMaxLights = 6;
+    std::vector<SpotLight> lights;
+    Daylight day;
+    // What a telescopic sight shows, drawn into its eyepiece. Off when nobody looks through one.
+    struct Scope { bool on = false; Pose from; float halfAngle = 0.052f; } scope;
+    // For whatever is added next. The sun finds its own way, with shadows; these are
+    // the light of lamps, and how much of the sky is seen from there.
+    float lamp = 0, ambient = 0.9f;
     float hurt = 0, dark = 0;  // 0 to 1: red edges, and everything fading out
     float smoke = 0;       // 0 to 1: your head is inside a cloud of it
     Vec3 eye;              // where it will be seen from, for leaving out what is too small to see
@@ -90,9 +127,13 @@ struct DrawList {
     void clear() {
         for (auto& s : shapes) s.clear();
         for (auto& m : models) for (auto& lod : m) lod.clear();
+        for (auto& g : gear) for (auto& lod : g) lod.clear();
+        people.clear();
         shadows.clear();
         puffs.clear();
         cars.clear();
+        lights.clear();
+        scope.on = false;
         space = {};
         smoke = 0;
     }
@@ -106,26 +147,36 @@ struct DrawList {
         const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
         Instance i{{{x.x, y.x, z.x, center.x}, {x.y, y.y, z.y, center.y}, {x.z, y.z, z.z, center.z}},
                    {byte(p.r), byte(p.g), byte(p.b), 255},
-                   {byte(sun), byte(ambient), uint8_t(p.material), byte(taper)}};
+                   {byte(lamp), byte(ambient), uint8_t(p.material), byte(taper)}};
         shapes[size_t(shape)].push_back(i);
     }
     void add(Shape shape, Pose pose, Vec3 half, Paint p, float taper = 1.0f) {
         add(shape, pose.position, rotate(pose.rotation, {half.x, 0, 0}), rotate(pose.rotation, {0, half.y, 0}),
             rotate(pose.rotation, {0, 0, half.z}), p, taper);
     }
+    // How far away something looks: nearer through a telescopic sight.
+    float nearness(Vec3 world) const {
+        const Vec3 way = world - eye;
+        const float far = length(way);
+        return scope.on && dot(way, rotate(scope.from.rotation, {0, 0, -1})) > far * 0.985f ? far * 0.25f : far;
+    }
     // Which version of a model to draw: what matters is how large it looks.
-    int lodOf(Model m, Vec3 world) const {
-        const float far = length(world - eye), r = kModelRadius[int(m)];
-        return far < 1.5f + r * 7.0f ? 0 : far < 5.0f + r * 26.0f ? 1 : 2;
+    static int lodFor(float far, float radius) { return far < 1.5f + radius * 7.0f ? 0 : far < 5.0f + radius * 26.0f ? 1 : 2; }
+    int lodOf(Model m, Vec3 world) const { return lodFor(nearness(world), kModelRadius[int(m)]); }
+    static Instance copyAt(Pose at, const Coat& coat, Vec3 scale, float lamp, float ambient) {
+        const Vec3 x = rotate(at.rotation, {scale.x, 0, 0}), y = rotate(at.rotation, {0, scale.y, 0}), z = rotate(at.rotation, {0, 0, scale.z});
+        const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
+        return {{{x.x, y.x, z.x, at.position.x}, {x.y, y.y, z.y, at.position.y}, {x.z, y.z, z.z, at.position.z}},
+                {byte(coat.paint.x), byte(coat.paint.y), byte(coat.paint.z), coat.camouflage},
+                {byte(lamp), byte(ambient), byte(coat.burnt), 0}};
     }
     void model(Model m, Pose at, const Coat& coat = {}, int lod = -1, Vec3 scale = {1, 1, 1}) {
         at = space * at;
-        if (lod < 0) lod = lodOf(m, at.position);
-        const Vec3 x = rotate(at.rotation, {scale.x, 0, 0}), y = rotate(at.rotation, {0, scale.y, 0}), z = rotate(at.rotation, {0, 0, scale.z});
-        const auto byte = [](float v) { return uint8_t(clampf(v, 0, 1) * 255.0f + 0.5f); };
-        models[int(m)][lod].push_back({{{x.x, y.x, z.x, at.position.x}, {x.y, y.y, z.y, at.position.y}, {x.z, y.z, z.z, at.position.z}},
-                                       {byte(coat.paint.x), byte(coat.paint.y), byte(coat.paint.z), coat.camouflage},
-                                       {byte(sun), byte(ambient), byte(coat.burnt), 0}});
+        models[int(m)][lod < 0 ? lodOf(m, at.position) : lod].push_back(copyAt(at, coat, scale, lamp, ambient));
+    }
+    void model(Gear g, Pose at, const Coat& coat = {}, int lod = -1, Vec3 scale = {1, 1, 1}) {
+        at = space * at;
+        gear[int(g)][lod < 0 ? lodFor(nearness(at.position), kGearRadius[int(g)]) : lod].push_back(copyAt(at, coat, scale, lamp, ambient));
     }
     void ball(Vec3 c, float r, Paint p) { add(Shape::Sphere, c, {r, 0, 0}, {0, r, 0}, {0, 0, r}, p); }
 

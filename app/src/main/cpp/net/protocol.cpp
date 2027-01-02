@@ -33,12 +33,12 @@ public:
         const bool moving = length(p.velocity) + length(p.spin) > 1e-4f;
         u8(moving);
         if (moving) { vec(p.velocity); vec(p.spin); }
-        u8(p.state);
+        u16(p.state);
     }
     void shots(const std::vector<ShotNet>& list) {
         u8(uint8_t(list.size()));
         for (const ShotNet& s : list) {
-            u8(s.shooter); u8(s.gun); u8(s.seed);
+            u8(s.shooter); u8(uint8_t(s.gun | (s.quiet ? 0x80 : 0))); u8(s.seed);
             vec(s.from);
             for (float v : {s.direction.x, s.direction.y, s.direction.z}) u16(uint16_t(int16_t(clampf(v, -1, 1) * 32767.0f)));
         }
@@ -124,7 +124,7 @@ public:
         p.owner = u8();
         p.pose = pose();
         if (u8()) { p.velocity = vec(); p.spin = vec(); }
-        p.state = u8();
+        p.state = u16();
         return p;
     }
     void shots(std::vector<ShotNet>* list) {
@@ -134,6 +134,8 @@ public:
         for (size_t i = 0; i < n && ok_; ++i) {
             ShotNet s;
             s.shooter = u8(); s.gun = u8(); s.seed = u8();
+            s.quiet = (s.gun & 0x80) != 0;
+            s.gun &= 0x7f;
             if (s.gun >= uint8_t(GunKind::Count)) ok_ = false;
             s.from = vec();
             for (float* v : {&s.direction.x, &s.direction.y, &s.direction.z}) *v = float(int16_t(u16())) / 32767.0f;
@@ -257,7 +259,7 @@ Bytes encode(const Snapshot& m) {
     w.car(m.jeep);
     w.heli(m.heli);
     w.tank(m.tank);
-    w.u8(m.yourTeam); w.u8(m.yourLife); w.u8(m.gifts[0]); w.u8(m.gifts[1]); w.u8(uint8_t(m.bots));
+    w.u8(m.yourTeam); w.u8(m.yourLife); w.u8(m.gifts[0]); w.u8(m.gifts[1]); w.u8(uint8_t(m.bots)); w.u8(m.hour);
     w.u8(uint8_t(m.match.phase));
     if (m.match.phase != MatchPhase::Off) {
         w.u16(m.match.secondsLeft); w.u16(m.match.score[0]); w.u16(m.match.score[1]); w.u8(m.match.winner);
@@ -363,8 +365,10 @@ bool decode(const Bytes& b, Snapshot* m) {
     m->heli = r.heli();
     m->tank = r.tank();
     m->yourTeam = r.u8(); m->yourLife = r.u8(); m->gifts[0] = r.u8(); m->gifts[1] = r.u8();
-    const uint8_t bots = r.u8(), phase = r.u8();
-    if (m->yourTeam > 1 || bots > 2 || phase > 2) r.fail();
+    const uint8_t bots = r.u8();
+    m->hour = r.u8();
+    const uint8_t phase = r.u8();
+    if (m->yourTeam > 1 || bots > 2 || phase > 2 || m->hour > 3) r.fail();
     m->bots = BotState(bots);
     m->match = {};
     m->match.phase = MatchPhase(phase);

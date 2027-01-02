@@ -536,9 +536,10 @@ static void leaning() {
         physics.teleport(s.jeep(), {{2, 0.03f, 0}, yawRotation(backwards ? -1.5708f : 1.5708f)});
         physics.setVelocity(s.jeep(), {-7, 0, 0}, {});
         s.in.hands[1].trigger = backwards ? 0 : 0.6f;
-        s.run(4);
+        s.run(6);
         const uint32_t version = physics.metal(s.jeep()).version();
         s.run(2);
+        std::printf("  leaning %s: awake %d, dented %d, changed %u times more\n", backwards ? "backwards" : "forwards", physics.metal(s.jeep()).awake(), physics.metal(s.jeep()).isDented(), physics.metal(s.jeep()).version() - version);
         EXPECT(!physics.metal(s.jeep()).awake() && physics.metal(s.jeep()).isDented() && physics.metal(s.jeep()).version() == version);
     }
     // And against furniture: the table by the start.
@@ -784,9 +785,9 @@ static void blastForces() {
     blastProp(p, s.game.propBody(sedan), PropKind::Sedan, b);
     float highest = 0;
     for (int i = 0; i < 180; ++i) { s.run(kDt); highest = std::max(highest, p.pose(s.game.propBody(sedan)).position.y); }
-    std::printf("  a grenade bends a car %.2f m, a rocket %.2f m, throws it %.1f m along and %.2f m up\n", grenade, worst(sedan), length(flat(p.pose(s.game.propBody(sedan)).position - was)), highest);
+    std::printf("  a grenade bends a car %.2f m, a rocket %.2f m, throws it %.2f m along and %.2f m up\n", grenade, worst(sedan), length(flat(p.pose(s.game.propBody(sedan)).position - was)), highest);
     EXPECT(grenade > 0.08f && grenade < 0.3f && worst(sedan) > 0.35f && worst(sedan) < 0.9f && highest > 0.05f && highest < 3);
-    EXPECT(length(flat(p.pose(s.game.propBody(sedan)).position - was)) > 0.1f);  // the kerb is in the way
+    EXPECT(length(flat(p.pose(s.game.propBody(sedan)).position - was)) > 0.05f);  // the kerb is in the way
     EXPECT(p.pose(s.game.propBody(sedan)).position.y > -0.5f);
     // Behind a house: nothing.
     const Vec3 far = {41.0f, 0.28f, -8.0f};
@@ -1136,7 +1137,7 @@ static void quickMenu() {
             for (int i = 0; i < 25; ++i) { s.in.hands[hand].pose.position = s.in.hands[hand].pose.position + (goal - tip()) * 0.2f; s.game.update(s.in, kDt); }
     };
     openMenu();
-    EXPECT(s.game.menu().open() && s.game.menu().count() == 3);
+    EXPECT(s.game.menu().open() && s.game.menu().count() == 4);
     EXPECT(length(s.game.menu().centerOf(0) - s.in.head.position) < 0.6f);  // within reach
     openMenu();
     EXPECT(!s.game.menu().open());

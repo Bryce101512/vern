@@ -147,7 +147,7 @@ void Game::useCannon(float dt) {
     const float clear = physics_.raycast(gun.position, along, tank::kBarrel + 0.05f, true);
     if (clear < tank::kBarrel) from = gun.position + along * std::max(0.0f, clear - 0.1f);
     dice_ = dice_ * 1664525u + 1013904223u;
-    const ShotNet shot{kNobody, uint8_t(GunKind::Cannon), uint8_t(dice_ >> 24), from, along};
+    const ShotNet shot{kNobody, uint8_t(GunKind::Cannon), uint8_t(dice_ >> 24), false, from, along};
     online_.fire(shot);
     online_.setLoaded(false);
     launchRocket(shot, -1);
@@ -229,8 +229,8 @@ void Game::drawTank(float dt) {
     sound_.tank(s);
     if (far > 420) return;
 
-    tankSun_ = mixf(tankSun_, sunAt(pose.position + Vec3{0, 2.3f, 0}), easing(8.0f, dt));
-    draw_.sun = tankSun_;
+    tankLamp_ = mixf(tankLamp_, lampAt(pose.position + Vec3{0, 2.3f, 0}), easing(8.0f, dt));
+    draw_.lamp = tankLamp_;
     draw_.ambient = ambientAt(pose.position + Vec3{0, 2.3f, 0});
     Tank::Look look;
     std::copy(std::begin(taken), std::end(taken), std::begin(look.occupied));

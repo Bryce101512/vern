@@ -10,6 +10,7 @@
 #include "room_code.h"
 #include "blast.h"
 #include "effects.h"
+#include "gun_parts.h"
 #include "guns.h"
 #include "helicopter.h"
 #include "jeep.h"
@@ -71,7 +72,7 @@ private:
         PropKind kind;
         BodyId body;
         Pose home;
-        float sun = 1.0f, ambient = 1.0f;
+        float lamp = 0, ambient = 1.0f;
         float quiet = 0;   // seconds until it may make another sound
     };
 
@@ -135,12 +136,25 @@ private:
     void drawSedans(float dt);
     void useWrench(float dt);
     float ambientAt(Vec3 point) const;
-    float sunAt(Vec3 point) const;
+    float lampAt(Vec3 point) const;
+    void followHour(float dt);
+    void useParts();
+    void fitPart(const Gun& gun, GunPart part, bool on);
+    const Gun* gunToFit() const;
+    void drawLights();
+    void lookThrough();
+    void drawBench();
 
     PhysicsWorld physics_;
     Player player_;
     Avatar avatar_;
     Online online_;
+    Daylight day_;
+    float hourFade_ = 0;  // 0 to 1 and back: your eyes close while the sun jumps
+    bool hourSeen_ = false, fitting_ = false;  // fitting_: the menu shows what goes on the gun
+    bool switchWas_[2] = {};
+    std::vector<SceneMesh::LampSpot> lamps_;
+    float benchLamp_ = 0;
     Soundscape sound_;
     Mixer* mixer_ = nullptr;
     std::unique_ptr<VoiceChat> voice_;
@@ -151,22 +165,22 @@ private:
     HeliFlight flight_;
     HeliNet heliBefore_;
     bool ranHeli_ = false, helpWasDown_ = false;
-    float heliSun_ = 1, tipped_ = 0;
+    float heliLamp_ = 0, tipped_ = 0;
     size_t heliCar_ = 0;       // its place in cars_
     Tank tank_;
     size_t tankCar_ = 0;
     bool switchWasDown_ = true, cannonPulled_ = true;
-    float cannonCool_ = 0, crunchQuiet_ = 0, tankSun_ = 1, tankHealth_ = 1, turretWas_ = 0;
+    float cannonCool_ = 0, crunchQuiet_ = 0, tankLamp_ = 0, tankHealth_ = 1, turretWas_ = 0;
     float wheelsOut_[2][tank::kWheels] = {};
     bool exitWasDown_ = false, shiftWasDown_ = false, wasSqueezing_[2] = {};
     float flipped_ = 0;        // seconds the jeep has been lying on its side
-    float jeepSun_ = 1, sincePlacard_ = 99;
+    float jeepLamp_ = 0, sincePlacard_ = 99;
     Effects effects_;
     std::vector<Gun> guns_;
     std::vector<Bullet> bullets_;
     std::deque<BulletHole> holes_;
     std::vector<Target> targets_;
-    std::vector<float> targetSun_;
+    std::vector<float> targetLamp_;
     int worn_[2] = {-1, -1};       // guns put away: hip, back
     int carrying_[2] = {-1, -1};   // a magazine for this kind of gun, in that hand
     bool gripWas_[2] = {}, gunBusy_[2] = {}, reloadWas_[2] = {};
@@ -217,8 +231,8 @@ private:
     size_t playersBefore_ = 0;
     DrawList draw_;
     std::vector<Prop> props_;
-    float bodySun_ = 1.0f, bodyAmbient_ = 1.0f;
-    float handSun_[2] = {1.0f, 1.0f};
+    float bodyLamp_ = 0, bodyAmbient_ = 1.0f;
+    float handLamp_[2] = {};
     size_t nextProp_ = 0;
 };
 

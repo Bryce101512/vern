@@ -171,9 +171,9 @@ void Tank::draw(DrawList& out, Pose pose, const TankNet& state, const Look& look
     recoil_ = std::max(0.0f, recoil_ - dt * (recoil_ > 0.85f ? 1.2f : 1.9f));
     const Coat armour{kArmour, 2, look.health <= 0 ? 1.0f : 0.0f};
     const Pose outer = out.space;
-    const float sun = out.sun, sky = out.ambient, far = length(pose.position - out.eye);
-    const auto outdoors = [&] { out.sun = sun; out.ambient = sky; };
-    const auto indoors = [&] { out.sun = 0; out.ambient = kInsideLight; };
+    const float lamp = out.lamp, sky = out.ambient, far = length(pose.position - out.eye);
+    const auto outdoors = [&] { out.lamp = lamp; out.ambient = sky; };
+    const auto indoors = [&] { out.lamp = 0; out.ambient = kInsideLight; };
     out.space = pose;
     out.model(Model::TankHull, {}, armour);
 

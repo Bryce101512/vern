@@ -201,7 +201,7 @@ void Game::drawSedans(float dt) {
         Car& car = cars_[k];
         const Pose pose = online_.propPose(car.prop);
         if (length(pose.position - player_.head().position) > 260) continue;
-        draw_.sun = props_[car.prop].sun;
+        draw_.lamp = props_[car.prop].lamp;
         draw_.ambient = props_[car.prop].ambient;
         drawSedan(draw_, uint8_t(k), pose, physics_.metal(props_[car.prop].body), car.skin, kPaints[(k - 1) % 9]);
         const float engine = car.skin.damage().engine;
@@ -275,8 +275,8 @@ void Game::drawJeep(float dt) {
     const VehicleNet state = online_.jeep();
     const Vec3 velocity = online_.propVelocity(kJeep);
     const float speed = dot(velocity, rotate(car.rotation, {0, 0, -1}));
-    jeepSun_ = mixf(jeepSun_, sunAt(car.position + Vec3{0, 1.9f, 0}), easing(8.0f, dt));
-    draw_.sun = jeepSun_;
+    jeepLamp_ = mixf(jeepLamp_, lampAt(car.position + Vec3{0, 1.9f, 0}), easing(8.0f, dt));
+    draw_.lamp = jeepLamp_;
     draw_.ambient = ambientAt(car.position + Vec3{0, 1.9f, 0});
     bool taken[kSeats + 1];
     seatsTaken(taken);

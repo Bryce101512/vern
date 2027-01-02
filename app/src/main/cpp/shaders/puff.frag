@@ -1,7 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "frame.glsl"
-#include "surface.glsl"
 
 layout(location = 0) in vec2 inPlace;
 layout(location = 1) flat in vec4 inColor;
@@ -36,7 +35,8 @@ void main() {
     vec2 p = inPlace * 1.7 + inKind.y * 61.0;
     float n = valueNoise(p) * 0.65 + valueNoise(p * 2.7 + 5.0) * 0.35;
     float density = clamp((1.0 - d * d) * (0.35 + 1.15 * n) - 0.10, 0.0, 1.0) * shown;
-    vec3 light = mix(vec3(0.42, 0.46, 0.52), vec3(1.55, 1.42, 1.22), clamp(0.5 + 0.35 * inPlace.y + 0.3 * n, 0.0, 1.0));
+    vec3 soft = frame.soft[0].rgb + frame.soft[1].rgb * 0.5;
+    vec3 light = mix(soft * 0.75, soft + frame.sunlight.rgb * 0.42, clamp(0.5 + 0.35 * inPlace.y + 0.3 * n, 0.0, 1.0)) + 0.01;
     vec3 c = cameraResponse(mix(inColor.rgb * light, inHaze.rgb, inHaze.a));
     outColor = vec4(withMood(c, gl_FragCoord.xy) * density, density);
 }

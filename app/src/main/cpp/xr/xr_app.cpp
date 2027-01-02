@@ -145,8 +145,12 @@ bool XrApp::createVulkanDevice() {
     features.pNext = &multiview;
     vkGetPhysicalDeviceFeatures2(gpu_.physicalDevice, &features);
     if (!multiview.multiview) { VLOGE("The GPU does not support multiview"); return false; }
+    VkPhysicalDeviceFeatures used{};  // enable only what we use
+    gpu_.anisotropy = features.features.samplerAnisotropy == VK_TRUE;
+    used.samplerAnisotropy = features.features.samplerAnisotropy;
+    used.textureCompressionASTC_LDR = features.features.textureCompressionASTC_LDR;
     multiview = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MULTIVIEW_FEATURES};
-    multiview.multiview = VK_TRUE;  // enable only what we use
+    multiview.multiview = VK_TRUE;
 
     const float priority = 1.0f;
     VkDeviceQueueCreateInfo queueInfo{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
@@ -155,6 +159,7 @@ bool XrApp::createVulkanDevice() {
     queueInfo.pQueuePriorities = &priority;
     VkDeviceCreateInfo deviceInfo{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     deviceInfo.pNext = &multiview;
+    deviceInfo.pEnabledFeatures = &used;
     deviceInfo.queueCreateInfoCount = 1;
     deviceInfo.pQueueCreateInfos = &queueInfo;
     auto xrDeviceInfo = xrStruct<XrVulkanDeviceCreateInfoKHR>(XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR);

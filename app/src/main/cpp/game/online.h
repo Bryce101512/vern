@@ -32,7 +32,7 @@ public:
         Vec3 headInWorld() const { return (space * state.head).position; }
         Avatar avatar;
         BodyId outline = kNoBody;
-        float sun = 1.0f;
+        float lamp = 0;
     };
 
     void start(Link* link, PhysicsWorld* physics, std::vector<BodyId> props);
@@ -78,8 +78,8 @@ public:
     int hurtBy() const { return joined_ && !history_.empty() ? history_.back().hurtBy : kNobody; }
     float wear(int motor) const { return joined_ && !history_.empty() ? history_.back().wear[motor] / 255.0f : wear_[motor]; }  // see motorOf
     void wearAlone(int motor, float by) { if (!joined_) wear_[motor] = clampf(wear_[motor] + by, 0, 1); }
-    uint8_t state(size_t index) const;                // guns: what is loaded
-    void setState(size_t index, uint8_t state) { props_[index].state = state; }
+    uint16_t state(size_t index) const;               // guns: what is loaded
+    void setState(size_t index, uint16_t state) { props_[index].state = state; }
     void wear(std::vector<BodyId> bodies) { worn_ = std::move(bodies); }  // put away on our body: still ours
     int serverState(size_t index) const { const PropNet* n = newest(index); return n ? n->state : -1; }
     bool hasOther(size_t index) const;  // somebody else has taken it
@@ -92,6 +92,8 @@ public:
     // The match, as the server tells it. Alone there is none.
     MatchNet match() const { return joined_ && !history_.empty() ? history_.back().match : MatchNet{}; }
     BotState bots() const { return joined_ && !history_.empty() ? history_.back().bots : BotState::Unavailable; }
+    int hour() const { return joined_ && !history_.empty() ? history_.back().hour : hourAlone_; }  // 0 morning, 1 day, 2 evening, 3 night
+    void nextHour() { if (joined_) ask_ |= kNextHour; else hourAlone_ = (hourAlone_ + 1) % 4; }
     int team() const { return joined_ && !history_.empty() ? history_.back().yourTeam : 0; }
     int life() const { return joined_ && !history_.empty() ? history_.back().yourLife : -1; }
     int gift(int slot) const { return joined_ && !history_.empty() ? history_.back().gifts[slot] : kNoGift; }
@@ -102,6 +104,7 @@ public:
     const std::vector<std::unique_ptr<Remote>>& others() const { return others_; }
 
 private:
+    int hourAlone_ = 1;
     struct Prop {
         BodyId body = kNoBody;
         bool ours = true;            // offline, everything is ours
@@ -115,7 +118,7 @@ private:
         uint32_t sentShape = 0;      // version of the bodywork the server has
         float sinceShape = 0;
         bool grenade = false;
-        uint8_t state = 0;
+        uint16_t state = 0;
     };
     void sendShapes(float dt, Prop* only = nullptr);
 

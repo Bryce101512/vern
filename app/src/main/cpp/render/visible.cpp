@@ -23,7 +23,7 @@ float distanceToBox(Vec3 p, Vec3 lo, Vec3 hi) {
     return length(d);
 }
 
-void findVisible(const std::vector<Chunk>& chunks, const Mat4 viewProj[2], Vec3 eye, std::vector<DrawRange>* out) {
+void findVisible(const std::vector<Chunk>& chunks, const Mat4 viewProj[2], Vec3 eye, std::vector<DrawRange>* out, float nearDetail) {
     struct Seen { float distance; uint32_t chunk; };
     static thread_local std::vector<Seen> seen;
     seen.clear();
@@ -40,9 +40,11 @@ void findVisible(const std::vector<Chunk>& chunks, const Mat4 viewProj[2], Vec3 
     };
     for (const Seen& s : seen) {
         const Chunk& c = chunks[s.chunk];
-        const size_t extra = s.distance < kNearDetail ? size_t(Detail::Near) : size_t(Detail::Far);
+        const size_t extra = s.distance < nearDetail ? size_t(Detail::Near) : size_t(Detail::Far);
+        const size_t fine = s.distance < nearDetail * (kCloseDetail / kNearDetail) ? size_t(Detail::Close) : size_t(Detail::Beyond);
         add(c.first[0], c.count[0]);
         add(c.first[extra], c.count[extra]);
+        add(c.first[fine], c.count[fine]);
     }
 }
 

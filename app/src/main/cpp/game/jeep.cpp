@@ -120,7 +120,7 @@ void drawSedan(DrawList& out, uint8_t slot, Pose pose, const SoftBody& metal, co
     car.version = skin.version();
     car.vertices = &skin.vertices();
     car.pose = pose;
-    car.sun = out.sun;
+    car.lamp = out.lamp;
     car.ambient = out.ambient;
     const CarDamage& d = skin.damage();
     for (size_t p = 0; p < kCarParts; ++p) { car.paints[p] = paint; car.hidden[p] = d.gone[p]; }
@@ -165,7 +165,7 @@ void Jeep::draw(DrawList& out, Pose pose, const VehicleNet& state, const SoftBod
     car.version = skin.version();
     car.vertices = &skin.vertices();
     car.pose = pose;
-    car.sun = out.sun;
+    car.lamp = out.lamp;
     car.ambient = out.ambient;
     for (size_t p = 0; p < kCarParts; ++p) car.paints[p] = kBody;
     const auto set = [&](CarPart p, Paint c) { car.paints[size_t(p)] = c; };

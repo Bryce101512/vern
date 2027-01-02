@@ -80,7 +80,18 @@ std::vector<MenuItem> Game::menuItems() const {
             if (m.points[k].owner == team + 1) items.push_back({MenuChoice(int(MenuChoice::Spawn1) + k), kStrongpoints[k].name, blue, spawnChoice_ == k + 1});
         return items;
     }
+    if (const Gun* gun = fitting_ ? gunToFit() : nullptr) {
+        const Fitted f = Fitted::of(GunState::of(online_.state(gun->prop)).parts);
+        std::vector<MenuItem> items;
+        for (int p = 0; p < kGunParts; ++p)
+            if (partFits(GunPart(p), gun->kind)) items.push_back({MenuChoice(int(MenuChoice::Part0) + p), std::string(partName(GunPart(p))) + (f.has(GunPart(p)) ? " - TAKE OFF" : ""), f.has(GunPart(p)) ? green : blue, f.has(GunPart(p))});
+        items.push_back({MenuChoice::PartsDone, "DONE", sand});
+        return items;
+    }
+    static const char* const kHourNames[] = {"MORNING", "DAY", "EVENING", "NIGHT"};
     std::vector<MenuItem> items{{MenuChoice::RespawnMe, "RESPAWN ME", green}, {MenuChoice::RespawnHelicopter, "RESPAWN HELICOPTER", blue}, {MenuChoice::RespawnTank, "RESPAWN TANK", blue}};
+    if (gunToFit()) items.push_back({MenuChoice::GunParts, "GUN PARTS", sand});
+    items.push_back({MenuChoice::NextHour, std::string("TIME - ") + kHourNames[online_.hour()], sand});
     if (!online_.joined()) return items;
     if (m.phase == MatchPhase::Off) items.push_back({MenuChoice::StartMatch, "START MATCH", sand});
     else items.push_back({MenuChoice::EndMatch, "END MATCH", red});
@@ -93,7 +104,7 @@ std::vector<MenuItem> Game::menuItems() const {
 void Game::drawMatch() {
     const MatchNet m = online_.match();
     const Vec3 eye = player_.head().position;
-    draw_.sun = 1;
+    draw_.lamp = 0;
     draw_.ambient = 1;
     if (m.phase != MatchPhase::Off) {
         for (int k = 0; k < kPoints; ++k) {

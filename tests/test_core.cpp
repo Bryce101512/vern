@@ -61,17 +61,17 @@ static void testScene(const char* dumpPath) {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     std::printf("world: %zu vertices, %zu triangles, built in %.0f ms\n", s.vertices.size(), s.indices.size() / 3, ms);
     EXPECT(s.indices.size() % 3 == 0);
-    EXPECT(s.indices.size() / 3 < 1100000);                 // whole map, in memory
+    EXPECT(s.indices.size() / 3 < 1600000);                 // whole map, in memory
     bool inRange = true, windingOk = true, finite = true;
     int lit = 0, shadowed = 0, wrong = 0;
     for (uint32_t i : s.indices) inRange &= i < s.vertices.size();
     EXPECT(inRange);
     for (const Vertex& v : s.vertices) {
         finite &= std::isfinite(v.position[0]) && std::isfinite(v.position[1]) && std::isfinite(v.position[2]);
-        if (v.normal[1] > 120) (v.surface[0] > 127 ? lit : shadowed)++;
+        if (v.normal[1] > 120) (v.surface[1] > 200 ? lit : shadowed)++;
     }
     EXPECT(finite);
-    EXPECT(lit > 1000 && shadowed > 1000);                  // the sun bake did something
+    EXPECT(lit > 1000 && shadowed > 1000);                  // open ground, and corners that see little sky
     for (size_t i = 0; i < s.indices.size(); i += 3) {
         const Vertex* t[3] = {&s.vertices[s.indices[i]], &s.vertices[s.indices[i + 1]], &s.vertices[s.indices[i + 2]]};
         const auto P = [&](int k) { return Vec3{t[k]->position[0], t[k]->position[1], t[k]->position[2]}; };
@@ -97,7 +97,7 @@ static void testScene(const char* dumpPath) {
 static void testVisibility() {
     const SceneMesh s = buildRavenCity(false);
     size_t total = 0;
-    for (const Chunk& c : s.chunks) total += c.count[0] + c.count[1] + c.count[2];
+    for (const Chunk& c : s.chunks) for (const uint32_t n : c.count) total += n;
     EXPECT(total == s.indices.size());
     const FovTan fov{-1.28f, 0.84f, 0.90f, -1.11f}, other{-0.84f, 1.28f, 0.90f, -1.11f};  // like a Quest 3
     const struct { const char* name; Vec3 at; } spots[] = {{"start", {0, 1.65f, 0}}, {"downtown", {0, 1.65f, -131}}, {"roof", {16, 11.5f, 15}}, {"suburb", {-65, 1.65f, 20}},
@@ -121,8 +121,8 @@ static void testVisibility() {
             if (turn % 4) continue;
             int missing = 0;
             for (const Chunk& c : s.chunks) {
-                const size_t extra = distanceToBox(spot.at, c.lo, c.hi) < kNearDetail ? 1 : 2;
-                for (size_t part : {size_t(0), extra})
+                const float far = distanceToBox(spot.at, c.lo, c.hi);
+                for (size_t part : {size_t(0), size_t(far < kNearDetail ? 1 : 2), size_t(far < kCloseDetail ? 3 : 4)})
                     for (uint32_t i = c.first[part]; i < c.first[part] + c.count[part]; i += 3) {
                         bool in = false;
                         for (uint32_t k = 0; k < 3; ++k) {

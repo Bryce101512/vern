@@ -2,7 +2,6 @@
 #extension GL_EXT_multiview : require
 #extension GL_GOOGLE_include_directive : require
 #include "frame.glsl"
-#include "surface.glsl"
 
 // Puff in render/draw_list.h, one per quad: smoke, dust, sparks and flames.
 layout(location = 0) in vec4 inCenterSize;
@@ -33,7 +32,6 @@ void main() {
     // Thin out instead of filling your eyes. Small wisps can come closer than big clouds.
     outColor.a *= smoothstep(min(0.3, 0.06 + inCenterSize.w), min(2.4, 0.24 + inCenterSize.w * 6.0), dist - inCenterSize.w * 0.5);
     outKind = inShape.yz;
-    float haze = 1.0 - exp(-dist * 0.0032 * exp(-max(world.y, 0.0) * 0.012));
-    outHaze = vec4(skyColor(normalize(vec3(-v.x, 0.03, -v.z)), frame.sunAndTime.xyz) * 0.92, haze);
+    outHaze = vec4(hazeColor(-v), 1.0 - exp(-dist * frame.sky.y * exp(-max(world.y, 0.0) * 0.012)));
     gl_Position = frame.viewProj[gl_ViewIndex] * vec4(world, 1.0);
 }

@@ -28,10 +28,11 @@ void Game::start(const SceneMesh& scene, Link* link, unsigned spawn) {
     };
     player_.oneHanded = [this](BodyId body) { return isGrenadeBody(body); };
     std::fill(std::begin(thrownBy_), std::end(thrownBy_), int8_t(-1));
-    for (const Vec3& at : kTargets) { targets_.push_back({at}); targetSun_.push_back(sunAt(at + Vec3{0, kPlateHeight, 0})); }
+    for (const Vec3& at : kTargets) { targets_.push_back({at}); targetLamp_.push_back(lampAt(at + Vec3{0, kPlateHeight, 0})); }
     link_ = link;
     online_.start(link, &physics_, bodies);
     sound_.start(mixer_, &physics_, scene.trees);
+    lamps_ = scene.lamps;
 }
 
 void Game::addSound(Mixer* mixer, Microphone* microphone) {
@@ -104,12 +105,6 @@ void Game::playSounds(const PlayerInput& input, float dt) {
     voice_->capture(players > 0, [this](const Bytes& speech) { online_.sendSpeech(speech); });
 }
 
-float Game::sunAt(Vec3 point) const {
-    // Starts a little toward the sun so an object does not shade itself.
-    const Vec3 sun = sunDirection();
-    return physics_.raycast(point + sun * 0.05f, sun, 60.0f, true) >= 60.0f ? 1.0f : 0.0f;
-}
-
 float Game::ambientAt(Vec3 point) const {  // dimmer under a roof
     const float above = physics_.raycast(point, {0, 1, 0}, 9.0f, true);
     return above >= 9.0f ? 1.0f : mixf(0.55f, 0.9f, clampf((above - 2) / 7, 0, 1));
@@ -165,7 +160,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
         body.handTracked[i] = h.tracked;
         body.grip[i] = h.grip;
         body.trigger[i] = h.trigger;
-        handSun_[i] = mixf(handSun_[i], inTank(Seat(player_.seat())) ? 0 : sunAt(h.pose.position), easing(12.0f, dt));
+        handLamp_[i] = mixf(handLamp_[i], inTank(Seat(player_.seat())) ? 0 : lampAt(h.pose.position), easing(12.0f, dt));
     }
     body.groundY = seated ? seatFloor(Seat(player_.seat())) : player_.feet().y;
     body.seated = seated;
@@ -195,9 +190,11 @@ void Game::update(const PlayerInput& wanted, float dt) {
 
     draw_.clear();
     draw_.eye = player_.head().position;
+    followHour(dt);
+    lookThrough();
     const Vec3 chest = player_.head().position + Vec3{0, -0.35f, 0};
-    bodySun_ = mixf(bodySun_, inTank(Seat(player_.seat())) ? 0 : sunAt(chest), easing(12.0f, dt));
-    draw_.sun = bodySun_;
+    bodyLamp_ = mixf(bodyLamp_, inTank(Seat(player_.seat())) ? 0 : lampAt(chest), easing(12.0f, dt));
+    draw_.lamp = bodyLamp_;
     bodyAmbient_ = mixf(bodyAmbient_, ambientAt(chest), easing(8.0f, dt));
     draw_.ambient = bodyAmbient_;
     draw_.space = space;
@@ -207,7 +204,7 @@ void Game::update(const PlayerInput& wanted, float dt) {
     // Each prop's sunlight is refreshed in turn: cheap, and never noticeable.
     if (!props_.empty()) {
         nextProp_ = (nextProp_ + 1) % props_.size();
-        props_[nextProp_].sun = sunAt(online_.propPose(nextProp_).position);
+        props_[nextProp_].lamp = lampAt(online_.propPose(nextProp_).position);
         props_[nextProp_].ambient = ambientAt(online_.propPose(nextProp_).position + Vec3{0, 0.1f, 0});
     }
     for (size_t i = 0; i < props_.size(); ++i) if (!isCar(props_[i].kind) && !isGrenade(props_[i].kind)) drawProp(i);
@@ -221,9 +218,11 @@ void Game::update(const PlayerInput& wanted, float dt) {
     drawMatch();
     menu_.draw(draw_, player_.rig());
     drawGuns();
+    drawBench();
     drawBlasts(dt);
     effects_.update(dt);
     effects_.draw(draw_, player_.head().position);
+    drawLights();
 
     if (seated) return;  // the car's own shadow covers it
     // Soft shadow under the body.
@@ -238,14 +237,19 @@ void Game::drawOthers(float dt) {
     const Vec3 eye = player_.head().position;
     for (auto& o : online_.others()) {
         const PlayerNet& n = o->state;
-        o->sun = mixf(o->sun, inTank(Seat(o->state.seat)) ? 0 : sunAt(o->headInWorld() + Vec3{0, -0.3f, 0}), easing(12.0f, dt));
-        draw_.sun = o->sun;
+        o->lamp = mixf(o->lamp, inTank(Seat(o->state.seat)) ? 0 : lampAt(o->headInWorld() + Vec3{0, -0.3f, 0}), easing(12.0f, dt));
+        draw_.lamp = o->lamp;
         draw_.ambient = ambientAt(o->headInWorld());
         draw_.space = o->space;
         o->avatar.draw(Online::bodyOf(*o), draw_);
         if (n.bot && n.health && length(n.feet - eye) < 130) {  // theirs is not one of the guns lying about
             const Quat aim = n.hands[1].pose.rotation * handToGun();
-            drawGun(draw_, GunKind::Rifle, {n.hands[1].pose.position - rotate(aim, gunSpec(GunKind::Rifle).grip), aim}, GunState::full(GunKind::Rifle), 0);
+            GunState bots = GunState::full(GunKind::Rifle);
+            Fitted f;
+            f.sight = uint8_t(1 + o->id % 2);
+            f.light = f.lightOn = day_.lamps > 0.5f;
+            bots.parts = f.packed();
+            drawGun(draw_, GunKind::Rifle, {n.hands[1].pose.position - rotate(aim, gunSpec(GunKind::Rifle).grip), aim}, bots, 0);
         }
         draw_.space = {};
 
@@ -335,7 +339,14 @@ void Game::useMenu(const PlayerInput& input, float dt) {
     if (choice == MenuChoice::RespawnTank && Seat(player_.seat()) != Seat::TankDriver)
         for (const auto& o : online_.others())
             if (inTank(Seat(o->state.seat))) { menu_.say("SOMEONE IS IN IT"); return; }
-    if (choice >= MenuChoice::SpawnBase) { spawnChoice_ = int(choice) - int(MenuChoice::SpawnBase); return; }
+    if (choice >= MenuChoice::SpawnBase && choice <= MenuChoice::Spawn3) { spawnChoice_ = int(choice) - int(MenuChoice::SpawnBase); return; }
+    if (choice == MenuChoice::GunParts || choice == MenuChoice::PartsDone) { fitting_ = choice == MenuChoice::GunParts && gunToFit(); return; }
+    if (choice >= MenuChoice::Part0) {
+        const GunPart part = GunPart(int(choice) - int(MenuChoice::Part0));
+        if (const Gun* gun = gunToFit()) fitPart(*gun, part, !Fitted::of(GunState::of(online_.state(gun->prop)).parts).has(part));
+        return;
+    }
+    if (choice == MenuChoice::NextHour) { online_.nextHour(); return; }
     chosen_ = choice;  // carried out at the start of the next frame
     const char* said = "";
     switch (choice) {
@@ -467,7 +478,7 @@ void Game::drawProp(size_t index) {
     const Vec3 half = propHalfSize(p.kind);
     const Paint paint = paintOf(p.kind);
     const auto at = [&](Vec3 v) { return Pose{pose.position + rotate(pose.rotation, v), pose.rotation}; };
-    draw_.sun = p.sun;
+    draw_.lamp = p.lamp;
     draw_.ambient = p.ambient;
     const Paint dark{paint.r * 0.55f, paint.g * 0.55f, paint.b * 0.55f};
     switch (p.kind) {

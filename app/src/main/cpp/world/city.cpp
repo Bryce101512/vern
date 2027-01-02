@@ -7,11 +7,19 @@
 namespace vern {
 namespace {
 
-constexpr Color kTowerWalls[] = {{0.32f, 0.27f, 0.21f}, {0.23f, 0.235f, 0.24f}, {0.27f, 0.105f, 0.07f}, {0.36f, 0.34f, 0.30f},
-                                 {0.19f, 0.085f, 0.06f}, {0.155f, 0.17f, 0.19f}, {0.30f, 0.20f, 0.13f}, {0.20f, 0.22f, 0.21f}};
 constexpr Color kCars[] = {{0.35f, 0.36f, 0.37f}, {0.03f, 0.03f, 0.035f}, {0.28f, 0.03f, 0.025f}, {0.04f, 0.08f, 0.20f},
                            {0.45f, 0.44f, 0.41f}, {0.10f, 0.14f, 0.11f}, {0.30f, 0.22f, 0.05f}};
 constexpr Color kOlive{0.115f, 0.125f, 0.075f};
+
+// Corrugated or ribbed metal sheet, painted.
+constexpr Stuff sheet(Color c) { return toned(Skin::Corrugated, c, Material::Metal); }
+
+// A piece of a painted circle on the ground: outer edge, then inner edge.
+void ring(Builder& b, Vec3 o0, Vec3 o1, Vec3 i1, Vec3 i0) {
+    constexpr Vec3 up[4] = {{0, 1, 0}, {0, 1, 0}, {0, 1, 0}, {0, 1, 0}};
+    const Vec3 p[4] = {o0, i0, i1, o1};
+    b.patch(p, up, kLine);
+}
 
 void tree(Builder& b, Random& rng, float x, float z, float lo = 6, float hi = 10) { addTree(b, x, z, rng.range(lo, hi), rng.state); }
 
@@ -21,33 +29,28 @@ void addHelipad(Builder& b, Vec3 pad) {
     for (int k = 0; k < 40; ++k) {
         const float a = 2 * kPi * float(k) / 40, e = 2 * kPi * float(k + 1) / 40;
         const auto at = [&](float angle, float r) { return pad + Vec3{std::cos(angle) * r, 0.022f, std::sin(angle) * r}; };
-        const uint32_t i = b.vertex(at(a, 10.5f), {0, 1, 0}, kPaint, Material::Asphalt), j = b.vertex(at(e, 10.5f), {0, 1, 0}, kPaint, Material::Asphalt);
-        const uint32_t m = b.vertex(at(e, 10.0f), {0, 1, 0}, kPaint, Material::Asphalt), n = b.vertex(at(a, 10.0f), {0, 1, 0}, kPaint, Material::Asphalt);
-        b.triangle(i, n, m);
-        b.triangle(i, m, j);
+        ring(b, at(a, 10.5f), at(e, 10.5f), at(e, 10.0f), at(a, 10.0f));
     }
-    for (float side : {-1.0f, 1.0f}) b.quad({pad.x + side * 2.4f - 0.45f, 0.022f, pad.z + 4}, {0.9f, 0, 0}, {0, 0, -8}, kPaint, Material::Asphalt, 2);
-    b.quad({pad.x - 1.95f, 0.022f, pad.z + 0.45f}, {3.9f, 0, 0}, {0, 0, -0.9f}, kPaint, Material::Asphalt, 2);
+    for (float side : {-1.0f, 1.0f}) b.quad({pad.x + side * 2.4f - 0.45f, 0.022f, pad.z + 4}, {0.9f, 0, 0}, {0, 0, -8}, kLine, 2);
+    b.quad({pad.x - 1.95f, 0.022f, pad.z + 0.45f}, {3.9f, 0, 0}, {0, 0, -0.9f}, kLine, 2);
 }
 
 // A flagpole, a painted ring, and something to hide behind on every side. The
 // lanes stay open for cars.
 void addStrongpoints(Builder& b) {
+    Random rng{1944};
     for (const Strongpoint& p : kStrongpoints) {
-        b.cylinder(p.flag, p.flag + Vec3{0, 6.4f, 0}, 0.055f, 0.045f, 8, kSteel, Material::Metal);
-        b.box(p.flag - Vec3{0.35f, 0, 0.35f}, p.flag + Vec3{0.35f, 0.25f, 0.35f}, kPavement, Material::Concrete);
+        b.cylinder(p.flag, p.flag + Vec3{0, 6.4f, 0}, 0.055f, 0.045f, 8, kSteel);
+        b.box(p.flag - Vec3{0.35f, 0, 0.35f}, p.flag + Vec3{0.35f, 0.25f, 0.35f}, kPavement);
         for (int k = 0; k < 48; k += 2) {  // dashes round the edge
             const float a = 2 * kPi * float(k) / 48, e = 2 * kPi * float(k + 1) / 48;
             const auto at = [&](float angle, float r) { const Vec3 v = p.middle + Vec3{std::cos(angle) * r, 0, std::sin(angle) * r}; return Vec3{v.x, std::fabs(v.x) > 4.5f && std::fabs(v.z - p.middle.z) > 4.5f ? 0.152f : 0.014f, v.z}; };
-            const uint32_t i = b.vertex(at(a, kPointRadius), {0, 1, 0}, kPaint, Material::Asphalt), j = b.vertex(at(e, kPointRadius), {0, 1, 0}, kPaint, Material::Asphalt);
-            const uint32_t m = b.vertex(at(e, kPointRadius - 0.25f), {0, 1, 0}, kPaint, Material::Asphalt), n = b.vertex(at(a, kPointRadius - 0.25f), {0, 1, 0}, kPaint, Material::Asphalt);
-            b.triangle(i, n, m);
-            b.triangle(i, m, j);
+            ring(b, at(a, kPointRadius), at(e, kPointRadius), at(e, kPointRadius - 0.25f), at(a, kPointRadius - 0.25f));
         }
         for (float s : {-1.0f, 1.0f}) {
             addBarrier(b, p.middle.x + s * 3.5f, p.middle.z - s * 6.6f, true);
             addBarrier(b, p.middle.x - s * 7.2f, p.middle.z + s * 3.4f, false);
-            b.box(p.middle + Vec3{s * 5.4f - 0.9f, 0, s * 5.6f - 0.45f}, p.middle + Vec3{s * 5.4f + 0.9f, 1.05f, s * 5.6f + 0.45f}, {0.16f, 0.14f, 0.10f}, Material::Plain);  // sandbags
+            addSandbags(b, p.middle + Vec3{s * 5.4f - 0.9f, 0, s * 5.6f - 0.17f}, true, 3, 7, rng);
         }
     }
 }
@@ -64,29 +67,31 @@ void addDowntown(Builder& b) {
             // Each block is one paved slab; the starting street already has its own pavement.
             const float front = row == 0 ? 8.0f : 4.5f;
             const auto [p0, p1] = mirror(front, 85.5f);
-            b.box({p0, 0, z0}, {p1, 0.14f, z1}, kPavement, Material::Concrete, kPavement, Material::Concrete, 3.2f, false);
+            b.box({p0, 0, z0}, {p1, 0.14f, z1}, kKerb, kPavement, 3.2f, false);
             if (row == 0) {
                 const auto [q0, q1] = mirror(4.5f, 8.0f);
-                b.box({q0, 0, z0}, {q1, 0.14f, -70}, kPavement, Material::Concrete, kPavement, Material::Concrete, 2.0f, false);
+                b.box({q0, 0, z0}, {q1, 0.14f, -70}, kKerb, kPavement, 2.0f, false);
             }
             const auto lot = [&](float inner, bool fromStreet, float z, int deep, bool open) {
                 const int wide = 5 + int(rng.next() * 3);
                 const float w = float(wide) * kBayWidth;
                 const auto [x0, x1] = fromStreet ? mirror(inner, inner + w) : mirror(inner - w, inner);
-                const Color wall = kTowerWalls[size_t(rng.next() * 7.99f)];
+                const int look = rng.pick(kStyles);
+                const int streets = fromStreet ? (side > 0 ? 2 : 1) : (side > 0 ? 1 : 2);
                 const float centre = 1.0f - std::fabs(z + 190.0f) / 160.0f;  // tallest around the second row
-                const int storeys = open ? 3 + int(rng.next() * 2) : std::max(4, int(rng.range(5, 9) + centre * rng.range(2, 10)));
+                const int storeys = open ? 3 + int(rng.next() * 2) : std::max(4, int(rng.range(5, 9) + centre * rng.range(2, 12)));
+                const Style wall = !open && storeys > 8 && rng.next() < 0.72f ? officeOf(look) : styleOf(look);
                 if (open) {
                     OpenBuilding o;
                     o.lo = {x0, 0, z};
                     o.baysX = wide; o.baysZ = deep; o.storeys = storeys;
-                    o.wall = wall;
+                    o.style = wall;
                     o.roofAccess = true;
                     const bool streetIsEast = (side > 0) != fromStreet;
                     o.doors = {{streetIsEast ? kEast : kWest, deep / 2}, {streetIsEast ? kWest : kEast, deep - 2}, {kSouth, wide - 2}};
                     addOpenBuilding(b, o, rng);
                 } else {
-                    addBuilding(b, {x0, 0, z}, {x1 - x0, float(storeys) * kStorey, float(deep) * kBayWidth}, wall, rng);
+                    addBuilding(b, {x0, 0, z}, {x1 - x0, float(storeys) * kStorey, float(deep) * kBayWidth}, wall, rng, streets);
                 }
             };
             for (bool fromStreet : {true, false}) {
@@ -117,12 +122,12 @@ void addDowntown(Builder& b) {
                     if (rng.next() < 0.35f) addParkedCar(b, side * 84.4f, z, false, kCars[size_t(rng.next() * 6.99f)]);
             // Outer blocks: lower buildings with space around them.
             const auto [o0, o1] = mirror(94.5f, 158.0f);
-            b.box({o0, 0, z0}, {o1, 0.14f, z1 - (row == 0 ? 2.0f : 0.0f)}, kPavement, Material::Concrete, kPavement, Material::Concrete, 4.5f, false);
+            b.box({o0, 0, z0}, {o1, 0.14f, z1 - (row == 0 ? 2.0f : 0.0f)}, kKerb, kPavement, 4.5f, false);
             for (float x = 99; x < 140; x += 29)
                 for (float z = z0 + 6; z + 22 < z1 - 6; z += 31) {
                     const int wide = 6 + int(rng.next() * 2), deep = 6 + int(rng.next() * 2), storeys = 3 + int(rng.next() * 5);
                     const auto [x0, x1] = mirror(x, x + float(wide) * kBayWidth);
-                    addBuilding(b, {x0, 0, z}, {x1 - x0, float(storeys) * kStorey, float(deep) * kBayWidth}, kTowerWalls[size_t(rng.next() * 7.99f)], rng);
+                    addBuilding(b, {x0, 0, z}, {x1 - x0, float(storeys) * kStorey, float(deep) * kBayWidth}, styleOf(rng.pick(kStyles)), rng, 0);
                 }
         }
     }
@@ -131,16 +136,22 @@ void addDowntown(Builder& b) {
         const float x = rng.range(-210, 190), z = rng.range(-440, -350);
         const float w = kBayWidth * std::floor(rng.range(5, 10)), d = kBayWidth * std::floor(rng.range(5, 8));
         const float h = kStorey * std::floor(rng.range(5, 22));
-        b.box({x, 0, z - d}, {x + w, h, z}, kTowerWalls[i % 8], Material::Facade, {0.1f, 0.1f, 0.1f}, Material::Concrete, 50.0f);
+        const Style s = h > 11 * kStorey || i % 3 == 0 ? officeOf(i) : styleOf(i);
+        Stuff far = s.windows == Windows::Glass ? Stuff{s.wall.skin, s.glass} : s.wall;
+        far.material = Material::Facade;
+        far.windows = uint8_t(s.windows);
+        b.origin = {x, 0, z - d};
+        b.box({x, 0, z - d}, {x + w, h, z}, far, stuff(Skin::Roofing), 50.0f);
     }
+    b.origin = {};
 }
 
 // ----------------------------------------------------------------- suburbs
 
 void addSuburbs(Builder& b) {
     Random rng{77001};
-    const Color walls[] = {{0.42f, 0.40f, 0.35f}, {0.34f, 0.36f, 0.34f}, {0.40f, 0.33f, 0.24f}, {0.26f, 0.12f, 0.08f}, {0.30f, 0.34f, 0.38f}};
-    const Color roofs[] = {{0.10f, 0.095f, 0.09f}, {0.17f, 0.07f, 0.045f}, {0.13f, 0.10f, 0.075f}};
+    const int walls[] = {3, 9, 3, 0, 7};
+    const Stuff roofs[] = {stuff(Skin::Slates), stuff(Skin::RoofTiles, 1.1f, {1.15f, 0.92f, 0.85f}), stuff(Skin::RoofTiles, 0.9f)};
     const float lots[] = {-27, -6, 15, 36, 72, 93, 110};
     for (int i = 0; i < 14; ++i) {
         const bool west = i & 1;
@@ -149,17 +160,17 @@ void addSuburbs(Builder& b) {
         OpenBuilding o;
         o.baysX = 4; o.baysZ = i % 3 == 0 ? 4 : 3; o.storeys = i % 4 == 3 ? 1 : 2;
         o.lo = {west ? -87.0f : -54.5f, 0, z - float(o.baysZ) * kBayWidth * 0.5f};
-        o.wall = walls[size_t(rng.next() * 4.99f)];
-        o.roof = roofs[size_t(rng.next() * 2.99f)];
+        o.style = styleOf(walls[rng.pick(5)]);
+        o.roof = roofs[rng.pick(3)];
         o.gable = true;
         o.doors = {{west ? kEast : kWest, 1}, {west ? kWest : kEast, 2}};
         addOpenBuilding(b, o, rng);
         // Path, garden fence, tree and a car on the drive.
         const float gate = west ? -69.0f : -61.0f, door = west ? -87.0f + 4 * kBayWidth : -54.5f;
         const float path = o.lo.z + 1.5f * kBayWidth;
-        b.quad({std::min(gate, door), 0.012f, path + 0.6f}, {std::fabs(door - gate), 0, 0}, {0, 0, -1.2f}, kPavement, Material::Concrete, 1.5f);
+        b.quad({std::min(gate, door), 0.012f, path + 0.6f}, {std::fabs(door - gate), 0, 0}, {0, 0, -1.2f}, kPavement, 1.5f);
         const float back = west ? -101.0f : -31.0f, z0 = z - 9.5f, z1 = z + 9.5f, near = west ? -76.5f : -53.0f;
-        const Color white{0.42f, 0.41f, 0.38f};
+        const Stuff white = painted({0.60f, 0.60f, 0.58f});
         addFence(b, {near, 0, z0}, {back, 0, z0}, 1.1f, white);
         addFence(b, {back, 0, z0}, {back, 0, z1}, 1.1f, white);
         tree(b, rng, west ? -95.0f : -36.5f, z + rng.range(-6, 6), 5, 9);
@@ -172,18 +183,18 @@ void addSuburbs(Builder& b) {
 
 void addIndustry(Builder& b) {
     Random rng{9090};
-    addHall(b, {31, 0, -28}, {24, 8.0f, 26}, {0.20f, 0.23f, 0.26f}, true, rng);
-    addHall(b, {75, 0, -27}, {26, 9.0f, 34}, {0.28f, 0.26f, 0.22f}, true, rng);
-    addHall(b, {75, 0, 72}, {28, 9.0f, 46}, {0.17f, 0.20f, 0.18f}, true, rng);
-    addHall(b, {36, 0, 74}, {18, 6.0f, 22}, {0.33f, 0.13f, 0.06f}, false, rng, true, false);  // garage
+    addHall(b, {31, 0, -28}, {24, 8.0f, 26}, sheet({0.20f, 0.23f, 0.26f}), true, rng);
+    addHall(b, {75, 0, -27}, {26, 9.0f, 34}, sheet({0.28f, 0.26f, 0.22f}), true, rng);
+    addHall(b, {75, 0, 72}, {28, 9.0f, 46}, sheet({0.17f, 0.20f, 0.18f}), true, rng);
+    addHall(b, {36, 0, 74}, {18, 6.0f, 22}, sheet({0.30f, 0.11f, 0.06f}), false, rng, true, false);  // garage
     addTable(b, {38, 0, 76}, {40.4f, 0.88f, 76.8f});
     // Factory with a chimney.
-    addBuilding(b, {31, 0, 10}, {9 * kBayWidth, 3 * kStorey, 12 * kBayWidth}, {0.22f, 0.095f, 0.065f}, rng);
-    b.cylinder({52, 9.6f, 18}, {52, 34, 18}, 1.5f, 1.1f, 18, {0.24f, 0.11f, 0.08f}, Material::Brick);
-    for (float z : {24.0f, 30.0f}) b.cylinder({46, 9.6f, z}, {46, 13.5f, z}, 1.6f, 1.6f, 14, kSteel, Material::Metal);
+    addBuilding(b, {31, 0, 10}, {9 * kBayWidth, 3 * kStorey, 12 * kBayWidth}, styleOf(2), rng);
+    b.cylinder({52, 9.6f, 18}, {52, 34, 18}, 1.5f, 1.1f, 18, stuff(Skin::RedBrick, 0.75f));
+    for (float z : {24.0f, 30.0f}) b.cylinder({46, 9.6f, z}, {46, 13.5f, z}, 1.6f, 1.6f, 14, kSteel);
     // Storage tanks.
     for (float z : {16.0f, 30.0f}) {
-        b.cylinder({110, 0, z}, {110, 8.5f, z}, 5.0f, 5.0f, 28, {0.40f, 0.40f, 0.38f}, Material::Metal);
+        b.cylinder({110, 0, z}, {110, 8.5f, z}, 5.0f, 5.0f, 28, toned(Skin::PaintedMetal, {0.40f, 0.40f, 0.38f}, Material::Metal));
         b.solid({105.2f, 0, z - 2.2f}, {114.8f, 8.5f, z + 2.2f});
         b.solid({107.8f, 0, z - 4.8f}, {112.2f, 8.5f, z + 4.8f});
     }
@@ -196,9 +207,9 @@ void addIndustry(Builder& b) {
             addContainer(b, lo, false, paints[size_t(rng.next() * 4.99f)]);
             if (rng.next() < 0.45f) addContainer(b, lo + Vec3{rng.range(-0.2f, 0.2f), 2.6f, 0}, false, paints[size_t(rng.next() * 4.99f)]);
         }
-    b.quad({70, 0.011f, 52}, {48, 0, 0}, {0, 0, -42}, {0.20f, 0.195f, 0.185f}, Material::Concrete, 3.0f);
-    b.quad({56, 0.011f, 10}, {5, 0, 0}, {0, 0, -40}, {0.20f, 0.195f, 0.185f}, Material::Concrete, 3.0f);
-    b.quad({36, 0.011f, 108}, {25, 0, 0}, {0, 0, -12}, {0.20f, 0.195f, 0.185f}, Material::Concrete, 3.0f);
+    b.quad({70, 0.011f, 52}, {48, 0, 0}, {0, 0, -42}, stuff(Skin::Apron, 0.85f), 3.0f);
+    b.quad({56, 0.011f, 10}, {5, 0, 0}, {0, 0, -40}, stuff(Skin::Apron, 0.85f), 3.0f);
+    b.quad({36, 0.011f, 108}, {25, 0, 0}, {0, 0, -12}, stuff(Skin::Apron, 0.85f), 3.0f);
     for (float z = 118; z > -30; z -= 30) addStreetLamp(b, 60.2f, z, 1);
     for (int i = 0; i < 6; ++i) tree(b, rng, rng.range(112, 120), 60 + 11.0f * float(i));
 }
@@ -208,33 +219,34 @@ void addIndustry(Builder& b) {
 void addMilitaryBase(Builder& b) {
     Random rng{4711};
     const float x0 = 176, x1 = 325, z0 = -28, z1 = 148;
-    const Color wall{0.27f, 0.265f, 0.24f};
-    const auto run = [&](Vec3 p, Vec3 q) { b.box(p, q, wall, Material::Concrete, 2.5f); };
+    const Stuff wall = stuff(Skin::ConcretePanels, 0.85f);
+    const auto run = [&](Vec3 p, Vec3 q) { b.box(p, q, wall, stuff(Skin::Concrete, 0.9f), 2.5f); };
     run({x0, 0, z0}, {x0 + 0.3f, 2.8f, 39});  // west wall, with the gate in it
     run({x0, 0, 51}, {x0 + 0.3f, 2.8f, z1});
     run({x1 - 0.3f, 0, z0}, {x1, 2.8f, z1});
     run({x0 + 0.3f, 0, z0}, {x1 - 0.3f, 2.8f, z0 + 0.3f});
     run({x0 + 0.3f, 0, z1 - 0.3f}, {x1 - 0.3f, 2.8f, z1});
-    for (float z : {38.2f, 51.0f}) b.box({x0 - 0.5f, 0, z}, {x0 + 0.8f, 3.6f, z + 0.8f}, wall, Material::Concrete, 1.0f);
+    for (float z : {38.2f, 51.0f}) b.box({x0 - 0.5f, 0, z}, {x0 + 0.8f, 3.6f, z + 0.8f}, stuff(Skin::Concrete, 0.9f), 1.0f);
     addBarrier(b, 168, 42.6f, false);  // drive around them
     addBarrier(b, 160, 47.6f, false);
     OpenBuilding hut;
     hut.lo = {180, 0, 52.5f};
     hut.baysX = 2; hut.baysZ = 3; hut.storeys = 1; hut.stairs = false;
-    hut.wall = wall;
+    hut.style = styleOf(5);
     hut.doors = {{kNorth, 1}};
     addOpenBuilding(b, hut, rng);
 
     // The square and the airfield apron.
-    b.quad({216, 0.010f, 92}, {100, 0, 0}, {0, 0, -94}, {0.19f, 0.19f, 0.185f}, Material::Concrete, 3.5f);
-    addHall(b, {262, 0, -20}, {36, 12.0f, 44}, kOlive, false, rng, true, false);   // hangar
-    addHall(b, {226, 0, -20}, {20, 7.0f, 28}, {0.16f, 0.17f, 0.12f}, true, rng, true, false);  // motor pool
+    b.quad({216, 0.010f, 92}, {100, 0, 0}, {0, 0, -94}, stuff(Skin::Apron, 0.85f), 3.5f);
+    addHall(b, {262, 0, -20}, {36, 12.0f, 44}, sheet(kOlive), false, rng, true, false);   // hangar
+    addHall(b, {226, 0, -20}, {20, 7.0f, 28}, sheet({0.16f, 0.17f, 0.12f}), true, rng, true, false);  // motor pool
     for (int i = 0; i < 3; ++i) {  // barracks
         OpenBuilding o;
         o.lo = {190, 0, 74 + 24.0f * float(i)};
         o.baysX = 8; o.baysZ = 4; o.storeys = i == 1 ? 2 : 1;
-        o.wall = {0.22f, 0.225f, 0.17f};
-        o.roof = {0.09f, 0.10f, 0.075f};
+        o.style = styleOf(6);
+        o.style.wall = stuff(Skin::Plaster, 0.50f, {0.95f, 1.0f, 0.80f});
+        o.roof = sheet({0.10f, 0.11f, 0.08f});
         o.gable = true;
         o.doors = {{kNorth, 3}, {kSouth, 5}, {kEast, 1}};
         addOpenBuilding(b, o, rng);
@@ -245,23 +257,18 @@ void addMilitaryBase(Builder& b) {
     // Watchtowers: climb the ladder on the south side.
     for (const auto& [tx, tz] : {std::pair{181.0f, -23.0f}, std::pair{320.0f, 143.0f}, std::pair{181.0f, 143.0f}, std::pair{320.0f, -23.0f}}) {
         const float h = 7.0f;
-        for (float dx : {-1.5f, 1.5f}) for (float dz : {-1.5f, 1.5f}) b.box({tx + dx - 0.12f, 0, tz + dz - 0.12f}, {tx + dx + 0.12f, h + 2.5f, tz + dz + 0.12f}, kOlive, Material::Metal, 2.5f);
-        b.box({tx - 1.8f, h - 0.15f, tz - 1.8f}, {tx + 1.8f, h, tz + 1.8f}, kOlive, Material::Metal, 1.2f);
-        b.box({tx - 2.1f, h + 2.5f, tz - 2.1f}, {tx + 2.1f, h + 2.65f, tz + 2.1f}, kOlive, Material::Metal, 1.2f);
-        b.box({tx - 1.8f, h, tz - 1.8f}, {tx + 1.8f, h + 0.95f, tz - 1.7f}, kOlive, Material::Metal, 1.2f);
-        for (float side : {-1.0f, 1.0f}) b.box({tx + side * 1.75f - 0.05f, h, tz - 1.7f}, {tx + side * 1.75f + 0.05f, h + 0.95f, tz + 1.8f}, kOlive, Material::Metal, 1.2f);
+        for (float dx : {-1.5f, 1.5f}) for (float dz : {-1.5f, 1.5f}) b.box({tx + dx - 0.12f, 0, tz + dz - 0.12f}, {tx + dx + 0.12f, h + 2.5f, tz + dz + 0.12f}, painted(kOlive), 2.5f);
+        b.box({tx - 1.8f, h - 0.15f, tz - 1.8f}, {tx + 1.8f, h, tz + 1.8f}, painted(kOlive), 1.2f);
+        b.box({tx - 2.1f, h + 2.5f, tz - 2.1f}, {tx + 2.1f, h + 2.65f, tz + 2.1f}, painted(kOlive), 1.2f);
+        b.box({tx - 1.8f, h, tz - 1.8f}, {tx + 1.8f, h + 0.95f, tz - 1.7f}, painted(kOlive), 1.2f);
+        for (float side : {-1.0f, 1.0f}) b.box({tx + side * 1.75f - 0.05f, h, tz - 1.7f}, {tx + side * 1.75f + 0.05f, h + 0.95f, tz + 1.8f}, painted(kOlive), 1.2f);
         addLadder(b, tx, tz + 1.8f, h);
     }
     // Sandbags, containers and tents' worth of stores around the square.
     for (int i = 0; i < 5; ++i) addContainer(b, {300, 0, 30 + 7.0f * float(i)}, false, i % 2 ? kOlive : Color{0.20f, 0.17f, 0.10f});
-    for (const auto& [sx, sz] : {std::pair{205.0f, 40.0f}, std::pair{205.0f, 51.0f}, std::pair{250.0f, 95.0f}, std::pair{270.0f, 95.0f}})
-        for (int row = 0; row < 5; ++row)
-            for (int i = 0; i < 7 - (row & 1); ++i) {
-                const float bx = sx + 0.58f * float(i) + (row & 1 ? 0.29f : 0), y = 0.19f * float(row), k = rng.range(0.85f, 1.1f);
-                b.box({bx, y, sz}, {bx + 0.55f, y + 0.18f, sz + 0.35f}, {0.27f * k, 0.22f * k, 0.13f * k}, Material::Concrete, 0.6f);
-            }
-    b.cylinder({312, 0, 100}, {312, 24, 100}, 0.35f, 0.15f, 10, kSteel, Material::Metal);  // radio mast
-    b.box({311.85f, 24, 99.85f}, {312.15f, 24.3f, 100.15f}, {1.0f, 0.16f, 0.03f}, Material::Emissive);
+    for (const auto& [sx, sz] : {std::pair{205.0f, 40.0f}, std::pair{205.0f, 51.0f}, std::pair{250.0f, 95.0f}, std::pair{270.0f, 95.0f}}) addSandbags(b, {sx, 0, sz}, true, 7, 7, rng);
+    b.cylinder({312, 0, 100}, {312, 24, 100}, 0.35f, 0.15f, 10, kSteel);  // radio mast
+    b.box({311.85f, 24, 99.85f}, {312.15f, 24.3f, 100.15f}, glowing({1.0f, 0.16f, 0.03f}, Material::Emissive));
     for (float z = 135; z > -25; z -= 32) { addStreetLamp(b, 214, z, 1); addStreetLamp(b, 318, z, -1); }
 }
 
@@ -282,8 +289,10 @@ void addCountryside(Builder& b) {
     OpenBuilding cabin;
     cabin.lo = {-234, 0, 119};
     cabin.baysX = 3; cabin.baysZ = 3; cabin.storeys = 1; cabin.stairs = false;
-    cabin.wall = {0.17f, 0.11f, 0.06f};
-    cabin.roof = {0.08f, 0.07f, 0.06f};
+    cabin.style = styleOf(4);
+    cabin.style.wall = toned(Skin::WoodFloor, {0.16f, 0.085f, 0.045f});
+    cabin.style.trim = stuff(Skin::Planks);
+    cabin.roof = stuff(Skin::Slates, 0.9f);
     cabin.gable = true;
     cabin.doors = {{kNorth, 1}};
     addOpenBuilding(b, cabin, rng);
@@ -294,24 +303,24 @@ void addCountryside(Builder& b) {
         if (const float u = rng.range(-125, 125); std::fabs(u) > 14) tree(b, rng, u, rng.range(224, 232), 5, 9);
     }
     // The farm: fields in strips, a house, a barn, hay and fences.
-    const Color crops[] = {{0.20f, 0.17f, 0.055f}, {0.085f, 0.11f, 0.030f}, {0.13f, 0.095f, 0.055f}, {0.16f, 0.16f, 0.045f}};
-    for (int i = 0; i < 4; ++i) b.quad({12 + 27.0f * float(i), 0.012f, 300}, {25, 0, 0}, {0, 0, -62}, crops[i], Material::Grass, 6.0f);
-    for (int i = 0; i < 3; ++i) b.quad({-118 + 38.0f * float(i), 0.012f, 352}, {36, 0, 0}, {0, 0, -32}, crops[3 - i], Material::Grass, 8.0f);
+    const Stuff crops[] = {stuff(Skin::DryGrass, 1.1f, {1.25f, 1, 0.7f}, Material::Ground), stuff(Skin::Grass, 1.1f, {1, 1, 1}, Material::Ground), stuff(Skin::Dirt, 1.1f, {1, 1, 1}, Material::Ground), stuff(Skin::DryGrass, 1, {1.1f, 1.05f, 0.7f}, Material::Ground)};
+    for (int i = 0; i < 4; ++i) b.quad({12 + 27.0f * float(i), 0.012f, 300}, {25, 0, 0}, {0, 0, -62}, crops[i], 6.0f);
+    for (int i = 0; i < 3; ++i) b.quad({-118 + 38.0f * float(i), 0.012f, 352}, {36, 0, 0}, {0, 0, -32}, crops[3 - i], 8.0f);
     OpenBuilding house;
     house.lo = {-50, 0, 264};
     house.baysX = 5; house.baysZ = 4; house.storeys = 2;
-    house.wall = {0.40f, 0.38f, 0.33f};
-    house.roof = {0.16f, 0.07f, 0.05f};
+    house.style = styleOf(3);
+    house.roof = stuff(Skin::RoofTiles, 1.1f, {1.15f, 0.92f, 0.85f});
     house.gable = true;
     house.doors = {{kWest, 2}, {kSouth, 3}};
     addOpenBuilding(b, house, rng);
-    addHall(b, {-88, 0, 246}, {16, 6.5f, 24}, {0.28f, 0.055f, 0.035f}, false, rng);
+    addHall(b, {-88, 0, 246}, {16, 6.5f, 24}, sheet({0.24f, 0.045f, 0.035f}), false, rng);
     for (int i = 0; i < 9; ++i) {
         const float x = -100 + 5.0f * float(i % 3), z = 284 + 4.0f * float(i / 3);
-        b.cylinder({x - 0.7f, 0.75f, z}, {x + 0.7f, 0.75f, z}, 0.75f, 0.75f, 14, {0.30f, 0.23f, 0.08f}, Material::Plain);
+        b.cylinder({x - 0.7f, 0.75f, z}, {x + 0.7f, 0.75f, z}, 0.75f, 0.75f, 14, stuff(Skin::DryGrass, 1.5f, {1.35f, 1.0f, 0.75f}));
         b.solid({x - 0.7f, 0, z - 0.65f}, {x + 0.7f, 1.4f, z + 0.65f});
     }
-    const Color rail{0.22f, 0.16f, 0.10f};
+    const Stuff rail = toned(Skin::Planks, {0.30f, 0.24f, 0.17f});
     addFence(b, {9, 0, 236}, {120, 0, 236}, 1.2f, rail);
     addFence(b, {120, 0, 236}, {120, 0, 302}, 1.2f, rail);
     addFence(b, {-120, 0, 318}, {-4, 0, 318}, 1.2f, rail);

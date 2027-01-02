@@ -58,27 +58,15 @@ private:
     std::vector<std::vector<uint32_t>> lists_;
 };
 
-constexpr float kAoRange = 4.0f;
+constexpr float kAoRange = 7.0f;
 
 }  // namespace
 
 void Builder::bakeLight() {
-    const Vec3 sun = sunDirection();
-    const Vec3 su = normalize(cross({0, 1, 0}, sun)), sv = cross(sun, su);
-    constexpr float kSoft = 0.02f;  // sun's apparent radius (soft shadow edge)
-
-    // Every shadow ray points almost the same way, so one grid lies across the
-    // sun's rays. The other lies on the ground, for what is close by.
-    OccluderGrid across(640, 420), ground(640, 420);
+    // What is close by is looked up in a grid lying on the ground.
+    OccluderGrid ground(640, 420);
     for (uint32_t i = 0; i < occluders.size(); ++i) {
         const Occluder& o = occluders[i];
-        float u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
-        for (int k = 0; k < 8; ++k) {
-            const Vec3 p{k & 1 ? o.hi.x : o.lo.x, k & 2 ? o.hi.y : o.lo.y, k & 4 ? o.hi.z : o.lo.z};
-            u0 = std::min(u0, dot(p, su)); u1 = std::max(u1, dot(p, su));
-            v0 = std::min(v0, dot(p, sv)); v1 = std::max(v1, dot(p, sv));
-        }
-        across.add(i, u0 - 2.5f, u1 + 2.5f, v0 - 2.5f, v1 + 2.5f);
         ground.add(i, o.lo.x - kAoRange, o.hi.x + kAoRange, o.lo.z - kAoRange, o.hi.z + kAoRange);
     }
 
@@ -86,32 +74,20 @@ void Builder::bakeLight() {
     OccluderGrid lit(640, 210);
     for (uint32_t i = 0; i < lamps.size(); ++i) lit.add(i, lamps[i].x - kLampRange, lamps[i].x + kLampRange, lamps[i].z - kLampRange, lamps[i].z + kLampRange);
 
+    constexpr float kStreetRange = 15.0f;
+    OccluderGrid street(640, 160);
+    for (uint32_t i = 0; i < streetLamps.size(); ++i) street.add(i, streetLamps[i].x - kStreetRange, streetLamps[i].x + kStreetRange, streetLamps[i].z - kStreetRange, streetLamps[i].z + kStreetRange);
+
     const auto bake = [&](size_t from, size_t to) {
-        constexpr int kAoRays = 12, kSunRays = 5;
+        constexpr int kAoRays = 16;
         std::vector<uint32_t> nearby;
         for (size_t index = from; index < to; ++index) {
             Vertex& vert = mesh.vertices[index];
             const Material m = Material(vert.surface[2]);
-            if (m == Material::Emissive || m == Material::Water) continue;
+            if (m == Material::Emissive || m == Material::Water || m == Material::Glow) continue;
             const Vec3 p{vert.position[0], vert.position[1], vert.position[2]};
             const Vec3 n = normalize(Vec3{vert.normal[0] / 127.0f, vert.normal[1] / 127.0f, vert.normal[2] / 127.0f});
             const Vec3 origin = p + n * 0.03f;
-
-            vert.surface[0] = 0;
-            if (dot(n, sun) > 0.0f) {
-                const auto& cell = across.at(dot(origin, su), dot(origin, sv));
-                int lit = 0;
-                for (int r = 0; r < kSunRays; ++r) {
-                    const float a = 2.0f * kPi * float(r) / (kSunRays - 1);
-                    const float s = r == 0 ? 0.0f : kSoft;
-                    const Vec3 d = normalize(sun + su * (std::cos(a) * s) + sv * (std::sin(a) * s));
-                    bool blocked = false;
-                    for (uint32_t i : cell)
-                        if (rayHits(occluders[i], origin, d, 300.0f)) { blocked = true; break; }
-                    if (!blocked) ++lit;
-                }
-                vert.surface[0] = toUnorm(float(lit) / kSunRays);
-            }
 
             nearby.clear();
             for (uint32_t i : ground.at(origin.x, origin.z)) {
@@ -133,7 +109,7 @@ void Builder::bakeLight() {
                     blocked = rayHits(occluders[nearby[i]], origin, d, kAoRange);
                 if (!blocked) open += z;
             }
-            float ambient = 0.25f + 0.75f * open / total;
+            float room = 0, lamp = 0;
             for (uint32_t i : lit.at(origin.x, origin.z)) {
                 const Vec3 to = lamps[i] - origin;
                 const float far = length(to);
@@ -142,9 +118,25 @@ void Builder::bakeLight() {
                 const float facing = std::max(dot(n, d), n.y < -0.5f ? 0.40f : 0.0f);  // ceilings are lit by the floor
                 bool blocked = facing <= 0;
                 for (size_t k = 0; k < nearby.size() && !blocked; ++k) blocked = rayHits(occluders[nearby[k]], origin, d, far - 0.25f);
-                if (!blocked) ambient += 1.5f * facing * (1 - far / kLampRange);
+                if (!blocked) room += 0.85f * facing * (1 - far / kLampRange);
             }
-            vert.surface[1] = toUnorm(ambient);
+            for (uint32_t i : street.at(origin.x, origin.z)) {
+                const Vec3 to = streetLamps[i] - origin;
+                const float far = length(to);
+                if (far > kStreetRange || to.y < 0) continue;
+                const Vec3 d = to * (1.0f / far);
+                const float facing = dot(n, d);
+                if (facing <= 0) continue;
+                bool blocked = false;
+                for (int s = 0; s < 5 && !blocked; ++s) {  // whatever stands along the way
+                    const Vec3 on = origin + to * (float(s) * 0.22f);
+                    for (uint32_t k : ground.at(on.x, on.z)) if (rayHits(occluders[k], origin, d, far - 0.5f)) { blocked = true; break; }
+                }
+                if (!blocked) lamp += 0.75f * facing * (d.y * 0.7f + 0.3f) * smooth01(1 - far / kStreetRange);
+            }
+            vert.color[3] = toUnorm(lamp);
+            vert.normal[3] = toSnorm(room);
+            vert.surface[1] = toUnorm(0.10f + 0.90f * open / total);
         }
     };
     // Vertices are independent, so share them out between cores.
@@ -157,6 +149,26 @@ void Builder::bakeLight() {
     for (size_t i = 1; i < workers; ++i) threads.emplace_back(work);
     work();
     for (std::thread& t : threads) t.join();
+
+    // Trees and street furniture are lit as a whole.
+    const auto holds = [](const Occluder& o, Vec3 p) { return p.x > o.lo.x && p.x < o.hi.x && p.y > o.lo.y && p.y < o.hi.y && p.z > o.lo.z && p.z < o.hi.z; };
+    for (SceneMesh::Furniture& f : mesh.furniture) {
+        const Vec3 origin = f.at + Vec3{0, 1.2f, 0};
+        float lamp = 0;
+        for (uint32_t i : street.at(origin.x, origin.z)) {
+            const Vec3 to = streetLamps[i] - origin;
+            const float far = length(to);
+            if (far > kStreetRange || to.y < 0) continue;
+            const Vec3 d = to * (1.0f / far);
+            bool blocked = false;
+            for (int s = 0; s < 5 && !blocked; ++s) {
+                const Vec3 on = origin + to * (float(s) * 0.22f);
+                for (uint32_t k : ground.at(on.x, on.z)) if (!holds(occluders[k], origin) && !occluders[k].sphere && rayHits(occluders[k], origin, d, far - 0.5f)) { blocked = true; break; }
+            }
+            if (!blocked) lamp += 0.75f * (d.y * 0.7f + 0.3f) * smooth01(1 - far / kStreetRange);
+        }
+        f.lamp = std::min(lamp, 1.0f);
+    }
 }
 
 void Builder::makeChunks() {
@@ -168,7 +180,7 @@ void Builder::makeChunks() {
             const Vertex& v = mesh.vertices[mesh.indices[t * 3 + size_t(k)]];
             middle = middle + Vec3{v.position[0], 0, v.position[2]} * (1.0f / 3);
         }
-        keys[t] = {uint32_t(tags[t].square >= 0 ? tags[t].square : squareOf(middle)) * 3 + uint32_t(tags[t].detail), t};
+        keys[t] = {uint32_t(tags[t].square >= 0 ? tags[t].square : squareOf(middle)) * kDetails + uint32_t(tags[t].detail), t};
     }
     std::stable_sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) { return a.where < b.where; });
 
@@ -176,15 +188,15 @@ void Builder::makeChunks() {
     sorted.reserve(mesh.indices.size());
     uint32_t current = ~0u;
     for (const Key& key : keys) {
-        if (key.where / 3 != current) {
-            current = key.where / 3;
+        if (key.where / kDetails != current) {
+            current = key.where / kDetails;
             Chunk c;
             c.lo = {1e9f, 1e9f, 1e9f};
             c.hi = {-1e9f, -1e9f, -1e9f};
             mesh.chunks.push_back(c);
         }
         Chunk& c = mesh.chunks.back();
-        const uint32_t part = key.where % 3;
+        const uint32_t part = key.where % kDetails;
         if (c.count[part] == 0) c.first[part] = uint32_t(sorted.size());
         c.count[part] += 3;
         for (size_t k = 0; k < 3; ++k) {

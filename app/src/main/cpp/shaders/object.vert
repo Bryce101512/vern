@@ -11,14 +11,15 @@ layout(location = 2) in vec4 inRow0;
 layout(location = 3) in vec4 inRow1;
 layout(location = 4) in vec4 inRow2;
 layout(location = 5) in vec4 inColor;
-layout(location = 6) in vec4 inSurface;
+layout(location = 6) in vec4 inSurface;  // lamp light, sky seen, material, taper
 
 layout(location = 0) out vec3 outWorld;
 layout(location = 1) out vec3 outNormal;
-layout(location = 2) out vec3 outColor;
+layout(location = 2) out vec4 outColor;  // a = worn down to bare metal
 layout(location = 3) out vec2 outLight;
 layout(location = 4) flat out int outMaterial;
 layout(location = 5) out vec3 outPattern;
+layout(location = 6) out vec3 outOwn;    // the normal, in the object's own directions
 
 void main() {
     float taper = inSurface.w;
@@ -37,7 +38,8 @@ void main() {
 
     outWorld = world;
     outPattern = p * sqrt(size2);
-    outColor = mix(inColor.rgb, vec3(0.16, 0.15, 0.145), max(inNormal.w, 0.0) * 0.8);  // paint rubbed down to bare metal
+    outOwn = n;
+    outColor = vec4(inColor.rgb, max(inNormal.w, 0.0));
     outLight = inSurface.xy;
     outMaterial = int(inSurface.z * 255.0 + 0.5);
     gl_Position = frame.viewProj[gl_ViewIndex] * vec4(world, 1.0);

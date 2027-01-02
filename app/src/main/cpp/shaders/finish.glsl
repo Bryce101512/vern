@@ -1,5 +1,5 @@
-// How the detailed models look: paint, steel, cloth, skin and so on, in the sun and out of it.
-// Needs surface.glsl first. The numbers match tools/models/kit.py.
+// How the detailed models look: paint, steel, cloth, skin and so on.
+// Needs frame.glsl and light.glsl first. The numbers match tools/models/kit.py and render/skins.h.
 const int FIN_PAINT = 0;
 const int FIN_GUNMETAL = 1;
 const int FIN_POLYMER = 2;
@@ -14,100 +14,79 @@ const int FIN_WEBBING = 10;
 const int FIN_WOOD = 11;
 const int FIN_LENS = 12;
 
-// roughness, metal, strength of the fine grain, its size (per metre)
+// roughness, metal, bumps, how strongly the picture shows
 const vec4 kFinish[13] = vec4[13](
-    vec4(0.62, 0.0, 0.16, 26.0),    // paint
-    vec4(0.42, 0.55, 0.18, 420.0),  // gunmetal
-    vec4(0.56, 0.0, 0.14, 650.0),   // polymer
-    vec4(0.38, 0.85, 0.10, 340.0),  // steel
-    vec4(0.85, 0.0, 0.18, 90.0),    // rubber
-    vec4(0.95, 0.0, 0.22, 900.0),   // cloth
-    vec4(0.52, 0.0, 0.10, 260.0),   // skin
-    vec4(0.06, 0.0, 0.0, 1.0),      // glass
-    vec4(0.28, 1.0, 0.10, 80.0),    // brass
-    vec4(1.0, 0.0, 0.0, 1.0),       // glow
-    vec4(0.90, 0.0, 0.30, 700.0),   // webbing
-    vec4(0.55, 0.0, 0.30, 60.0),    // wood
-    vec4(0.10, 0.0, 0.0, 1.0));     // lens
+    vec4(0.58, 0.0, 0.50, 0.75),   // paint
+    vec4(0.40, 0.60, 0.35, 0.45),  // gunmetal
+    vec4(0.58, 0.0, 0.55, 0.20),   // polymer
+    vec4(0.36, 0.90, 0.35, 0.55),  // steel
+    vec4(0.82, 0.0, 0.60, 0.40),   // rubber
+    vec4(0.92, 0.0, 0.90, 0.80),   // cloth
+    vec4(0.50, 0.0, 0.12, 0.10),   // skin
+    vec4(0.06, 0.0, 0.0, 0.0),     // glass
+    vec4(0.28, 1.0, 0.20, 0.30),   // brass
+    vec4(1.0, 0.0, 0.0, 0.0),      // glow
+    vec4(0.88, 0.0, 1.00, 0.90),   // webbing
+    vec4(0.55, 0.0, 0.80, 0.90),   // wood
+    vec4(0.10, 0.0, 0.0, 0.0));    // lens
+// which skin lends its picture, and how often it repeats per metre
+const vec2 kFinishSkin[13] = vec2[13](
+    vec2(17.0, 0.71), vec2(17.0, 2.6), vec2(32.0, 9.0), vec2(17.0, 2.1), vec2(32.0, 4.0), vec2(30.0, 6.2), vec2(32.0, 14.0),
+    vec2(17.0, 1.0), vec2(17.0, 3.0), vec2(17.0, 1.0), vec2(31.0, 13.0), vec2(23.0, 1.4), vec2(17.0, 1.0));
 
 // Three tones of the same paint, in blotches.
 vec3 camouflage(vec3 paint, vec2 q, float scale) {
-    float a = valueNoise(q * scale) * 0.72 + valueNoise(q * scale * 3.1 + 17.0) * 0.28;
-    float b = valueNoise(q * scale * 1.3 + 41.0) * 0.72 + valueNoise(q * scale * 3.7 + 5.0) * 0.28;
-    vec3 c = mix(paint, paint * vec3(0.40, 0.42, 0.44), smoothstep(0.545, 0.56, a));
-    c = mix(c, min(paint * vec3(1.75, 1.60, 1.38), vec3(0.8)), smoothstep(0.585, 0.60, b));
+    float a = valueNoise(q * scale) * 0.62 + valueNoise(q * scale * 3.1 + 17.0) * 0.28 + valueNoise(q * scale * 9.0 + 2.0) * 0.10;
+    float b = valueNoise(q * scale * 1.3 + 41.0) * 0.62 + valueNoise(q * scale * 3.7 + 5.0) * 0.28 + valueNoise(q * scale * 11.0 + 8.0) * 0.10;
+    vec3 c = mix(paint, paint * vec3(0.40, 0.42, 0.44), smoothstep(0.535, 0.560, a));
+    c = mix(c, min(paint * vec3(1.75, 1.60, 1.38), vec3(0.8)), smoothstep(0.575, 0.600, b));
     return c;
 }
 
-vec3 shadeFinish(vec3 world, vec3 pattern, vec3 n, vec4 tone, vec4 light, vec4 paint, int finish, float burnt, vec3 eye, vec3 sun) {
+// `tone`: colour, and the share the paint has in it. `light`: lamp light, sky seen, light inside a cab, wear. `own`: the normal in the model's own directions.
+vec3 shadeFinish(vec3 world, vec3 pattern, vec3 own, vec3 n, vec4 tone, vec4 light, vec4 paint, int finish, float burnt, vec3 eye, vec2 pixel) {
     vec3 toEye = eye - world;
     float dist = length(toEye);
     vec3 v = toEye / max(dist, 1e-4);
-    if (finish == FIN_GLOW) return cameraResponse(tone.rgb * 1.7);
-
-    vec4 f = kFinish[clamp(finish, 0, 12)];
-    vec3 an = abs(n);
+    int f = clamp(finish, 0, 12);
+    vec4 how = kFinish[f];
+    vec2 from = kFinishSkin[f];
+    vec3 an = abs(own);
     vec2 q = an.y > max(an.x, an.z) ? pattern.xz : (an.x > an.z ? pattern.zy : pattern.xy);
+    vec4 skin = texture(surfaceColor, vec3(q * from.y, from.x));
+    vec3 slope = unpackNormal(texture(surfaceNormal, vec3(q * from.y, from.x)));
+    float stain = texture(surfaceColor, vec3(q * 0.9 + 0.3, 33.0)).r, fine = texture(surfaceColor, vec3(q * 5.3 + 0.7, 33.0)).r;
+    if (finish == FIN_GLOW) return finished(tone.rgb * 1.05 / max(frame.horizon.w, 0.05), world, v, dist, pixel);
 
     vec3 coat = paint.rgb;
     int camo = int(paint.a * 255.0 + 0.5);
-    if (camo > 0 && tone.a > 0.1) coat = camouflage(coat, q + pattern.yx * 0.35, camo == 1 ? 7.0 : 1.1);  // cloth, or a vehicle
+    if (camo > 0 && tone.a > 0.1 && finish != FIN_WEBBING) coat = camouflage(coat, q + pattern.yx * 0.35, camo == 1 ? 7.0 : 1.1);  // cloth, or a vehicle
     vec3 albedo = tone.rgb * mix(vec3(1.0), coat, tone.a);
+    albedo *= mix(vec3(1.0), skin.rgb / 0.42, how.w) * (0.90 + 0.20 * stain);
+    float rough = clamp(how.x + (skin.a - 0.55) * 0.5 * how.w + (fine - 0.5) * 0.22, 0.05, 1.0), metal = how.y;
 
-    // Grain that fades out before it is finer than a pixel.
-    float shown = 1.0 - smoothstep(0.15, 0.5, f.w * dist * 0.0011);
-    float grain = mix(0.5, valueNoise(q * f.w), shown);
-    float broad = valueNoise(q * 9.0 + 3.0);
-    float rough = f.x, metal = f.y;
-    if (finish == FIN_CLOTH || finish == FIN_WEBBING) {  // threads over and under each other
-        vec2 w = sin(q * f.w * 3.0);
-        grain = mix(0.5, 0.5 + 0.5 * w.x * w.y, 1.0 - smoothstep(0.08, 0.3, f.w * dist * 0.0011));
-    } else if (finish == FIN_WOOD) {
-        grain = valueNoise(q * vec2(9.0, 90.0) + valueNoise(q * 6.0) * 2.0);
-    }
-    albedo *= 1.0 + (grain - 0.5) * f.z * 2.0;
-    albedo *= 1.0 + (broad - 0.5) * (metal > 0.5 ? 0.08 : 0.20);
-    rough = clamp(rough + (broad - 0.5) * 0.14, 0.05, 1.0);
+    // The bumps of the picture, turned onto the surface.
+    vec3 side = normalize(cross(abs(n.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0), n)), up = cross(n, side);
+    vec3 b = normalize(n + (side * slope.x + up * slope.y) * how.z);
 
     // Edges rubbed down to bare metal, unevenly.
-    float bare = light.w <= 0.02 ? 0.0 : smoothstep(0.50, 0.80, light.w + (valueNoise(q * 31.0 + 9.0) - 0.5) * 0.75 + (broad - 0.5) * 0.5);
+    float bare = light.w <= 0.02 ? 0.0 : 0.45 * smoothstep(0.62, 0.95, light.w + (fine - 0.5) * 0.9 + (stain - 0.5) * 0.5);
     if (finish == FIN_PAINT || finish == FIN_GUNMETAL) {
-        albedo = mix(albedo, vec3(0.24, 0.23, 0.22), bare * 0.7);
-        metal = mix(metal, 0.7, bare);
+        albedo = mix(albedo, vec3(0.30, 0.29, 0.27), bare * 0.7);
+        metal = mix(metal, 0.8, bare);
         rough = mix(rough, 0.34, bare);
     } else {
         albedo *= 1.0 + 0.7 * bare;
     }
     if (burnt > 0.0) {
-        float b = clamp(burnt * (0.7 + 0.6 * broad), 0.0, 1.0);
-        albedo = mix(albedo, vec3(0.022, 0.018, 0.016) * (0.6 + 1.2 * grain), b * 0.93);
-        rough = mix(rough, 0.95, b);
-        metal *= 1.0 - b;
+        float c = clamp(burnt * (0.6 + 0.8 * stain), 0.0, 1.0);
+        albedo = mix(albedo, vec3(0.022, 0.018, 0.016) * (0.6 + 1.2 * fine), c * 0.93);
+        rough = mix(rough, 0.95, c);
+        metal *= 1.0 - c;
     }
-
-    vec3 sunLight = vec3(3.1, 2.75, 2.25);
-    float ndl = max(dot(n, sun), 0.0), ndv = max(dot(n, v), 0.02);
-    float soft = finish == FIN_SKIN ? max((dot(n, sun) + 0.25) / 1.25, 0.0) : ndl;
-    vec3 direct = sunLight * light.x;
-    vec3 sky = mix(vec3(0.20, 0.18, 0.15), vec3(0.50, 0.57, 0.66), n.y * 0.5 + 0.5) * light.y;
-    vec3 lamp = vec3(1.0, 0.80, 0.54) * light.z * (0.55 + 0.45 * max(dot(n, v), 0.0));
-
-    vec3 body = albedo * (1.0 - metal);
-    vec3 color = body * (direct * (finish == FIN_SKIN ? mix(vec3(ndl), vec3(soft, ndl, ndl), 0.45) : vec3(soft)) + sky + lamp);
-    if (finish == FIN_CLOTH) color += albedo * sky * 0.6 * pow(1.0 - ndv, 3.0);  // fuzz catches the light at the edges
-
-    vec3 f0 = mix(vec3(0.04), albedo * 1.6, metal);
-    vec3 fres = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - ndv, 5.0);
-    vec3 h = normalize(sun + v);
-    float ndh = max(dot(n, h), 0.0), a2 = rough * rough * rough * rough;
-    float d = ndh * ndh * (a2 - 1.0) + 1.0;
-    color += direct * ndl * f0 * min(a2 / (d * d * (4.0 * rough + 0.6) * max(dot(h, v), 0.1)), 12.0);
-    vec3 r = reflect(-v, n);
-    vec3 around = mix(skyColor(r.y > 0.0 ? r : vec3(r.x, 0.0, r.z), sun), vec3(0.16, 0.15, 0.13), smoothstep(0.10, -0.25, r.y));  // sky above, street below
-    around = mix(around, mix(vec3(0.20, 0.18, 0.15), vec3(0.50, 0.57, 0.66), r.y * 0.5 + 0.5), rough);
-    color += fres * (around * light.y + lamp * 0.8) * (finish == FIN_CLOTH || finish == FIN_RUBBER ? 0.35 : 1.0);
-
-    float haze = 1.0 - exp(-dist * 0.0032 * exp(-max(world.y, 0.0) * 0.012));
-    vec3 hazeColor = skyColor(normalize(vec3(-v.x, 0.03, -v.z)), sun) * 0.92;
-    return cameraResponse(mix(color, hazeColor, haze));
+    Look s = Look(albedo, rough, metal, light.y, 0.0, light.z + light.x * fromAbove(b), finish == FIN_CLOTH || finish == FIN_WEBBING || finish == FIN_RUBBER ? 0.45 : 1.0);
+    vec3 color = shade(s, world, b, n, v);
+    if (finish == FIN_CLOTH) color += albedo * softLight(n) * light.y * 0.6 * pow(1.0 - max(dot(n, v), 0.02), 3.0);  // fuzz catches the light at the edges
+    if (finish == FIN_SKIN) color += albedo * vec3(0.9, 0.25, 0.12) * frame.sunlight.rgb * 0.10 * light.y * smoothstep(-0.35, 0.10, dot(n, frame.sunAndTime.xyz)) * smoothstep(0.45, 0.10, dot(n, frame.sunAndTime.xyz));
+    return finished(color, world, v, dist, pixel);
 }

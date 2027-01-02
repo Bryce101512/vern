@@ -39,6 +39,36 @@ const uint32_t kModelVert[] = {
 const uint32_t kModelFrag[] = {
 #include "model.frag.inc"
 };
+const uint32_t kPersonVert[] = {
+#include "person.vert.inc"
+};
+const uint32_t kGlassVert[] = {
+#include "glass.vert.inc"
+};
+const uint32_t kGlassFrag[] = {
+#include "glass.frag.inc"
+};
+const uint32_t kDepthVert[] = {
+#include "depth.vert.inc"
+};
+const uint32_t kDepthCopyVert[] = {
+#include "depth_copy.vert.inc"
+};
+const uint32_t kDepthPersonVert[] = {
+#include "depth_person.vert.inc"
+};
+const uint32_t kGearVert[] = {
+#include "gear.vert.inc"
+};
+const uint32_t kGearFrag[] = {
+#include "gear.frag.inc"
+};
+const uint32_t kDepthLeafVert[] = {
+#include "depth_leaf.vert.inc"
+};
+const uint32_t kDepthLeafFrag[] = {
+#include "depth_leaf.frag.inc"
+};
 }  // namespace
 
 ShaderSet builtinShaders() {
@@ -47,6 +77,10 @@ ShaderSet builtinShaders() {
             {kObjectVert, sizeof(kObjectVert)}, {kObjectFrag, sizeof(kObjectFrag)},
             {kShadowVert, sizeof(kShadowVert)}, {kShadowFrag, sizeof(kShadowFrag)},
             {kPuffVert, sizeof(kPuffVert)}, {kPuffFrag, sizeof(kPuffFrag)},
-            {kModelVert, sizeof(kModelVert)}, {kModelFrag, sizeof(kModelFrag)}};
+            {kModelVert, sizeof(kModelVert)}, {kModelFrag, sizeof(kModelFrag)},
+            {kPersonVert, sizeof(kPersonVert)},
+            {kGlassVert, sizeof(kGlassVert)}, {kGlassFrag, sizeof(kGlassFrag)},
+            {kDepthVert, sizeof(kDepthVert)}, {kDepthCopyVert, sizeof(kDepthCopyVert)}, {kDepthPersonVert, sizeof(kDepthPersonVert)},
+            {kGearVert, sizeof(kGearVert)}, {kGearFrag, sizeof(kGearFrag)}, {kDepthLeafVert, sizeof(kDepthLeafVert)}, {kDepthLeafFrag, sizeof(kDepthLeafFrag)}};
 }
 }  // namespace vern

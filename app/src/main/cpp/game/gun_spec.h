@@ -31,12 +31,13 @@ struct GunSpec {
 };
 const GunSpec& gunSpec(GunKind kind);
 
-// What everybody knows about a gun: eight bits, sent along with where it is.
+// What everybody knows about a gun: sixteen bits, sent along with where it is.
 struct GunState {
     int rounds = 0;
     bool magazine = false, chambered = false;
-    uint8_t packed() const { return uint8_t((rounds & 63) | (magazine ? 64 : 0) | (chambered ? 128 : 0)); }
-    static GunState of(uint8_t b) { return {b & 63, (b & 64) != 0, (b & 128) != 0}; }
+    uint8_t parts = 0;     // what is fitted to it: see Fitted in gun_parts.h
+    uint16_t packed() const { return uint16_t((rounds & 63) | (magazine ? 64 : 0) | (chambered ? 128 : 0) | parts << 8); }
+    static GunState of(uint16_t b) { return {b & 63, (b & 64) != 0, (b & 128) != 0, uint8_t(b >> 8)}; }
     static GunState full(GunKind kind) { return {gunSpec(kind).rounds, true, true}; }
 };
 

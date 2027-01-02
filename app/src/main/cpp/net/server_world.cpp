@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "../game/blast.h"
+#include "../game/gun_parts.h"
 #include "../game/seats.h"
 #include "../game/props.h"
 #include "server_map.h"
@@ -173,6 +174,7 @@ void ServerWorld::respawn(int id, uint16_t what, double now) {
         for (Prop& prop : props_) if (prop.owner == id && isGun(prop.kind)) prop.moved = true;  // the guns they carry come along
         if (match_.on()) arm(id, now);
     }
+    if (what & kNextHour) hour_ = uint8_t((hour_ + 1) % 4);
     if (what & kStartMatch && !match_.on()) startMatch(now);
     if (what & kEndMatch && match_.on()) endMatch(now);
     if (what & kSwitchTeam && now - p.switchedAt > 2) {
@@ -202,6 +204,11 @@ void ServerWorld::respawn(int id, uint16_t what, double now) {
         tank.heardAt = now;
         tank.moved = true;
     }
+}
+
+bool ServerWorld::lampOn(int id) const {
+    for (const Prop& p : props_) if (p.owner == id && isGun(p.kind)) { const Fitted f = Fitted::of(GunState::of(p.state).parts); if (f.lightOn || f.laserOn) return true; }
+    return false;
 }
 
 bool ServerWorld::mayClaim(int id, const Prop& prop, const PropNet& wanted) const {
@@ -627,6 +634,7 @@ Snapshot ServerWorld::snapshotFor(int id, double now, bool everything) {
     s.yourTeam = uint8_t(players_[id].team);
     s.yourLife = players_[id].life;
     for (int k = 0; k < 2; ++k) s.gifts[k] = players_[id].gifts[k];
+    s.hour = hour_;
     s.bots = !kTestBots || playerCount() > 1 ? BotState::Unavailable : wantBots_ ? BotState::On : BotState::Off;
     s.match = match_.net();
     s.hurtBy = players_[id].hurtBy;

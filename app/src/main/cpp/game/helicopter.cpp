@@ -170,7 +170,7 @@ void Helicopter::draw(DrawList& out, Pose pose, const HeliNet& state, const Soft
     car.version = skin.version();
     car.vertices = &skin.vertices();
     car.pose = pose;
-    car.sun = out.sun;
+    car.lamp = out.lamp;
     car.ambient = out.ambient;
     for (Paint& p : car.paints) p = kBody;
     car.paints[size_t(CarPart::Dark)] = kLining;

@@ -146,8 +146,8 @@ void Game::drawHeli(float dt) {
     sound_.rotor(r);
 
     if (length(f.pose.position - player_.head().position) > 700) return;
-    heliSun_ = mixf(heliSun_, sunAt(f.pose.position + Vec3{0, 2.2f, 0}), easing(8.0f, dt));
-    draw_.sun = heliSun_;
+    heliLamp_ = mixf(heliLamp_, lampAt(f.pose.position + Vec3{0, 2.2f, 0}), easing(8.0f, dt));
+    draw_.lamp = heliLamp_;
     draw_.ambient = ambientAt(hub + Vec3{0, 0.3f, 0});
     helicopter_.draw(draw_, f.pose, state, metal, car.skin, f, taken, uint8_t(heliCar_), dt);
     for (float side : {-1.0f, 1.0f}) {

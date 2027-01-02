@@ -66,7 +66,7 @@ void Online::giveUp(Prop& p) {
     p.claim = Claim::None;
 }
 
-uint8_t Online::state(size_t i) const {
+uint16_t Online::state(size_t i) const {
     const PropNet* n = newest(i);
     return props_[i].ours || !n ? props_[i].state : n->state;
 }
